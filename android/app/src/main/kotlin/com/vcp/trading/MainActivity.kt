@@ -15,10 +15,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -28,6 +31,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.lifecycleScope
 import com.chaquo.python.Python
 import com.vcp.trading.bridge.VcpBridge
@@ -102,10 +107,11 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         val tab = intent.getIntExtra("open_tab", -1)
-        if (tab in 0..3) requestedTab = tab
+        if (tab in 0..4) requestedTab = tab
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MainAppScaffold(
     bridge: VcpBridge,
@@ -119,14 +125,15 @@ fun MainAppScaffold(
 ) {
     val context = LocalContext.current
     val dataDir = remember { VcpApp.getDataDir(context) }
-    // Default to Trade Plan (tab 1 -> Actionable Plan) on normal launch, matching Mac Webview
-    var selectedTab by remember { mutableIntStateOf(if (requestedTab in 0..3) requestedTab else 1) }
+    // Default to Actionable Plan (tab 0 -> Plan), matching Mac Webview
+    var selectedTab by remember { mutableIntStateOf(if (requestedTab in 0..4) requestedTab else 0) }
     var statusJson by remember { mutableStateOf<JSONObject?>(null) }
     var loading by remember { mutableStateOf(true) }
     var showNotificationsSheet by remember { mutableStateOf(false) }
+    var showSettingsModal by remember { mutableStateOf(false) }
 
     LaunchedEffect(requestedTab) {
-        if (requestedTab in 0..3) {
+        if (requestedTab in 0..4) {
             selectedTab = requestedTab
             onRequestedTabHandled()
         }
@@ -200,7 +207,7 @@ fun MainAppScaffold(
                         }
                     }
 
-                    // Right: Notifications Bell & Market Regime Badge
+                    // Right: Notifications Bell, Settings Gear & Market Regime Badge
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         val unreadNotifs = statusJson?.optInt("unread_notifications", 0) ?: 0
                         IconButton(
@@ -225,7 +232,19 @@ fun MainAppScaffold(
                             }
                         }
 
-                        Spacer(modifier = Modifier.width(8.dp))
+                        IconButton(
+                            onClick = { showSettingsModal = true },
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(
+                                Icons.Filled.Settings,
+                                contentDescription = "Settings",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.width(6.dp))
 
                         Badge(
                             containerColor = if (marketState == "STRONG") Color(0xFF00C087).copy(alpha = 0.2f)
@@ -248,26 +267,32 @@ fun MainAppScaffold(
                 NavigationBarItem(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
-                    icon = { Icon(Icons.Filled.AccountBalanceWallet, contentDescription = "Portfolio") },
-                    label = { Text("Portfolio") }
+                    icon = { Icon(Icons.Filled.AutoAwesome, contentDescription = "Plan") },
+                    label = { Text("Plan", maxLines = 1, softWrap = false, fontSize = 11.sp) }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
-                    icon = { Icon(Icons.Filled.AutoAwesome, contentDescription = "Trade Plan") },
-                    label = { Text("Trade Plan") }
+                    icon = { Icon(Icons.Filled.AccountBalanceWallet, contentDescription = "Real") },
+                    label = { Text("Real", maxLines = 1, softWrap = false, fontSize = 11.sp) }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
-                    icon = { Icon(Icons.Filled.ReceiptLong, contentDescription = "Orders") },
-                    label = { Text("Orders") }
+                    icon = { Icon(Icons.Filled.Bookmark, contentDescription = "Shadow") },
+                    label = { Text("Shadow", maxLines = 1, softWrap = false, fontSize = 11.sp) }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 3,
                     onClick = { selectedTab = 3 },
-                    icon = { Icon(Icons.Filled.Settings, contentDescription = "Settings") },
-                    label = { Text("Settings") }
+                    icon = { Icon(Icons.Filled.Visibility, contentDescription = "Watch") },
+                    label = { Text("Watch", maxLines = 1, softWrap = false, fontSize = 11.sp) }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 4,
+                    onClick = { selectedTab = 4 },
+                    icon = { Icon(Icons.Filled.ReceiptLong, contentDescription = "Orders") },
+                    label = { Text("Orders", maxLines = 1, softWrap = false, fontSize = 11.sp) }
                 )
             }
         }
@@ -279,24 +304,34 @@ fun MainAppScaffold(
             color = MaterialTheme.colorScheme.background
         ) {
             when (selectedTab) {
-                0 -> PortfolioScreen(
+                0 -> TradePlanScreen(
+                    bridge = bridge,
+                    statusJson = statusJson,
+                    onRefresh = { onRefreshRequested() },
+                    mode = "actionable"
+                )
+                1 -> PortfolioScreen(
+                    bridge = bridge,
+                    statusJson = statusJson,
+                    onRefresh = { onRefreshRequested() },
+                    mode = "real"
+                )
+                2 -> PortfolioScreen(
+                    bridge = bridge,
+                    statusJson = statusJson,
+                    onRefresh = { onRefreshRequested() },
+                    mode = "shadow"
+                )
+                3 -> TradePlanScreen(
+                    bridge = bridge,
+                    statusJson = statusJson,
+                    onRefresh = { onRefreshRequested() },
+                    mode = "watchlist"
+                )
+                4 -> OrdersScreen(
                     bridge = bridge,
                     statusJson = statusJson,
                     onRefresh = { onRefreshRequested() }
-                )
-                1 -> TradePlanScreen(
-                    bridge = bridge,
-                    statusJson = statusJson,
-                    onRefresh = { onRefreshRequested() }
-                )
-                2 -> OrdersScreen(
-                    bridge = bridge,
-                    statusJson = statusJson,
-                    onRefresh = { onRefreshRequested() }
-                )
-                3 -> SettingsScreen(
-                    currentThemeMode = themeMode,
-                    onThemeModeChanged = onThemeModeChanged
                 )
             }
 
@@ -305,6 +340,33 @@ fun MainAppScaffold(
                     onDismiss = { showNotificationsSheet = false },
                     onNotificationUpdated = { onRefreshRequested() }
                 )
+            }
+
+            if (showSettingsModal) {
+                Dialog(
+                    onDismissRequest = { showSettingsModal = false },
+                    properties = DialogProperties(usePlatformDefaultWidth = false)
+                ) {
+                    Scaffold(
+                        topBar = {
+                            TopAppBar(
+                                title = { Text("Settings", fontWeight = FontWeight.Bold) },
+                                navigationIcon = {
+                                    IconButton(onClick = { showSettingsModal = false }) {
+                                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Close Settings")
+                                    }
+                                }
+                            )
+                        }
+                    ) { settingsPadding ->
+                        Box(modifier = Modifier.fillMaxSize().padding(settingsPadding)) {
+                            SettingsScreen(
+                                currentThemeMode = themeMode,
+                                onThemeModeChanged = onThemeModeChanged
+                            )
+                        }
+                    }
+                }
             }
         }
     }

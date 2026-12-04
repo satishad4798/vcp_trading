@@ -146,7 +146,7 @@ fun SettingsScreen(
                                     2199,
                                     "🔔 VCP Test Alert",
                                     "Action notifications are working! You will get lockscreen alerts for Top Picks, ±1% Holding Moves, Stops/Targets & Breaking News.",
-                                    openTab = 1
+                                    openTab = 0
                                 )
                                 Toast.makeText(context, "Test notification sent!", Toast.LENGTH_SHORT).show()
                             },

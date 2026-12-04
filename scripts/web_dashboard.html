@@ -321,8 +321,10 @@
   </header>
 
   <nav class="main-nav">
-    <button class="nav-btn active" data-page="tradeplan" onclick="setPage('tradeplan')">Trade Plan</button>
-    <button class="nav-btn" data-page="portfolio" onclick="setPage('portfolio')">Portfolio</button>
+    <button class="nav-btn active" data-page="actionable" onclick="setPage('actionable')">Actionable Plan</button>
+    <button class="nav-btn" data-page="real" onclick="setPage('real')">Real Trades</button>
+    <button class="nav-btn" data-page="shadow" onclick="setPage('shadow')">Shadow Book</button>
+    <button class="nav-btn" data-page="watchlist" onclick="setPage('watchlist')">Watchlist</button>
     <button class="nav-btn" data-page="orders" onclick="setPage('orders')">Orders &amp; History</button>
   </nav>
 
@@ -347,10 +349,9 @@
   <script>
     let DATA = null;
     let STATE = {
-      page: 'tradeplan',
-      tpTab: 'actionable', // actionable | watchlist
+      page: 'actionable',  // actionable | real | shadow | watchlist | orders
       tpSort: 'RANK',      // RANK | VCP | RS | STOP
-      pfTab: 'shadow',     // shadow | real | stats
+      pfTab: 'shadow',     // shadow | stats
       pfFilter: 'OPEN',    // OPEN | BUY_ZONE | WINNING | CLOSED | ALL
       ordTab: 'history',   // open | history
       ordFilter: 'ALL'     // ALL | OPEN | BUY_ZONE | CLOSED
@@ -729,6 +730,74 @@
       document.getElementById('modal-backdrop').classList.remove('open');
     }
 
+    function openDeepAiModal(sym) {
+      const cleanSym = String(sym || '').toUpperCase();
+      const map = DATA?.deep_ai_reviews || {};
+      const sigMatch = (DATA?.signals || []).find(x => (x.symbol || '').toUpperCase() === cleanSym);
+      const rev = map[cleanSym] || sigMatch?.deep_ai || null;
+
+      document.getElementById('modal-title').innerHTML = `✨ Deep AI Research: ${esc(cleanSym)}`;
+      document.getElementById('modal-actions').innerHTML = `
+        <button onclick="copyDeepPrompt('${esc(cleanSym)}')">📋 Copy Prompt</button>
+        <button onclick="openChartModal('${esc(cleanSym)}','',0,0,0,'tv')">📊 Chart</button>
+        <button onclick="closeModal()">✕</button>
+      `;
+
+      const sec = (title, body, color = 'var(--primary)') => {
+        if (!body || body === 'null') return '';
+        return `
+          <div style="background:var(--surface-alt);border:1px solid var(--border);border-radius:8px;padding:12px;margin-bottom:10px;">
+            <div style="font-weight:700;font-size:12.5px;color:${color};margin-bottom:4px;">${title}</div>
+            <div style="font-size:13px;line-height:1.55;white-space:pre-line;">${esc(body)}</div>
+          </div>`;
+      };
+
+      if (!rev || !rev.detailed_report) {
+        document.getElementById('modal-body').innerHTML = `
+          <div class="card" style="padding:20px;">
+            <div style="font-weight:700;margin-bottom:8px;">No synced Deep AI report yet for ${esc(cleanSym)}</div>
+            <div class="muted" style="margin-bottom:12px;">
+              Tap <b>✨ Deep AI</b> on this stock in your Android app to generate the full fundamentals, earnings, news &amp; 3M volume analysis and auto-sync it here via Drive.
+            </div>
+            <button class="primary" onclick="copyDeepPrompt('${esc(cleanSym)}')">📋 Copy Deep AI Prompt for ${esc(cleanSym)}</button>
+            <div id="deep-prompt-status" class="muted" style="margin-top:8px;"></div>
+          </div>`;
+      } else {
+        document.getElementById('modal-body').innerHTML = `
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px;">
+            ${rev.grade ? `<span class="pill pill-blue">${esc(rev.grade)}</span>` : ''}
+            ${rev.verdict ? `<span class="pill pill-green">${esc(rev.verdict)}</span>` : ''}
+            ${Number(rev.target || 0) > 0 ? `<span class="green" style="font-weight:700;">Target ₹${fmtInt(rev.target)}</span>` : ''}
+            ${rev.review_date ? `<span class="muted">Report Date: ${esc(rev.review_date)}</span>` : ''}
+          </div>
+          ${sec('📋 Detailed Research Report', rev.detailed_report)}
+          ${sec('📈 Setup &amp; Structure', rev.setup_summary)}
+          ${sec('📊 3M Volume &amp; Price Action', rev.volume_price_analysis)}
+          ${sec('💰 Earnings &amp; Financials', rev.earnings_financials)}
+          ${sec('📰 News &amp; Catalysts', rev.news_catalysts)}
+          ${sec('🎯 Hold / Exit Execution Plan', rev.hold_exit_plan)}
+          ${sec('⚠️ Key Failure Risk', rev.failure_risk, 'var(--amber)')}
+          <div id="deep-prompt-status" class="muted"></div>
+        `;
+      }
+      document.getElementById('modal-backdrop').classList.add('open');
+    }
+
+    async function copyDeepPrompt(sym) {
+      try {
+        const res = await fetch('/api/deep-prompt?symbol=' + encodeURIComponent(sym));
+        const data = await res.json();
+        if (data.prompt && navigator.clipboard) {
+          await navigator.clipboard.writeText(data.prompt);
+          const el = document.getElementById('deep-prompt-status');
+          if (el) el.textContent = '✓ Deep AI prompt copied to clipboard!';
+        }
+      } catch (e) {
+        const el = document.getElementById('deep-prompt-status');
+        if (el) el.textContent = 'Copy error: ' + e.message;
+      }
+    }
+
     function openSingleStockModal() {
       document.getElementById('modal-title').textContent = '🔍 Check Any NSE Stock';
       document.getElementById('modal-actions').innerHTML = `<button onclick="closeModal()">✕</button>`;
@@ -767,6 +836,7 @@
                 <span class="muted">VCP ${s.vcp_score}/5 · RS ${Math.round(s.rs || 0)} · TT ${esc(s.tt || '')}</span>
               </div>
               <div style="display:flex;gap:6px;">
+                <button onclick="openDeepAiModal('${esc(s.symbol)}')">✨ Deep AI</button>
                 <button onclick="openChartModal('${esc(s.symbol)}','',${s.pivot || 0},${s.stop || 0},${s.close || 0},'tv')">📊 Live Chart</button>
                 <button onclick="openTvExternal('${esc(s.symbol)}')">TV ↗</button>
               </div>
@@ -786,7 +856,7 @@
       }
     }
 
-    function renderTradePlan() {
+    function renderTradePlan(mode = 'actionable') {
       const signals = DATA.signals || [];
       const realPort = DATA.real_portfolio || {};
       const realCap = Number(realPort.capital || 1000000);
@@ -794,7 +864,7 @@
       const swaps = DATA.swap_suggestions || [];
       const aiBrief = DATA.ai_brief || null;
       const actionable = signals.filter(s => Boolean(s.is_actionable));
-      let list = STATE.tpTab === 'actionable' ? [...actionable] : [...signals];
+      let list = mode === 'actionable' ? [...actionable] : [...signals];
       const gradeOrder = { 'A+': 6, 'A': 5, 'B': 4, 'C': 3, 'PASS': 1 };
       if (STATE.tpSort === 'AI') {
         list.sort((a, b) =>
@@ -807,14 +877,14 @@
       else if (STATE.tpSort === 'STOP') list.sort((a, b) => (a.stop_pct || 99) - (b.stop_pct || 99));
       else list.sort((a, b) => (b.rank_score || 0) - (a.rank_score || 0));
 
-      const aiBriefBanner = (STATE.tpTab === 'actionable' && aiBrief && (aiBrief.market_brief || aiBrief.portfolio_advice)) ? `
+      const aiBriefBanner = (mode === 'actionable' && aiBrief && (aiBrief.market_brief || aiBrief.portfolio_advice)) ? `
         <div class="card" style="margin-bottom:14px;border-color:var(--primary);">
           <div style="font-weight:700;color:var(--primary);font-size:13px;">✨ AI Earnings &amp; Market Brief${aiBrief.review_date ? ` (${esc(aiBrief.review_date)})` : ''}</div>
           ${aiBrief.market_brief ? `<div style="font-size:12.5px;white-space:pre-line;">${esc(aiBrief.market_brief)}</div>` : ''}
           ${aiBrief.portfolio_advice ? `<div style="font-size:12.5px;color:var(--green);font-weight:600;white-space:pre-line;">💼 Holdings Advice: ${esc(aiBrief.portfolio_advice)}</div>` : ''}
         </div>` : '';
 
-      const swapBanner = (STATE.tpTab === 'actionable' && swaps.length) ? `
+      const swapBanner = (mode === 'actionable' && swaps.length) ? `
         <div class="card" style="margin-bottom:14px;border-color:var(--amber);">
           <div style="font-weight:700;color:var(--amber);font-size:13px;">⚖️ Capital Rotation Suggestion (${fmtNum(realPort.deployed_pct || 0, 0)}% Deployed)</div>
           ${swaps.map(sw => `<div style="font-size:12.5px;">• ${esc(sw.reason)}</div>`).join('')}
@@ -870,7 +940,8 @@
                 <span class="pill ${actPill}">${esc(act)}</span>
                 ${freshPill}
               </div>
-              <div style="display:flex;gap:6px;">
+              <div style="display:flex;gap:6px;align-items:center;">
+                <button onclick="openDeepAiModal('${esc(s.symbol)}')" title="Deep AI Research">${(s.deep_ai?.grade || DATA?.deep_ai_reviews?.[s.symbol]?.grade) ? `✨ Deep (${esc(s.deep_ai?.grade || DATA?.deep_ai_reviews?.[s.symbol]?.grade)})` : '✨ Deep AI'}</button>
                 <button onclick="openChartModal('${esc(s.symbol)}','${esc(s.chart_path || '')}',${s.pivot || 0},${s.stop || 0},${s.close || 0},'tv')">📊 Chart</button>
                 <button onclick="openTvExternal('${esc(s.symbol)}')">TV ↗</button>
               </div>
@@ -895,8 +966,7 @@
       return `
         <div class="subtabs">
           <div class="chip-row">
-            <div class="chip ${STATE.tpTab === 'actionable' ? 'active' : ''}" onclick="STATE.tpTab='actionable';render()">Actionable Plan (${actionable.length})</div>
-            <div class="chip ${STATE.tpTab === 'watchlist' ? 'active' : ''}" onclick="STATE.tpTab='watchlist';render()">Watchlist (${signals.length})</div>
+            <span style="font-weight:700;font-size:15px;">${mode === 'actionable' ? `Actionable Plan (${actionable.length})` : `Watchlist (${signals.length})`}</span>
             <button onclick="openSingleStockModal()">🔍 Check Stock</button>
           </div>
           <div class="chip-row">
@@ -913,7 +983,7 @@
       `;
     }
 
-    function renderPortfolio() {
+    function renderPortfolio(pfMode = 'shadow') {
       const shadowItems = (DATA.shadow_tracker?.items) || [];
       const summary = DATA.shadow_tracker?.summary || {};
       const openShadow = shadowItems.filter(x => x.status !== 'STOPPED_OUT');
@@ -926,7 +996,7 @@
       const mockPort = DATA.portfolio || {};
 
       let bodyHtml = '';
-      if (STATE.pfTab === 'shadow') {
+      if (pfMode === 'shadow' && STATE.pfTab === 'shadow') {
         const sInv = openShadow.reduce((a, b) => a + (b.invested || 100000), 0);
         const sCur = openShadow.reduce((a, b) => a + (b.current_val || 100000), 0);
         const sPnl = sCur - sInv;
@@ -989,7 +1059,7 @@
             </div>`;
           }).join('')}
         `;
-      } else if (STATE.pfTab === 'real') {
+      } else if (pfMode === 'real') {
         const alerts = DATA.real_alerts || [];
         const swaps = DATA.swap_suggestions || [];
         const news = DATA.real_news || [];
@@ -1054,11 +1124,10 @@
         `;
       }
 
-      return `
+      return pfMode === 'real' ? bodyHtml : `
         <div class="subtabs">
           <div class="chip-row">
             <div class="chip ${STATE.pfTab === 'shadow' ? 'active' : ''}" onclick="STATE.pfTab='shadow';render()">Shadow Book (${openShadow.length})</div>
-            <div class="chip ${STATE.pfTab === 'real' ? 'active' : ''}" onclick="STATE.pfTab='real';render()">Real Trades (${realHoldings.length})</div>
             <div class="chip ${STATE.pfTab === 'stats' ? 'active' : ''}" onclick="STATE.pfTab='stats';render()">Capital &amp; Stats</div>
           </div>
         </div>
@@ -1142,8 +1211,10 @@
     function render() {
       const root = document.getElementById('app-root');
       if (!DATA) return;
-      if (STATE.page === 'tradeplan') root.innerHTML = renderTradePlan();
-      else if (STATE.page === 'portfolio') root.innerHTML = renderPortfolio();
+      if (STATE.page === 'actionable') root.innerHTML = renderTradePlan('actionable');
+      else if (STATE.page === 'real') root.innerHTML = renderPortfolio('real');
+      else if (STATE.page === 'shadow') root.innerHTML = renderPortfolio('shadow');
+      else if (STATE.page === 'watchlist') root.innerHTML = renderTradePlan('watchlist');
       else root.innerHTML = renderOrders();
     }
 

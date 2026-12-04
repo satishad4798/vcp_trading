@@ -346,6 +346,10 @@ class Handler(SimpleHTTPRequestHandler):
             sym = (qs.get("symbol") or [""])[0]
             rng = (qs.get("range") or ["6mo"])[0]
             return self._json(json.loads(app_entry.get_stock_chart_data(str(ROOT), sym, rng)))
+        if self.path.startswith("/api/deep-prompt"):
+            qs = parse_qs(urlparse(self.path).query)
+            sym = (qs.get("symbol") or [""])[0]
+            return self._json({"success": True, "symbol": sym.upper(), "prompt": app_entry.export_deep_ai_prompt(str(ROOT), sym)})
         if self.path.startswith("/api/status"):
             sync_info = sync_from_drive(force=False)
             return self._json({

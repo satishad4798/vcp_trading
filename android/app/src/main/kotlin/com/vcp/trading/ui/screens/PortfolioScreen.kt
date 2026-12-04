@@ -46,14 +46,15 @@ import java.io.File
 fun PortfolioScreen(
     bridge: VcpBridge,
     statusJson: JSONObject?,
-    onRefresh: () -> Unit
+    onRefresh: () -> Unit,
+    mode: String = "shadow"
 ) {
     val context = LocalContext.current
     val dataDir = remember { VcpApp.getDataDir(context) }
     val scope = rememberCoroutineScope()
     val isDark = isSystemInDarkTheme()
 
-    var selectedTab by remember { mutableIntStateOf(0) } // 0: Shadow Book, 1: Real Trades, 2: Capital & Stats
+    var selectedTab by remember { mutableIntStateOf(0) } // 0: Shadow Book, 1: Capital & Stats (when mode == "shadow")
     var shadowFilter by remember { mutableStateOf("OPEN") } // OPEN, ALL, BUY_ZONE, WINNING, CLOSED
     var selectedHolding by remember { mutableStateOf<JSONObject?>(null) }
     var selectedShadowItem by remember { mutableStateOf<JSONObject?>(null) }
@@ -224,7 +225,7 @@ fun PortfolioScreen(
 
     Scaffold(
         topBar = {
-            Column {
+            if (mode == "shadow") {
                 TabRow(
                     selectedTabIndex = selectedTab,
                     containerColor = MaterialTheme.colorScheme.surface,
@@ -248,19 +249,6 @@ fun PortfolioScreen(
                         onClick = { selectedTab = 1 },
                         text = {
                             Text(
-                                "Real Trades (${realHoldings.length()})",
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 12.5.sp,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    )
-                    Tab(
-                        selected = selectedTab == 2,
-                        onClick = { selectedTab = 2 },
-                        text = {
-                            Text(
                                 "Capital & Stats",
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 12.5.sp,
@@ -273,7 +261,7 @@ fun PortfolioScreen(
             }
         },
         floatingActionButton = {
-            if (selectedTab == 1) {
+            if (mode == "real") {
                 ExtendedFloatingActionButton(
                     onClick = { showAddRealDialog = true },
                     icon = { Icon(Icons.Filled.Add, contentDescription = null) },
@@ -287,7 +275,7 @@ fun PortfolioScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            if (selectedTab == 0) {
+            if (mode == "shadow" && selectedTab == 0) {
                 // SHADOW BOOK TAB (Automated Strategy Engine - ₹1 Lakh / setup)
                 Card(
                     modifier = Modifier
@@ -437,7 +425,7 @@ fun PortfolioScreen(
                     }
                 }
 
-            } else if (selectedTab == 1) {
+            } else if (mode == "real") {
                 // REAL TRADES TAB (User's actual broker money)
                 Card(
                     modifier = Modifier

@@ -94,6 +94,22 @@ CREATE TABLE IF NOT EXISTS real_ai_reviews (
     created_at TEXT,
     PRIMARY KEY(review_date, symbol)
 );
+CREATE TABLE IF NOT EXISTS deep_ai_reviews (
+    review_date TEXT,
+    symbol TEXT,
+    grade TEXT,
+    verdict TEXT,
+    target TEXT,
+    setup_summary TEXT,
+    volume_price_analysis TEXT,
+    earnings_financials TEXT,
+    news_catalysts TEXT,
+    hold_exit_plan TEXT,
+    failure_risk TEXT,
+    detailed_report TEXT,
+    created_at TEXT,
+    PRIMARY KEY(review_date, symbol)
+);
 CREATE TABLE IF NOT EXISTS equity (
     run_date TEXT PRIMARY KEY, cash REAL, positions_value REAL, equity REAL,
     exposure_pct REAL, open_positions INTEGER, realized_pnl REAL, unrealized_pnl REAL,

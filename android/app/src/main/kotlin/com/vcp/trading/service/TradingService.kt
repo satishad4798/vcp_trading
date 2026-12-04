@@ -71,7 +71,7 @@ class TradingService : Service() {
                     ALERT_NOTIFICATION_ID,
                     if (isRealAi) "Real AI Review Failed" else "VCP Analysis Failed",
                     e.localizedMessage ?: "Unknown error",
-                    openTab = if (isRealAi) 0 else 1
+                    openTab = if (isRealAi) 1 else 0
                 )
             } finally {
                 AlarmScheduler.scheduleNextDailyAlarm(this@TradingService)
@@ -125,7 +125,7 @@ class TradingService : Service() {
                 ALERT_NOTIFICATION_ID,
                 json.optString("notification_title", "VCP Run Failed"),
                 json.optString("notification_body", "Daily run encountered an error."),
-                openTab = 1
+                openTab = 0
             )
         }
 

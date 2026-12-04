@@ -224,7 +224,7 @@ def run_daily(data_dir: str, run_date: str | None = None) -> str:
                 "title": sw_title,
                 "body": sw_body,
                 "symbol": sw["open_symbol"],
-                "tab": 0,
+                "tab": 1,  # Real Trades
             })
 
         # C. Top Actionable Picks (only if Actionable Plan has picks)
@@ -243,7 +243,7 @@ def run_daily(data_dir: str, run_date: str | None = None) -> str:
                 "title": pk_title,
                 "body": pk_body,
                 "symbol": top3[0]["symbol"],
-                "tab": 1,  # Trade Plan
+                "tab": 0,  # Plan (Actionable Plan)
             })
         conn.commit()
 
@@ -313,7 +313,7 @@ def reset_trading_data(data_dir: str) -> str:
         with sqlite3.connect(db_file) as src, sqlite3.connect(backup_path) as dst:
             src.backup(dst)
         conn = db.connect(db_file)
-        for tbl in ("trade_events", "trades", "orders", "signals", "equity", "ai_reviews", "ai_briefs", "real_ai_reviews", "notifications", "runs", "shadow_trades"):
+        for tbl in ("trade_events", "trades", "orders", "signals", "equity", "ai_reviews", "ai_briefs", "real_ai_reviews", "deep_ai_reviews", "notifications", "runs", "shadow_trades"):
             try:
                 conn.execute(f"DELETE FROM {tbl}")
             except Exception:
@@ -1098,6 +1098,16 @@ def get_status(data_dir: str) -> str:
     real_ai_map = {r["symbol"]: dict(r) for r in real_ai_rows}
     for h in real_holdings:
         h["ai_review"] = real_ai_map.get(h["symbol"])
+    deep_ai_rows = conn.execute(
+        "SELECT d.* FROM deep_ai_reviews d "
+        "WHERE d.review_date = (SELECT MAX(review_date) FROM deep_ai_reviews WHERE symbol = d.symbol) "
+        "ORDER BY d.review_date DESC, d.symbol"
+    ).fetchall()
+    deep_ai_map = {r["symbol"]: dict(r) for r in deep_ai_rows}
+    for s in signals:
+        s["deep_ai"] = deep_ai_map.get(s["symbol"])
+    for item in tracker_data.get("items", []):
+        item["deep_ai"] = deep_ai_map.get(item["symbol"])
     conn.close()
 
     return json.dumps({
@@ -1125,6 +1135,7 @@ def get_status(data_dir: str) -> str:
         "holdings": mock_holdings,
         "real_holdings": real_holdings,
         "real_ai_reviews": list(real_ai_map.values()),
+        "deep_ai_reviews": deep_ai_map,
         "open_orders": open_orders,
         "executed_trades": executed_trades,
         "signals": signals,
@@ -1482,7 +1493,7 @@ def _extract_ai_payload(text: str):
         if ch in ("{", "["):
             try:
                 obj, _ = decoder.raw_decode(text[i:])
-                if isinstance(obj, dict) and ("stocks" in obj or "holdings" in obj):
+                if isinstance(obj, dict) and ("stocks" in obj or "holdings" in obj or "detailed_report" in obj or "symbol" in obj):
                     return obj
                 if isinstance(obj, list) and (not obj or isinstance(obj[0], dict)):
                     return obj
@@ -1553,6 +1564,36 @@ def record_ai_review(data_dir: str, review_text: str) -> str:
         return json.dumps({"success": False, "error": str(e)})
 
 
+def _compute_stock_volume_ma_context(df, ltp: float) -> str:
+    """Compute concise MA distances, volume ratios, and 10D accumulation/distribution stats."""
+    if df is None or len(df) < 20:
+        return "Volume/MA stats unavailable"
+    cl = df["Close"].astype(float)
+    hi = df["High"].astype(float)
+    lo = df["Low"].astype(float)
+    vo = df["Volume"].astype(float)
+    ema21 = float(cl.ewm(span=21, adjust=False).mean().iloc[-1])
+    sma50 = float(cl.rolling(min(50, len(cl))).mean().iloc[-1])
+    sma200 = float(cl.rolling(min(200, len(cl))).mean().iloc[-1])
+    avg_vol20 = float(vo.tail(20).mean() or 1.0)
+    avg_vol5 = float(vo.tail(5).mean() or 0.0)
+    last_vol = float(vo.iloc[-1] or 0.0)
+    high20 = float(hi.tail(20).max())
+    pullback_pct = ((ltp - high20) / high20 * 100.0) if high20 else 0.0
+    close_diff = cl.diff().tail(10)
+    vol_tail = vo.tail(10)
+    up_days = int(((close_diff > 0) & (vol_tail >= avg_vol20)).sum())
+    down_days = int(((close_diff < 0) & (vol_tail >= avg_vol20)).sum())
+    rng5 = ((hi.tail(5).max() - lo.tail(5).min()) / ltp * 100.0) if ltp else 0.0
+    return (
+        f"vs 21-EMA ₹{ema21:,.2f} ({(ltp/ema21 - 1)*100:+.1f}%), vs 50-SMA ₹{sma50:,.2f} ({(ltp/sma50 - 1)*100:+.1f}%), "
+        f"vs 200-SMA ₹{sma200:,.2f} ({(ltp/sma200 - 1)*100:+.1f}%), "
+        f"LastVol/20DAvg={last_vol/avg_vol20:.2f}x, 5DVol/20DAvg={avg_vol5/avg_vol20:.2f}x, "
+        f"Last 10d heavy-vol up/down days={up_days} up / {down_days} down, "
+        f"Pullback from 20D high={pullback_pct:+.1f}%, 5D price range={rng5:.1f}%"
+    )
+
+
 def export_real_ai_prompt(data_dir: str, symbols_csv: str = "") -> str:
     """Build rich holding-management prompt for open REAL trades using live price/volume action & news."""
     root = setup_env(data_dir)
@@ -1594,30 +1635,7 @@ def export_real_ai_prompt(data_dir: str, symbols_csv: str = "") -> str:
         except Exception:
             days_held = int(r["holding_days"] or 0)
 
-        vol_line = "Volume/MA stats unavailable"
-        if df is not None and len(df) >= 20:
-            cl = df["Close"].astype(float)
-            hi = df["High"].astype(float)
-            lo = df["Low"].astype(float)
-            vo = df["Volume"].astype(float)
-            ema21 = float(cl.ewm(span=21, adjust=False).mean().iloc[-1])
-            sma50 = float(cl.rolling(min(50, len(cl))).mean().iloc[-1])
-            avg_vol20 = float(vo.tail(20).mean() or 1.0)
-            avg_vol5 = float(vo.tail(5).mean() or 0.0)
-            last_vol = float(vo.iloc[-1] or 0.0)
-            high20 = float(hi.tail(20).max())
-            pullback_pct = ((ltp - high20) / high20 * 100.0) if high20 else 0.0
-            close_diff = cl.diff().tail(10)
-            vol_tail = vo.tail(10)
-            up_days = int(((close_diff > 0) & (vol_tail >= avg_vol20)).sum())
-            down_days = int(((close_diff < 0) & (vol_tail >= avg_vol20)).sum())
-            rng5 = ((hi.tail(5).max() - lo.tail(5).min()) / ltp * 100.0) if ltp else 0.0
-            vol_line = (
-                f"vs 21-EMA ₹{ema21:,.2f} ({(ltp/ema21 - 1)*100:+.1f}%), vs 50-SMA ₹{sma50:,.2f} ({(ltp/sma50 - 1)*100:+.1f}%), "
-                f"LastVol/20DAvg={last_vol/avg_vol20:.2f}x, 5DVol/20DAvg={avg_vol5/avg_vol20:.2f}x, "
-                f"Last 10d heavy-vol up/down days={up_days} up / {down_days} down, "
-                f"Pullback from 20D high={pullback_pct:+.1f}%, 5D price range={rng5:.1f}%"
-            )
+        vol_line = _compute_stock_volume_ma_context(df, ltp)
 
         news_rows = conn.execute(
             "SELECT title, pub_date FROM seen_news WHERE symbol=? ORDER BY first_seen DESC LIMIT 3",
@@ -1748,7 +1766,7 @@ def record_real_ai_review(data_dir: str, review_text: str) -> str:
                 "body": notif_body,
                 "symbol": sym,
                 "category": "REAL_AI",
-                "tab": 0,
+                "tab": 1,
             })
             count += 1
 
@@ -1759,6 +1777,130 @@ def record_real_ai_review(data_dir: str, review_text: str) -> str:
             "recorded_count": count,
             "notifications_to_post": notifications_to_post,
         })
+    except Exception as e:
+        return json.dumps({"success": False, "error": str(e)})
+
+
+def export_deep_ai_prompt(data_dir: str, symbol: str) -> str:
+    """Build deep single-stock VCP + fundamentals + previous earnings + news research prompt."""
+    sym = symbol.upper().strip()
+    if not sym:
+        return ""
+    root = setup_env(data_dir)
+    db_file = root / "data" / "paper" / "paper.db"
+    today = datetime.now(IST).strftime("%Y-%m-%d")
+
+    sig_info = {}
+    market_state = "UNKNOWN"
+    cached_news = []
+    if db_file.exists():
+        conn = db.connect(db_file)
+        row = conn.execute(
+            "SELECT * FROM signals WHERE symbol=? ORDER BY run_date DESC LIMIT 1",
+            (sym,),
+        ).fetchone()
+        if row:
+            sig_info = dict(row)
+        lr = conn.execute("SELECT market_state FROM runs ORDER BY run_date DESC LIMIT 1").fetchone()
+        if lr:
+            market_state = lr["market_state"] or "UNKNOWN"
+        nr = conn.execute(
+            "SELECT title, pub_date FROM seen_news WHERE symbol=? ORDER BY first_seen DESC LIMIT 5",
+            (sym,),
+        ).fetchall()
+        cached_news = [f"{r['title'].rsplit(' - ', 1)[0]} ({r['pub_date']})" for r in nr]
+        conn.close()
+
+    _, df = yahoo_fetch.fetch_symbol_chart(sym, period="1y")
+    quotes = yahoo_fetch.fetch_live_quotes([sym])
+    q = quotes.get(sym) or {}
+    ltp = float(q.get("ltp") or (df["Close"].iloc[-1] if df is not None and len(df) else (sig_info.get("close") or 0.0)))
+    vol_line = _compute_stock_volume_ma_context(df, ltp)
+    vcp = va.find_vcp(df) if df is not None and len(df) >= 30 else {}
+    pivot = sig_info.get("pivot") or round(float(vcp.get("pivot") or ltp), 2)
+    stop = sig_info.get("stop") or round(float(vcp.get("last_low") or ltp * 0.92), 2)
+    stop_pct = sig_info.get("stop_pct") or (round((pivot - stop) / pivot * 100, 1) if pivot else 8.0)
+
+    news_str = "; ".join(cached_news) if cached_news else "Fetch fresh corporate/NSE news via web search."
+    return f"""You are a Senior Institutional NSE Swing-Trading Analyst conducting a DEEP SINGLE-STOCK RESEARCH REPORT on {sym} ({today}).
+Market Regime (Nifty 500): {market_state}.
+Use web search to check:
+1. Previous 2-4 quarterly results (Revenue YoY %, Net Profit / EPS YoY %, margins, management commentary) and next upcoming quarterly results date.
+2. Recent corporate announcements, order wins, FII/DII/Mutual Fund holding trend, promoter pledge %, or any SEBI/regulatory red flags.
+3. Sector tailwinds and peer strength in India.
+
+Live Technical Snapshot for {sym}:
+- Current LTP: ₹{ltp:,.2f} (Today {q.get('intraday_pct', 0):+.2f}%), Pivot: ₹{pivot:,.2f}, Stop: ₹{stop:,.2f} (-{stop_pct}%)
+- VCP Detector: Score={sig_info.get('vcp_score') or vcp.get('score', '-')}/5, RS={sig_info.get('rs', '-')}, TT={sig_info.get('tt', '-')}, Contractions={sig_info.get('contractions') or vcp.get('contractions', [])}%, VolDryUp={sig_info.get('vol_dryup') or vcp.get('vol_dryup', '-')}x
+- Price & Volume Action: {vol_line}
+- Cached Headlines: {news_str}
+
+Output ONE valid JSON block enclosed in ```json and ``` matching this schema (make every field thorough, specific, and grounded in numbers):
+{{
+  "symbol": "{sym}",
+  "grade": "A+|A|B|C|PASS",
+  "verdict": "BUY_NOW|BUY_STOP|WAIT|PASS",
+  "target": "₹1,250 (2.8R swing target)",
+  "setup_summary": "Detailed 2-3 sentence analysis of VCP structure, contraction tightening, pivot zone, and moving-average alignment.",
+  "volume_price_analysis": "Detailed 2-3 sentence analysis of institutional accumulation vs distribution, volume spikes, and supply dry-up.",
+  "earnings_financials": "Detailed 2-3 sentence summary of previous quarterly Revenue/EPS YoY growth, margins, and next earnings date.",
+  "news_catalysts": "Detailed 2-3 sentence summary of latest company news, order book, FII/DII/promoter holding, and sector drivers.",
+  "hold_exit_plan": "Exact entry trigger ₹, stop-loss ₹, partial-profit plan, and realistic holding horizon (e.g., hold 3-6 weeks above 21-EMA).",
+  "failure_risk": "Pre-mortem #1 failure mode in next 5-10 trading days (earnings gap risk, overhead resistance, red flags).",
+  "detailed_report": "Comprehensive 4-6 sentence institutional conviction verdict tying chart + volume + earnings + news together."
+}}
+"""
+
+
+def record_deep_ai_review(data_dir: str, symbol: str, review_text: str) -> str:
+    """Parse and persist deep single-stock AI research report into deep_ai_reviews."""
+    sym = symbol.upper().strip()
+    root = setup_env(data_dir)
+    db_file = root / "data" / "paper" / "paper.db"
+    today = datetime.now(IST).strftime("%Y-%m-%d")
+    now_ts = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S IST")
+    try:
+        payload = _extract_ai_payload(review_text)
+        if isinstance(payload, list) and payload:
+            payload = payload[0]
+        if not isinstance(payload, dict):
+            return json.dumps({"success": False, "error": "Expected JSON object for deep AI report"})
+        row_sym = str(payload.get("symbol") or sym).upper().strip()
+        record = {
+            "review_date": today,
+            "symbol": row_sym,
+            "grade": str(payload.get("grade") or "B").strip(),
+            "verdict": str(payload.get("verdict") or "WAIT").strip(),
+            "target": str(payload.get("target") or "").strip(),
+            "setup_summary": str(payload.get("setup_summary") or "").strip(),
+            "volume_price_analysis": str(payload.get("volume_price_analysis") or "").strip(),
+            "earnings_financials": str(payload.get("earnings_financials") or "").strip(),
+            "news_catalysts": str(payload.get("news_catalysts") or "").strip(),
+            "hold_exit_plan": str(payload.get("hold_exit_plan") or "").strip(),
+            "failure_risk": str(payload.get("failure_risk") or "").strip(),
+            "detailed_report": str(payload.get("detailed_report") or "").strip(),
+            "created_at": now_ts,
+        }
+        conn = db.connect(db_file)
+        conn.execute(
+            "INSERT INTO deep_ai_reviews(review_date, symbol, grade, verdict, target, setup_summary, "
+            "volume_price_analysis, earnings_financials, news_catalysts, hold_exit_plan, failure_risk, detailed_report, created_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) "
+            "ON CONFLICT(review_date, symbol) DO UPDATE SET "
+            "grade=excluded.grade, verdict=excluded.verdict, target=excluded.target, "
+            "setup_summary=excluded.setup_summary, volume_price_analysis=excluded.volume_price_analysis, "
+            "earnings_financials=excluded.earnings_financials, news_catalysts=excluded.news_catalysts, "
+            "hold_exit_plan=excluded.hold_exit_plan, failure_risk=excluded.failure_risk, "
+            "detailed_report=excluded.detailed_report, created_at=excluded.created_at",
+            tuple(record[k] for k in (
+                "review_date", "symbol", "grade", "verdict", "target", "setup_summary",
+                "volume_price_analysis", "earnings_financials", "news_catalysts",
+                "hold_exit_plan", "failure_risk", "detailed_report", "created_at"
+            )),
+        )
+        conn.commit()
+        conn.close()
+        return json.dumps({"success": True, "review": record})
     except Exception as e:
         return json.dumps({"success": False, "error": str(e)})
 

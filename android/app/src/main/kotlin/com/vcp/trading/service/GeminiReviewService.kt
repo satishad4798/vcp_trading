@@ -194,4 +194,45 @@ object GeminiReviewService {
             Result.failure(e)
         }
     }
+
+    suspend fun runDeepStockReview(
+        context: Context,
+        apiKey: String,
+        symbol: String
+    ): Result<JSONObject> = withContext(Dispatchers.IO) {
+        try {
+            if (apiKey.isBlank()) {
+                return@withContext Result.failure(IllegalArgumentException("Gemini API key is missing. Add it in Settings."))
+            }
+            val cleanSym = symbol.trim().uppercase()
+            if (cleanSym.isBlank()) {
+                return@withContext Result.failure(IllegalArgumentException("Stock symbol is required."))
+            }
+
+            val dataDir = VcpApp.getDataDir(context)
+            val py = Python.getInstance()
+            val appEntry = py.getModule("app_entry")
+
+            val prompt = appEntry.callAttr("export_deep_ai_prompt", dataDir.absolutePath, cleanSym).toString()
+            if (prompt.isBlank()) {
+                return@withContext Result.failure(Exception("Could not build Deep AI prompt for $cleanSym"))
+            }
+
+            val text = executePromptWithFallback(apiKey, prompt).getOrElse {
+                return@withContext Result.failure(it)
+            }
+
+            val recordResultStr = appEntry.callAttr("record_deep_ai_review", dataDir.absolutePath, cleanSym, text).toString()
+            val recordJson = JSONObject(recordResultStr)
+            if (recordJson.optBoolean("success", false)) {
+                DriveSyncManager.pushIfEnabledAsync(context, "deep_ai_review")
+                Result.success(recordJson.optJSONObject("review") ?: recordJson)
+            } else {
+                Result.failure(Exception(recordJson.optString("error", "Failed to parse Deep AI review")))
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Deep AI stock review failed for $symbol: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
 }

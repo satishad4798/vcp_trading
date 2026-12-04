@@ -153,6 +153,56 @@ class VcpBridge(
         }
     }
 
+    fun deepAiAnalyzeStock(symbol: String, onFinished: (Result<JSONObject>) -> Unit) {
+        scope.launch(Dispatchers.Main) {
+            val prefs = context.getSharedPreferences("vcp_prefs", Context.MODE_PRIVATE)
+            val apiKey = prefs.getString("gemini_api_key", "") ?: ""
+            if (apiKey.isBlank()) {
+                exportDeepPromptAndShare(symbol)
+                onFinished(Result.failure(IllegalArgumentException("Gemini API key missing — Deep AI prompt copied to clipboard instead.")))
+                return@launch
+            }
+            Toast.makeText(context, "Running Deep AI research for $symbol…", Toast.LENGTH_SHORT).show()
+            val res = GeminiReviewService.runDeepStockReview(context, apiKey, symbol)
+            res.onSuccess {
+                onRefreshNeeded()
+                Toast.makeText(context, "Deep AI analysis ready for $symbol!", Toast.LENGTH_SHORT).show()
+            }.onFailure { err ->
+                Toast.makeText(context, "Deep AI failed: ${err.message}", Toast.LENGTH_LONG).show()
+            }
+            onFinished(res)
+        }
+    }
+
+    fun exportDeepPromptAndShare(symbol: String) {
+        scope.launch(Dispatchers.IO) {
+            try {
+                val dataDir = VcpApp.getDataDir(context)
+                val py = Python.getInstance()
+                val appEntry = py.getModule("app_entry")
+                val prompt = appEntry.callAttr("export_deep_ai_prompt", dataDir.absolutePath, symbol).toString()
+                withContext(Dispatchers.Main) {
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("VCP Deep AI Prompt ($symbol)", prompt))
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, prompt)
+                        putExtra(Intent.EXTRA_TITLE, "VCP Deep AI Prompt ($symbol)")
+                    }
+                    val chooser = Intent.createChooser(shareIntent, "Share Deep AI prompt for $symbol").apply {
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                    }
+                    context.startActivity(chooser)
+                    Toast.makeText(context, "Deep AI prompt copied for $symbol!", Toast.LENGTH_SHORT).show()
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(context, "Failed to export Deep AI prompt: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
     fun recordManualAiReview(reviewText: String, onDone: (Boolean, String) -> Unit) {
         scope.launch(Dispatchers.IO) {
             try {

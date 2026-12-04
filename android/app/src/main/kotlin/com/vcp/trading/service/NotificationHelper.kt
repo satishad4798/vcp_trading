@@ -92,7 +92,7 @@ object NotificationHelper {
         notifId: Int,
         title: String,
         body: String,
-        openTab: Int = 1,
+        openTab: Int = 0,
         channelId: String = VcpApp.CHANNEL_ALERTS,
         groupKey: String = GROUP_POSITIVE,
         summaryId: Int = SUMMARY_ID_POSITIVE,

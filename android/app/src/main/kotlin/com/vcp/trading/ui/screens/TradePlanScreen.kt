@@ -4,6 +4,7 @@ import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -12,7 +13,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -25,8 +28,11 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.chaquo.python.Python
 import com.vcp.trading.VcpApp
 import com.vcp.trading.bridge.VcpBridge
@@ -43,19 +49,23 @@ import java.io.File
 fun TradePlanScreen(
     bridge: VcpBridge,
     statusJson: JSONObject?,
-    onRefresh: () -> Unit
+    onRefresh: () -> Unit,
+    mode: String = "actionable"
 ) {
     val context = LocalContext.current
     val dataDir = remember { VcpApp.getDataDir(context) }
     val scope = rememberCoroutineScope()
     val isDark = isSystemInDarkTheme()
 
-    var selectedTab by remember { mutableIntStateOf(0) }
     var selectedSort by remember { mutableStateOf("RANK") } // RANK, VCP, RS, STOP
     var trackerFilter by remember { mutableStateOf("ALL") } // ALL, BUY_ZONE, WINNING, PENDING, STOPPED
     var loggingTrade by remember { mutableStateOf<JSONObject?>(null) }
     var viewingChartFor by remember { mutableStateOf<JSONObject?>(null) }
     var showSingleStockDialog by remember { mutableStateOf(false) }
+    var viewingDeepAiFor by remember { mutableStateOf<Pair<String, JSONObject?>?>(null) }
+    var isRunningDeepAiFor by remember { mutableStateOf<String?>(null) }
+
+    val deepAiReviewsMap = statusJson?.optJSONObject("deep_ai_reviews")
 
     val portfolio = statusJson?.optJSONObject("portfolio")
     val realPortfolio = statusJson?.optJSONObject("real_portfolio")
@@ -105,7 +115,23 @@ fun TradePlanScreen(
         }
     }
 
-    val rawList = if (selectedTab == 0) actionableSignals else signalsList
+    val rawList = if (mode == "actionable") actionableSignals else signalsList
+
+    fun openOrRunDeepAi(sym: String, cardDeepAi: JSONObject?) {
+        val cached = cardDeepAi?.takeIf { it.optString("detailed_report").isNotBlank() }
+            ?: deepAiReviewsMap?.optJSONObject(sym)?.takeIf { it.optString("detailed_report").isNotBlank() }
+        if (cached != null) {
+            viewingDeepAiFor = sym to cached
+            return
+        }
+        isRunningDeepAiFor = sym
+        bridge.deepAiAnalyzeStock(sym) { res ->
+            isRunningDeepAiFor = null
+            res.onSuccess { rev ->
+                viewingDeepAiFor = sym to rev
+            }
+        }
+    }
 
     val displayList = remember(rawList, selectedSort) {
         val gradeOrder = mapOf("A+" to 6, "A" to 5, "B" to 4, "C" to 3, "PASS" to 1)
@@ -145,49 +171,35 @@ fun TradePlanScreen(
         }
     }
 
-    Scaffold(
-        topBar = {
-            Column {
-                TabRow(
-                    selectedTabIndex = selectedTab,
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    contentColor = MaterialTheme.colorScheme.primary
-                ) {
-                    Tab(
-                        selected = selectedTab == 0,
-                        onClick = { selectedTab = 0 },
-                        text = {
-                            Text(
-                                "Actionable Plan (${actionableSignals.size})",
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 13.5.sp,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    )
-                    Tab(
-                        selected = selectedTab == 1,
-                        onClick = { selectedTab = 1 },
-                        text = {
-                            Text(
-                                "Watchlist (${signalsList.size})",
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 13.5.sp,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    )
-                }
-            }
-        }
-    ) { padding ->
+    Scaffold { padding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
         ) {
+            // Compact Section Header + Date (Regime is already in top-right badge)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (mode == "actionable") "Actionable Plan (${actionableSignals.size})" else "Watchlist (${signalsList.size})",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                if (runDate.isNotBlank()) {
+                    Text(
+                        text = "Scan: $runDate",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
             // Compact Single-Row Action & AI Bar (no duplicate Regime/Date or Paste clutter)
             LazyRow(
                 modifier = Modifier
@@ -298,7 +310,7 @@ fun TradePlanScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        if (selectedTab == 0) "No high-conviction actionable signals today. Check Watchlist or run Scan Now."
+                        if (mode == "actionable") "No high-conviction actionable signals today. Check Watchlist or run Scan Now."
                         else "No scanned stocks available. Run today's scan first.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -310,7 +322,7 @@ fun TradePlanScreen(
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    if (selectedTab == 0 && (aiMarketBrief.isNotBlank() || aiPortfolioAdvice.isNotBlank())) {
+                    if (mode == "actionable" && (aiMarketBrief.isNotBlank() || aiPortfolioAdvice.isNotBlank())) {
                         item {
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
@@ -345,7 +357,7 @@ fun TradePlanScreen(
                             }
                         }
                     }
-                    if (selectedTab == 0 && swapSuggestions.length() > 0) {
+                    if (mode == "actionable" && swapSuggestions.length() > 0) {
                         item {
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
@@ -375,17 +387,20 @@ fun TradePlanScreen(
                     }
                     items(displayList) { signal ->
                         val sym = signal.optString("symbol")
+                        val cardDeepAi = signal.optJSONObject("deep_ai") ?: deepAiReviewsMap?.optJSONObject(sym)
                         RankedSignalCard(
                             signal = signal,
                             isDark = isDark,
                             realCapital = realCapital,
+                            deepAiReview = cardDeepAi,
+                            isRunningDeepAi = (isRunningDeepAiFor == sym),
                             onOpenLiveChart = { viewingChartFor = signal },
                             onOpenTradingView = { s ->
                                 val url = "https://in.tradingview.com/chart/?symbol=NSE:$s"
                                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                             },
-                            onAiAnalyzeSingle = {
-                                bridge.aiReview(sym)
+                            onDeepAiAnalyzeSingle = {
+                                openOrRunDeepAi(sym, cardDeepAi)
                             },
                             onLogRealTrade = {
                                 loggingTrade = signal
@@ -581,22 +596,14 @@ fun TradePlanScreen(
                             ) { Text("📊 Chart", fontSize = 11.sp) }
                             OutlinedButton(
                                 onClick = {
-                                    bridge.aiReview(sSym) {
-                                        scope.launch(Dispatchers.IO) {
-                                            val rStr = Python.getInstance().getModule("app_entry")
-                                                .callAttr("analyze_single_stock", dataDir.absolutePath, sSym).toString()
-                                            val rJson = JSONObject(rStr)
-                                            withContext(Dispatchers.Main) {
-                                                if (rJson.optBoolean("success", false)) {
-                                                    singleResult = rJson.optJSONObject("stock")
-                                                }
-                                            }
-                                        }
-                                    }
+                                    val targetSym = sSym
+                                    val cached = st.optJSONObject("deep_ai") ?: deepAiReviewsMap?.optJSONObject(targetSym)
+                                    showSingleStockDialog = false
+                                    openOrRunDeepAi(targetSym, cached)
                                 },
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1.25f),
                                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)
-                            ) { Text("✨ AI", fontSize = 11.sp) }
+                            ) { Text("✨ Deep AI", fontSize = 11.sp, maxLines = 1, softWrap = false) }
                             OutlinedButton(
                                 onClick = {
                                     loggingTrade = st
@@ -614,6 +621,192 @@ fun TradePlanScreen(
             }
         )
     }
+
+    viewingDeepAiFor?.let { (deepSym, initialRev) ->
+        var currentRev by remember(deepSym) { mutableStateOf(initialRev) }
+        var refreshingDeep by remember(deepSym) { mutableStateOf(false) }
+
+        Dialog(
+            onDismissRequest = { viewingDeepAiFor = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth(0.95f)
+                    .fillMaxHeight(0.88f),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 6.dp
+            ) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    // Sheet Header
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(if (isDark) Color(0xFF1A1F24) else Color(0xFFF1F3F5))
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "✨ Deep AI Research: $deepSym",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp
+                            )
+                            val rDate = currentRev?.optString("review_date", "") ?: ""
+                            if (rDate.isNotBlank()) {
+                                Text(
+                                    "Report Date: $rDate",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        IconButton(onClick = { viewingDeepAiFor = null }, modifier = Modifier.size(30.dp)) {
+                            Icon(Icons.Filled.Close, contentDescription = "Close")
+                        }
+                    }
+
+                    // Body
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .verticalScroll(rememberScrollState())
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        val rev = currentRev
+                        if (rev == null) {
+                            Text("No Deep AI report yet. Tap Refresh Deep AI below to generate one.")
+                        } else {
+                            val dGrade = rev.optString("grade", "")
+                            val dVerdict = rev.optString("verdict", "")
+                            val dTarget = rev.optDouble("target", 0.0)
+                            val dDetailed = rev.optString("detailed_report", "")
+                            val dSetup = rev.optString("setup_summary", "")
+                            val dVol = rev.optString("volume_price_analysis", "")
+                            val dEarn = rev.optString("earnings_financials", "")
+                            val dNews = rev.optString("news_catalysts", "")
+                            val dHold = rev.optString("hold_exit_plan", "")
+                            val dRisk = rev.optString("failure_risk", "")
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (dGrade.isNotBlank()) {
+                                    Badge(containerColor = MaterialTheme.colorScheme.primaryContainer) {
+                                        Text(
+                                            dGrade,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                if (dVerdict.isNotBlank()) {
+                                    Badge(containerColor = Color(0xFF00C087).copy(alpha = 0.2f)) {
+                                        Text(
+                                            dVerdict,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isDark) Color(0xFF00C087) else Color(0xFF2E7D32),
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                if (dTarget > 0) {
+                                    Text(
+                                        "Target ₹${String.format("%,.0f", dTarget)}",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp,
+                                        color = if (isDark) Color(0xFF00C087) else Color(0xFF2E7D32)
+                                    )
+                                }
+                            }
+
+                            @Composable
+                            fun DeepSection(title: String, body: String, tint: Color = Color.Unspecified) {
+                                if (body.isBlank() || body == "null") return
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (isDark) Color(0xFF1A1D21) else Color(0xFFF8F9FA)
+                                ) {
+                                    Column(modifier = Modifier.padding(12.dp)) {
+                                        Text(
+                                            title,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 12.5.sp,
+                                            color = if (tint != Color.Unspecified) tint else MaterialTheme.colorScheme.primary
+                                        )
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            body,
+                                            fontSize = 12.5.sp,
+                                            lineHeight = 18.sp,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
+
+                            DeepSection("📋 Detailed Research Report", dDetailed)
+                            DeepSection("📈 Setup & Structure", dSetup)
+                            DeepSection("📊 3M Volume & Price Action", dVol)
+                            DeepSection("💰 Earnings & Financials", dEarn)
+                            DeepSection("📰 News & Catalysts", dNews)
+                            DeepSection("🎯 Hold / Exit Execution Plan", dHold)
+                            DeepSection("⚠️ Key Failure Risk", dRisk, if (isDark) Color(0xFFFAB219) else Color(0xFFE65100))
+                        }
+                    }
+
+                    // Bottom Action Bar
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = { bridge.exportDeepPromptAndShare(deepSym) },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Text("Claude Prompt", fontSize = 12.sp)
+                        }
+                        Button(
+                            enabled = !refreshingDeep,
+                            onClick = {
+                                refreshingDeep = true
+                                bridge.deepAiAnalyzeStock(deepSym) { res ->
+                                    refreshingDeep = false
+                                    res.onSuccess { updated -> currentRev = updated }
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            if (refreshingDeep) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Analyzing…", fontSize = 12.sp)
+                            } else {
+                                Text("↻ Re-run Deep AI", fontSize = 12.sp)
+                            }
+                        }
+                        TextButton(onClick = { viewingDeepAiFor = null }) {
+                            Text("Close", fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -621,9 +814,11 @@ fun RankedSignalCard(
     signal: JSONObject,
     isDark: Boolean,
     realCapital: Double,
+    deepAiReview: JSONObject? = null,
+    isRunningDeepAi: Boolean = false,
     onOpenLiveChart: () -> Unit,
     onOpenTradingView: (String) -> Unit,
-    onAiAnalyzeSingle: () -> Unit,
+    onDeepAiAnalyzeSingle: () -> Unit,
     onLogRealTrade: () -> Unit
 ) {
     var showCautions by remember { mutableStateOf(false) }
@@ -677,13 +872,16 @@ fun RankedSignalCard(
         )
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
-            // Header: Rank Badge, Symbol, Action Badge, TradingView icon
+            // Header: Rank Badge, Symbol, Action Badge, Deep AI pill, Chart & TradingView icon
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     if (rank > 0) {
                         Surface(
                             color = if (isTopPick) Color(0xFFE65100) else MaterialTheme.colorScheme.surfaceVariant,
@@ -702,8 +900,11 @@ fun RankedSignalCard(
 
                     Text(
                         symbol,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold
+                        fontSize = 16.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Badge(
@@ -713,24 +914,62 @@ fun RankedSignalCard(
                             action,
                             color = actionColor,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 11.sp,
+                            fontSize = 10.5.sp,
+                            maxLines = 1,
+                            softWrap = false,
                             modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
                         )
                     }
                 }
 
+                Spacer(modifier = Modifier.width(6.dp))
+
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = onAiAnalyzeSingle,
-                        modifier = Modifier.size(28.dp)
-                    ) {
-                        Icon(
-                            Icons.Filled.AutoAwesome,
-                            contentDescription = "AI Analyze Stock",
-                            tint = Color(0xFFFAB219),
-                            modifier = Modifier.size(16.dp)
+                    val hasDeep = deepAiReview != null && deepAiReview.optString("detailed_report").isNotBlank()
+                    val deepGrade = deepAiReview?.optString("grade", "") ?: ""
+                    Surface(
+                        onClick = { if (!isRunningDeepAi) onDeepAiAnalyzeSingle() },
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (hasDeep) Color(0xFF00C087).copy(alpha = 0.16f) else Color(0xFFFAB219).copy(alpha = 0.16f),
+                        border = BorderStroke(
+                            0.75.dp,
+                            if (hasDeep) Color(0xFF00C087).copy(alpha = 0.5f) else Color(0xFFFAB219).copy(alpha = 0.55f)
                         )
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            if (isRunningDeepAi) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(11.dp),
+                                    strokeWidth = 1.6.dp,
+                                    color = Color(0xFFFAB219)
+                                )
+                                Text(
+                                    "Deep…",
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isDark) Color(0xFFFAB219) else Color(0xFF8D5B00)
+                                )
+                            } else {
+                                Text(
+                                    if (hasDeep && deepGrade.isNotBlank()) "✨ Deep ($deepGrade)" else "✨ Deep AI",
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    color = if (hasDeep) {
+                                        if (isDark) Color(0xFF00C087) else Color(0xFF1B5E20)
+                                    } else {
+                                        if (isDark) Color(0xFFFAB219) else Color(0xFF8D5B00)
+                                    }
+                                )
+                            }
+                        }
                     }
+                    Spacer(modifier = Modifier.width(2.dp))
                     IconButton(
                         onClick = onOpenLiveChart,
                         modifier = Modifier.size(28.dp)

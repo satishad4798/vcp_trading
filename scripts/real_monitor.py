@@ -205,7 +205,7 @@ def run_hourly_real_monitor(data_dir: str, include_news: bool = True) -> str:
                 "symbol": sym,
                 "category": category,
                 "group": group,
-                "tab": 0,  # Portfolio -> Real Trades
+                "tab": 1,  # Real Trades
             })
 
         # 1. Stop Loss & Profit / Custom Target % Milestones (based on Real Trade entry & stop)
