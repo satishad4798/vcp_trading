@@ -56,7 +56,6 @@ fun TradePlanScreen(
     var loggingTrade by remember { mutableStateOf<JSONObject?>(null) }
     var viewingChartFor by remember { mutableStateOf<JSONObject?>(null) }
     var showSingleStockDialog by remember { mutableStateOf(false) }
-    var showPasteAiDialog by remember { mutableStateOf(false) }
 
     val portfolio = statusJson?.optJSONObject("portfolio")
     val realPortfolio = statusJson?.optJSONObject("real_portfolio")
@@ -189,95 +188,56 @@ fun TradePlanScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            // Action & AI Bar
-            Card(
+            // Compact Single-Row Action & AI Bar (no duplicate Regime/Date or Paste clutter)
+            LazyRow(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
-                shape = RoundedCornerShape(10.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = if (isDark) Color(0xFF1E2225) else Color(0xFFF1F3F5)
-                )
+                    .padding(horizontal = 14.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.padding(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                item {
+                    OutlinedButton(
+                        onClick = { showSingleStockDialog = true },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                        modifier = Modifier.height(32.dp)
                     ) {
-                        Column {
-                            Text(
-                                "Date: $runDate",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("Regime: ", style = MaterialTheme.typography.bodySmall)
-                                Text(
-                                    marketState,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (marketState == "STRONG") Color(0xFF00C087) else Color(0xFFFAB219)
-                                )
-                            }
-                        }
-
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(
-                                onClick = { showSingleStockDialog = true },
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                            ) {
-                                Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(15.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Stock", fontSize = 12.sp)
-                            }
-                            FilledTonalButton(
-                                onClick = { bridge.runToday() },
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                            ) {
-                                Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Scan Now", fontSize = 12.sp)
-                            }
-                        }
+                        Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Stock", fontSize = 11.5.sp)
                     }
-
-                    Spacer(modifier = Modifier.height(6.dp))
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                }
+                item {
+                    FilledTonalButton(
+                        onClick = { bridge.runToday() },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                        modifier = Modifier.height(32.dp)
                     ) {
-                        Text("AI (Shortlist):", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            OutlinedButton(
-                                onClick = { bridge.aiReview() },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                            ) {
-                                Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(13.dp))
-                                Spacer(modifier = Modifier.width(3.dp))
-                                Text("Gemini", fontSize = 11.sp)
-                            }
-
-                            OutlinedButton(
-                                onClick = { bridge.exportPromptAndShare() },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                            ) {
-                                Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(13.dp))
-                                Spacer(modifier = Modifier.width(3.dp))
-                                Text("Claude", fontSize = 11.sp)
-                            }
-
-                            OutlinedButton(
-                                onClick = { showPasteAiDialog = true },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                            ) {
-                                Text("Paste", fontSize = 11.sp)
-                            }
-                        }
+                        Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Scan", fontSize = 11.5.sp)
+                    }
+                }
+                item {
+                    OutlinedButton(
+                        onClick = { bridge.aiReview() },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                        modifier = Modifier.height(32.dp)
+                    ) {
+                        Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(13.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Gemini AI", fontSize = 11.5.sp)
+                    }
+                }
+                item {
+                    OutlinedButton(
+                        onClick = { bridge.exportPromptAndShare() },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                        modifier = Modifier.height(32.dp)
+                    ) {
+                        Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(13.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Claude", fontSize = 11.5.sp)
                     }
                 }
             }
@@ -512,49 +472,6 @@ fun TradePlanScreen(
     }
 
     // Paste Claude / Manual AI Reply JSON Dialog
-    if (showPasteAiDialog) {
-        var pasteText by remember { mutableStateOf("") }
-        var savingAi by remember { mutableStateOf(false) }
-        AlertDialog(
-            onDismissRequest = { showPasteAiDialog = false },
-            title = { Text("Paste AI Review Reply", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Paste the full response (containing the ```json [...] ``` block) from Claude or Gemini:",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    OutlinedTextField(
-                        value = pasteText,
-                        onValueChange = { pasteText = it },
-                        label = { Text("AI Response / JSON") },
-                        minLines = 4,
-                        maxLines = 8,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    enabled = !savingAi && pasteText.isNotBlank(),
-                    onClick = {
-                        savingAi = true
-                        bridge.recordManualAiReview(pasteText) { ok, msg ->
-                            savingAi = false
-                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                            if (ok) showPasteAiDialog = false
-                        }
-                    }
-                ) {
-                    Text(if (savingAi) "Saving..." else "Save Grades")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showPasteAiDialog = false }) { Text("Cancel") }
-            }
-        )
-    }
-
     // Single-Stock VCP + AI Analyzer Dialog
     if (showSingleStockDialog) {
         var querySym by remember { mutableStateOf("") }

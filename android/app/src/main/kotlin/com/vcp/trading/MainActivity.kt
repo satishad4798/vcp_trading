@@ -160,10 +160,11 @@ fun MainAppScaffold(
     val portfolio = statusJson?.optJSONObject("portfolio")
     val benchClose = portfolio?.optDouble("bench_close", 0.0) ?: 0.0
     val marketState = portfolio?.optString("market_state", "STRONG") ?: "STRONG"
+    val runDate = portfolio?.optString("run_date", "") ?: ""
 
     Scaffold(
         topBar = {
-            // Zerodha-style Indices / Market Ticker Header
+            // Compact Indices / Market Ticker Header
             Surface(
                 color = if (darkTheme) Color(0xFF14171A) else Color(0xFFF1F3F5),
                 tonalElevation = 2.dp,
@@ -172,31 +173,39 @@ fun MainAppScaffold(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                        .padding(horizontal = 14.dp, vertical = 5.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Left: Benchmark Ticker
+                    // Left: Benchmark Ticker + Date
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             "NIFTY 500",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
                         Text(
                             if (benchClose > 0) String.format("%,.2f", benchClose) else "23,949.35",
-                            fontSize = 13.sp,
+                            fontSize = 12.5.sp,
                             fontWeight = FontWeight.Bold
                         )
+                        if (runDate.length >= 10) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                "• ${runDate.substring(5)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
 
-                    // Right: Notifications Bell & Market Regime
+                    // Right: Notifications Bell & Market Regime Badge
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         val unreadNotifs = statusJson?.optInt("unread_notifications", 0) ?: 0
                         IconButton(
                             onClick = { showNotificationsSheet = true },
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier.size(28.dp)
                         ) {
                             BadgedBox(
                                 badge = {
@@ -211,19 +220,13 @@ fun MainAppScaffold(
                                     Icons.Filled.Notifications,
                                     contentDescription = "Notifications",
                                     tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(20.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
 
-                        Spacer(modifier = Modifier.width(10.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
 
-                        Text(
-                            "REGIME",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
                         Badge(
                             containerColor = if (marketState == "STRONG") Color(0xFF00C087).copy(alpha = 0.2f)
                             else Color(0xFFFAB219).copy(alpha = 0.2f)
@@ -232,8 +235,8 @@ fun MainAppScaffold(
                                 marketState,
                                 color = if (marketState == "STRONG") Color(0xFF00C087) else Color(0xFFFAB219),
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 11.sp,
-                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                                fontSize = 10.5.sp,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
                     }

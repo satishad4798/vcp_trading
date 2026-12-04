@@ -1297,13 +1297,42 @@ fun ShadowHoldingItemRow(
     val isProfit = pnlAmount >= 0
     val pnlColor = if (isProfit) greenColor else redColor
     val prefix = if (isProfit) "+" else ""
+    var expanded by remember(symbol) { mutableStateOf(false) }
 
-    Column(
+    val tpAction = item.optString("action", "")
+    val tpOrderSpec = item.optString("order_spec", "")
+    val tpTt = item.optString("tt", "")
+    val tpRs = item.optDouble("rs_rating", 0.0)
+    val tpVcp = item.optInt("vcp_score", 0)
+    val tpVolDry = item.optDouble("vol_dryup", 0.0)
+    val tpContractions = item.optString("contractions", "")
+    val tpBaseDays = item.optInt("base_days", 0)
+    val tpWhy = item.optJSONArray("why_bullets") ?: JSONArray()
+    val tpCautions = item.optJSONArray("cautions") ?: JSONArray()
+    val tpQty = item.optInt("suggested_qty", 0)
+    val tpAlloc = item.optDouble("suggested_alloc", 0.0)
+    val events = item.optJSONArray("lifecycle_events") ?: JSONArray()
+    val aiGrade = item.optString("ai_grade", "").let { if (it == "null") "" else it }
+    val aiVerdict = item.optString("ai_verdict", "").let { if (it == "null") "" else it }
+    val aiCatalyst = item.optString("ai_catalyst", "").let { if (it == "null") "" else it }
+    val aiThesis = item.optString("ai_thesis", "").let { if (it == "null") "" else it }
+    val aiRisks = item.optString("ai_risks", "").let { if (it == "null") "" else it }
+
+    Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .padding(horizontal = 12.dp, vertical = 5.dp),
+        shape = RoundedCornerShape(10.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (isDark) Color(0xFF1B1E21) else Color(0xFFF8F9FA)
+        )
     ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onClick)
+                .padding(12.dp)
+        ) {
         // Line 1: Qty • Trigger Price (left) | Status Badge (right)
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1386,7 +1415,8 @@ fun ShadowHoldingItemRow(
         // Line 3: Standard ₹1L Invested (left) | Stop & LTP (right)
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 "Cost ₹${String.format("%,.0f", invested)}",
@@ -1398,6 +1428,84 @@ fun ShadowHoldingItemRow(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { expanded = !expanded }
+                .padding(vertical = 2.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                if (expanded) "▼ Hide Trade Plan & Lifecycle" else "▶ Setup, Trade Plan & AI",
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary
+            )
+            if (tpAction.isNotBlank()) {
+                Text(
+                    "$tpAction · VCP $tpVcp/5 · RS ${tpRs.toInt()}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        if (expanded) {
+            Spacer(modifier = Modifier.height(6.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+            Spacer(modifier = Modifier.height(6.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (tpOrderSpec.isNotBlank()) {
+                    Text(tpOrderSpec, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+                }
+                if (tpTt.isNotBlank() || tpContractions.isNotBlank()) {
+                    Text(
+                        "TT $tpTt · DryUp ${tpVolDry}x · ${tpBaseDays}d · Contractions: $tpContractions",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                for (i in 0 until tpWhy.length()) {
+                    Text("• ${tpWhy.getString(i)}", fontSize = 11.5.sp)
+                }
+                for (i in 0 until tpCautions.length()) {
+                    Text("⚠ ${tpCautions.getString(i)}", fontSize = 11.sp, color = Color(0xFFFAB219))
+                }
+                if (tpQty > 0) {
+                    Text(
+                        "1% Risk Sizing: Buy $tpQty sh @ ₹${String.format("%,.1f", ltp)} (Alloc ₹${String.format("%,.0f", tpAlloc)})",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                if (aiGrade.isNotBlank() || aiThesis.isNotBlank()) {
+                    Text(
+                        "✨ AI: $aiGrade $aiVerdict${if (aiCatalyst.isNotBlank()) " • 📰 $aiCatalyst" else ""}",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    if (aiThesis.isNotBlank()) {
+                        Text(aiThesis, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (aiRisks.isNotBlank()) {
+                        Text("⚠ AI Risk: $aiRisks", fontSize = 11.sp, color = Color(0xFFFAB219))
+                    }
+                }
+                if (events.length() > 0) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text("Lifecycle:", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                    for (i in 0 until events.length()) {
+                        Text(events.getString(i), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
         }
     }
 }
@@ -1515,9 +1623,12 @@ fun HoldingItemRow(
             val stopPlan = aiRev.optString("stop_plan", "")
             val detail = aiRev.optString("detailed_review", "")
             val revDate = aiRev.optString("review_date", "")
+            var aiExpanded by remember(symbol) { mutableStateOf(false) }
             Spacer(modifier = Modifier.height(6.dp))
             Surface(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { aiExpanded = !aiExpanded },
                 shape = RoundedCornerShape(8.dp),
                 color = if (isDark) Color(0xFF141E2B) else Color(0xFFEAF2FD)
             ) {
@@ -1528,7 +1639,7 @@ fun HoldingItemRow(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            "🤖 AI Review: $aiAct",
+                            "${if (aiExpanded) "▼" else "▶"} 🤖 AI Review: $aiAct",
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (aiAct == "EXIT") redColor else MaterialTheme.colorScheme.primary
@@ -1537,17 +1648,27 @@ fun HoldingItemRow(
                             Text(revDate, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
-                    if (horizon.isNotBlank()) {
-                        Text("⏱ Hold Till: $horizon", fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+                    if (!aiExpanded && horizon.isNotBlank()) {
+                        Text(
+                            "⏱ $horizon",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
                     }
-                    if (vp.isNotBlank()) {
-                        Text("📊 Vol & Price: $vp", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    if (stopPlan.isNotBlank()) {
-                        Text("🛡 Stop Plan: $stopPlan", fontSize = 11.5.sp, color = Color(0xFFFAB219))
-                    }
-                    if (detail.isNotBlank()) {
-                        Text(detail, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurface)
+                    if (aiExpanded) {
+                        if (horizon.isNotBlank()) {
+                            Text("⏱ Hold Till: $horizon", fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+                        }
+                        if (vp.isNotBlank()) {
+                            Text("📊 Vol & Price: $vp", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (stopPlan.isNotBlank()) {
+                            Text("🛡 Stop Plan: $stopPlan", fontSize = 11.5.sp, color = Color(0xFFFAB219))
+                        }
+                        if (detail.isNotBlank()) {
+                            Text(detail, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurface)
+                        }
                     }
                 }
             }
