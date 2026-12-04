@@ -18,6 +18,8 @@ class VcpApp : Application() {
     companion object {
         const val CHANNEL_RUNNING = "vcp_channel_running"
         const val CHANNEL_ALERTS = "vcp_channel_alerts"
+        const val CHANNEL_NEGATIVE_ALERTS = "vcp_channel_negative_alerts"
+        const val CHANNEL_AI_REVIEWS = "vcp_channel_ai_reviews"
         lateinit var instance: VcpApp
             private set
 
@@ -42,8 +44,9 @@ class VcpApp : Application() {
         // 2. Setup Notification Channels
         createNotificationChannels()
 
-        // 3. Schedule exact AlarmManager for 12:00 IST
+        // 3. Schedule exact AlarmManager for 12:00 / 15:05 IST scan & 14:00 IST Real Holdings AI
         AlarmScheduler.scheduleNextDailyAlarm(this)
+        AlarmScheduler.scheduleNextRealAiAlarm(this)
 
         // 4. Schedule periodic safety net WorkManager worker
         setupCatchupWorker()
@@ -63,15 +66,35 @@ class VcpApp : Application() {
 
             val alertsChannel = NotificationChannel(
                 CHANNEL_ALERTS,
-                "VCP Trade Alerts",
+                "VCP Trade Alerts & Picks",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "High priority trade alerts, buy signals, and daily summaries"
+                description = "Daily top picks, positive moves, and profit targets"
+                enableVibration(true)
+            }
+
+            val negativeChannel = NotificationChannel(
+                CHANNEL_NEGATIVE_ALERTS,
+                "Negative Holding Alerts & Risk News",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Stock drops (-1%, -2%...), stop-loss hits, and negative breaking news on real holdings"
+                enableVibration(true)
+            }
+
+            val aiChannel = NotificationChannel(
+                CHANNEL_AI_REVIEWS,
+                "Real Holdings AI Reviews (2 PM)",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Detailed 2:00 PM IST AI review of active real holdings, volume, price action & hold horizon"
                 enableVibration(true)
             }
 
             notificationManager.createNotificationChannel(runningChannel)
             notificationManager.createNotificationChannel(alertsChannel)
+            notificationManager.createNotificationChannel(negativeChannel)
+            notificationManager.createNotificationChannel(aiChannel)
         }
     }
 

@@ -26,6 +26,7 @@ class TradingService : Service() {
     companion object {
         private const val TAG = "TradingService"
         const val ACTION_EXECUTE_DAILY_RUN = "com.vcp.trading.ACTION_EXECUTE_DAILY_RUN"
+        const val ACTION_EXECUTE_REAL_AI_REVIEW = "com.vcp.trading.ACTION_EXECUTE_REAL_AI_REVIEW"
         const val ACTION_RUN_FINISHED = "com.vcp.trading.ACTION_RUN_FINISHED"
         private const val ONGOING_NOTIFICATION_ID = 2001
         private const val ALERT_NOTIFICATION_ID = 2002
@@ -36,9 +37,16 @@ class TradingService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        Log.i(TAG, "TradingService started with action: ${intent?.action}")
+        val svcAction = intent?.action ?: ACTION_EXECUTE_DAILY_RUN
+        Log.i(TAG, "TradingService started with action: $svcAction")
 
-        val ongoingNotification = createOngoingNotification("Analyzing VCP setups & holding alerts...")
+        val isRealAi = svcAction == ACTION_EXECUTE_REAL_AI_REVIEW
+        val ongoingText = if (isRealAi) {
+            "Running 2 PM AI Review on your Real Holdings..."
+        } else {
+            "Analyzing VCP setups & holding alerts..."
+        }
+        val ongoingNotification = createOngoingNotification(ongoingText)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(
                 ONGOING_NOTIFICATION_ID,
@@ -51,24 +59,49 @@ class TradingService : Service() {
 
         serviceScope.launch {
             try {
-                executeAnalysis()
+                if (isRealAi) {
+                    executeRealHoldingsAiReview()
+                } else {
+                    executeAnalysis()
+                }
             } catch (e: Exception) {
                 Log.e(TAG, "Error executing analysis: ${e.message}", e)
                 NotificationHelper.postDirect(
                     this@TradingService,
                     ALERT_NOTIFICATION_ID,
-                    "VCP Analysis Failed",
+                    if (isRealAi) "Real AI Review Failed" else "VCP Analysis Failed",
                     e.localizedMessage ?: "Unknown error",
-                    openTab = 1
+                    openTab = if (isRealAi) 0 else 1
                 )
             } finally {
                 AlarmScheduler.scheduleNextDailyAlarm(this@TradingService)
+                AlarmScheduler.scheduleNextRealAiAlarm(this@TradingService)
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }
         }
 
         return START_NOT_STICKY
+    }
+
+    private suspend fun executeRealHoldingsAiReview() {
+        val prefs = getSharedPreferences("vcp_prefs", MODE_PRIVATE)
+        val apiKey = prefs.getString("gemini_api_key", "") ?: ""
+        val todayStr = java.time.ZonedDateTime.now(AlarmScheduler.IST_ZONE).toLocalDate().toString()
+        if (apiKey.isBlank()) {
+            Log.i(TAG, "Skipping scheduled 2 PM Real Holdings AI Review: Gemini API key not set")
+            return
+        }
+        val res = GeminiReviewService.runRealHoldingsReview(this, apiKey, "", postNotifications = true)
+        res.onSuccess { count ->
+            prefs.edit().putString("last_real_ai_date", todayStr).apply()
+            if (count > 0 && DriveSyncManager.isAutoSyncEnabled(this)) {
+                DriveSyncManager.pushDatabaseNow(this, "real_ai_review")
+            }
+            sendBroadcast(Intent(ACTION_RUN_FINISHED).apply { setPackage(packageName) })
+        }.onFailure { err ->
+            Log.e(TAG, "Scheduled Real AI review failed: ${err.message}")
+        }
     }
 
     private suspend fun executeAnalysis() {

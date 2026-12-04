@@ -80,6 +80,20 @@ CREATE TABLE IF NOT EXISTS ai_briefs (
     portfolio_advice TEXT,
     created_at TEXT
 );
+CREATE TABLE IF NOT EXISTS real_ai_reviews (
+    review_date TEXT,
+    symbol TEXT,
+    action TEXT,
+    hold_horizon TEXT,
+    volume_price_action TEXT,
+    stop_plan TEXT,
+    detailed_review TEXT,
+    entry_price REAL,
+    current_price REAL,
+    pnl_pct REAL,
+    created_at TEXT,
+    PRIMARY KEY(review_date, symbol)
+);
 CREATE TABLE IF NOT EXISTS equity (
     run_date TEXT PRIMARY KEY, cash REAL, positions_value REAL, equity REAL,
     exposure_pct REAL, open_positions INTEGER, realized_pnl REAL, unrealized_pnl REAL,

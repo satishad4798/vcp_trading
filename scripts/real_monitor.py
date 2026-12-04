@@ -37,6 +37,19 @@ HIGH_IMPACT_KEYWORDS = (
     "board", "approval", "usfda", "stake", "buyback", "ipo", "guidance"
 )
 
+NEGATIVE_NEWS_KEYWORDS = (
+    "loss", "fall", "falls", "fell", "drop", "drops", "dropped", "decline",
+    "declines", "slump", "plunge", "crash", "tumble", "downgrade", "penalty",
+    "fine", "sebi", "fraud", "raid", "notice", "default", "resign", "resigns",
+    "pledge", "miss", "misses", "weak", "cut", "cuts", "probe", "suspend",
+    "warning", "lawsuit", "recall", "ban", "debt", "deficit", "crackdown"
+)
+
+
+def is_negative_headline(title: str) -> bool:
+    lower_t = title.lower()
+    return any(kw in lower_t for kw in NEGATIVE_NEWS_KEYWORDS)
+
 
 def _norm_title_hash(symbol: str, raw_title: str) -> str:
     # Strip trailing " - Publisher" from Google News titles before hashing
@@ -183,13 +196,15 @@ def run_hourly_real_monitor(data_dir: str, include_news: bool = True) -> str:
         sent_types = set((state_row["last_alert_types"] or "").split(",")) if state_row else set()
         sent_types.discard("")
 
-        def _emit(kind: str, title: str, body: str, category: str):
+        def _emit(kind: str, title: str, body: str, category: str, group: str = "positive"):
             _record_notif_db(conn, today, title, body, category, sym)
             notifications_to_post.append({
                 "kind": kind,
                 "title": title,
                 "body": body,
                 "symbol": sym,
+                "category": category,
+                "group": group,
                 "tab": 0,  # Portfolio -> Real Trades
             })
 
@@ -200,6 +215,7 @@ def run_hourly_real_monitor(data_dir: str, include_news: bool = True) -> str:
                 f"SELL NOW: {sym} Stop Hit",
                 f"LTP ₹{ltp:,.2f} breached your stop ₹{stop:,.2f} ({pnl_pct:+.1f}% from entry ₹{entry:,.2f}).",
                 "SELL",
+                group="negative",
             )
             sent_types.add("EXIT_STOP")
 
@@ -209,6 +225,7 @@ def run_hourly_real_monitor(data_dir: str, include_news: bool = True) -> str:
                 f"TARGET HIT: {sym} ({pnl_pct:+.1f}%)",
                 f"Reached your +{float(target_pct):.1f}% target @ ₹{ltp:,.2f} (entry ₹{entry:,.2f}). Book profit or trail stop.",
                 "SELL",
+                group="positive",
             )
             sent_types.add("CUSTOM_TARGET")
         if pnl_pct >= 20.0 and partials == 0 and "TRIM_20" not in sent_types:
@@ -216,7 +233,8 @@ def run_hourly_real_monitor(data_dir: str, include_news: bool = True) -> str:
                 "HOLDING_ALERT",
                 f"PROFIT +20%: Trim {sym}",
                 f"Up {pnl_pct:+.1f}% @ ₹{ltp:,.2f} (+2R hit). Consider selling 50% and raising stop to breakeven ₹{entry:,.2f}.",
-                "SELL",
+                "PARTIAL_SELL",
+                group="positive",
             )
             sent_types.add("TRIM_20")
         if pnl_pct >= 10.0 and stop > 0 and stop < entry and "STOP_BE_10" not in sent_types:
@@ -225,6 +243,7 @@ def run_hourly_real_monitor(data_dir: str, include_news: bool = True) -> str:
                 f"RAISE STOP: {sym} (+{pnl_pct:.1f}%)",
                 f"Now @ ₹{ltp:,.2f}. Move your stop-loss up from ₹{stop:,.2f} to breakeven ₹{entry:,.2f}.",
                 "STOP_MOVE",
+                group="positive",
             )
             sent_types.add("STOP_BE_10")
 
@@ -248,11 +267,14 @@ def run_hourly_real_monitor(data_dir: str, include_news: bool = True) -> str:
             prev_close = float(q.get("prev_close") or ltp)
             arrow = "📈" if bucket > 0 else "📉"
             verb = "up" if bucket > 0 else "down"
+            move_cat = "GAIN_MOVE" if bucket > 0 else "LOSS_MOVE"
+            move_grp = "positive" if bucket > 0 else "negative"
             _emit(
                 "INTRADAY_MOVE",
                 f"{arrow} {sym} {verb} {intraday_pct:+.2f}% today",
                 f"Trading @ ₹{ltp:,.2f} vs prev close ₹{prev_close:,.2f} (overall {pnl_pct:+.2f}% vs entry ₹{entry:,.2f}, stop ₹{stop:,.2f}).",
-                "PRICE_MOVE",
+                move_cat,
+                group=move_grp,
             )
             new_bucket = bucket
 
@@ -269,13 +291,21 @@ def run_hourly_real_monitor(data_dir: str, include_news: bool = True) -> str:
         if include_news:
             fresh_news = fetch_stock_news_today(conn, sym)
             if fresh_news:
-                high_first = fresh_news[0]
-                headline = high_first["title"].rsplit(" - ", 1)[0]
-                prefix = "🚨 BIG NEWS" if high_first["is_high_impact"] else "📰 News"
-                body = f"{headline} ({high_first['pub_date']})"
+                neg_item = next((n for n in fresh_news if is_negative_headline(n["title"])), None)
+                top_item = neg_item or fresh_news[0]
+                is_neg = neg_item is not None
+                headline = top_item["title"].rsplit(" - ", 1)[0]
+                prefix = "🚨 NEGATIVE NEWS" if is_neg else ("🔥 BIG NEWS" if top_item["is_high_impact"] else "📰 News")
+                body = f"{headline} ({top_item['pub_date']})"
                 if len(fresh_news) > 1:
                     body += f" (+{len(fresh_news) - 1} more today)"
-                _emit("NEWS_ALERT", f"{prefix}: {sym}", body, "NEWS")
+                _emit(
+                    "NEWS_ALERT",
+                    f"{prefix}: {sym}",
+                    body,
+                    "NEG_NEWS" if is_neg else "NEWS",
+                    group="negative" if is_neg else "positive",
+                )
 
     conn.commit()
     conn.close()

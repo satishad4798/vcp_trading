@@ -62,6 +62,63 @@ class VcpBridge(
         }
     }
 
+    fun realHoldingsAiReview(symbolsCsv: String = "", onFinished: (() -> Unit)? = null) {
+        val prefs = context.getSharedPreferences("vcp_prefs", Context.MODE_PRIVATE)
+        val apiKey = prefs.getString("gemini_api_key", "") ?: ""
+        if (apiKey.isNotBlank()) {
+            scope.launch(Dispatchers.Main) {
+                Toast.makeText(context, "Running Gemini AI review on active Real Holdings...", Toast.LENGTH_SHORT).show()
+                val result = GeminiReviewService.runRealHoldingsReview(context, apiKey, symbolsCsv, postNotifications = true)
+                result.onSuccess { count ->
+                    Toast.makeText(
+                        context,
+                        if (count > 0) "Real Holdings AI review saved ($count)!" else "No open Real Trades to review.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    onRefreshNeeded()
+                    onFinished?.invoke()
+                }.onFailure { err ->
+                    Toast.makeText(context, "Real AI Review failed: ${err.message}", Toast.LENGTH_LONG).show()
+                    onFinished?.invoke()
+                }
+            }
+        } else {
+            exportRealPromptAndShare(symbolsCsv)
+            onFinished?.invoke()
+        }
+    }
+
+    fun exportRealPromptAndShare(symbolsCsv: String = "") {
+        scope.launch(Dispatchers.IO) {
+            try {
+                val dataDir = VcpApp.getDataDir(context)
+                val py = Python.getInstance()
+                val appEntry = py.getModule("app_entry")
+                val prompt = appEntry.callAttr("export_real_ai_prompt", dataDir.absolutePath, symbolsCsv).toString()
+                withContext(Dispatchers.Main) {
+                    if (prompt.isBlank()) {
+                        Toast.makeText(context, "No open Real Trades to review.", Toast.LENGTH_SHORT).show()
+                        return@withContext
+                    }
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("VCP Real Holdings AI Prompt", prompt))
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, prompt)
+                        putExtra(Intent.EXTRA_TITLE, "VCP Real Holdings AI Prompt")
+                    }
+                    val chooser = Intent.createChooser(shareIntent, "Share Real Holdings prompt to Claude or Gemini").apply {
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                    }
+                    context.startActivity(chooser)
+                    Toast.makeText(context, "Prompt copied! Paste to Claude & tap Paste Review in Real Trades.", Toast.LENGTH_LONG).show()
+                }
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }
+    }
+
     @JavascriptInterface
     fun exportPromptAndShare() = exportPromptAndShare("")
 

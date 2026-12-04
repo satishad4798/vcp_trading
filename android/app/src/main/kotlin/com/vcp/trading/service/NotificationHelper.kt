@@ -12,6 +12,13 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 object NotificationHelper {
+    private const val GROUP_NEGATIVE = "vcp_group_negative"
+    private const val GROUP_REAL_AI = "vcp_group_real_ai"
+    private const val GROUP_POSITIVE = "vcp_group_positive"
+
+    private const val SUMMARY_ID_NEGATIVE = 9101
+    private const val SUMMARY_ID_REAL_AI = 9102
+    private const val SUMMARY_ID_POSITIVE = 9103
 
     fun postFromArray(context: Context, arr: JSONArray?) {
         if (arr == null || arr.length() == 0) return
@@ -26,6 +33,8 @@ object NotificationHelper {
         val title = item.optString("title", "VCP Alert")
         val body = item.optString("body", "")
         val symbol = item.optString("symbol", "")
+        val category = item.optString("category", "")
+        val explicitGroup = item.optString("group", "")
         val tab = item.optInt("tab", 1)
 
         val baseId = when (kind) {
@@ -34,14 +43,61 @@ object NotificationHelper {
             "INTRADAY_MOVE" -> 2300
             "NEWS_ALERT" -> 2400
             "TOP_PICKS" -> 2500
+            "REAL_AI_REVIEW" -> 2700
+            "NEGATIVE_ALERT" -> 2800
             else -> 2600
         }
         val notifId = baseId + (if (symbol.isNotBlank()) (symbol.hashCode() and 0x7F) else offset)
 
-        postDirect(context, notifId, title, body, tab)
+        val isNegative = explicitGroup == "negative" ||
+            kind == "NEGATIVE_ALERT" ||
+            category in listOf("SELL", "LOSS_MOVE", "NEG_NEWS")
+        val isRealAi = explicitGroup == "real_ai" ||
+            kind == "REAL_AI_REVIEW" ||
+            category == "REAL_AI"
+
+        val (channelId, groupKey, summaryId, summaryTitle) = when {
+            isNegative -> Quad(
+                VcpApp.CHANNEL_NEGATIVE_ALERTS,
+                GROUP_NEGATIVE,
+                SUMMARY_ID_NEGATIVE,
+                "🚨 Negative Alerts & Risk News"
+            )
+            isRealAi -> Quad(
+                VcpApp.CHANNEL_AI_REVIEWS,
+                GROUP_REAL_AI,
+                SUMMARY_ID_REAL_AI,
+                "🤖 Real Holdings AI Reviews"
+            )
+            else -> Quad(
+                VcpApp.CHANNEL_ALERTS,
+                GROUP_POSITIVE,
+                SUMMARY_ID_POSITIVE,
+                "📈 VCP Picks & Gains"
+            )
+        }
+
+        postDirect(context, notifId, title, body, tab, channelId, groupKey, summaryId, summaryTitle)
     }
 
-    fun postDirect(context: Context, notifId: Int, title: String, body: String, openTab: Int = 1) {
+    private data class Quad(
+        val channelId: String,
+        val groupKey: String,
+        val summaryId: Int,
+        val summaryTitle: String
+    )
+
+    fun postDirect(
+        context: Context,
+        notifId: Int,
+        title: String,
+        body: String,
+        openTab: Int = 1,
+        channelId: String = VcpApp.CHANNEL_ALERTS,
+        groupKey: String = GROUP_POSITIVE,
+        summaryId: Int = SUMMARY_ID_POSITIVE,
+        summaryTitle: String = "📈 VCP Picks & Gains"
+    ) {
         val openIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra("open_tab", openTab)
@@ -53,18 +109,31 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val notification = NotificationCompat.Builder(context, VcpApp.CHANNEL_ALERTS)
+        val notification = NotificationCompat.Builder(context, channelId)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setSmallIcon(R.mipmap.ic_launcher)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
+            .setGroup(groupKey)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setDefaults(NotificationCompat.DEFAULT_ALL)
             .build()
 
+        val summaryNotification = NotificationCompat.Builder(context, channelId)
+            .setContentTitle(summaryTitle)
+            .setContentText(title)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setGroup(groupKey)
+            .setGroupSummary(true)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .build()
+
         val nm = context.getSystemService(NotificationManager::class.java)
         nm.notify(notifId, notification)
+        nm.notify(summaryId, summaryNotification)
     }
 }

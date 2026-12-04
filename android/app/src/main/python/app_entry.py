@@ -313,7 +313,7 @@ def reset_trading_data(data_dir: str) -> str:
         with sqlite3.connect(db_file) as src, sqlite3.connect(backup_path) as dst:
             src.backup(dst)
         conn = db.connect(db_file)
-        for tbl in ("trade_events", "trades", "orders", "signals", "equity", "ai_reviews", "ai_briefs", "notifications", "runs", "shadow_trades"):
+        for tbl in ("trade_events", "trades", "orders", "signals", "equity", "ai_reviews", "ai_briefs", "real_ai_reviews", "notifications", "runs", "shadow_trades"):
             try:
                 conn.execute(f"DELETE FROM {tbl}")
             except Exception:
@@ -1042,6 +1042,14 @@ def get_status(data_dir: str) -> str:
     ai_brief_row = conn.execute(
         "SELECT review_date, market_brief, portfolio_advice, created_at FROM ai_briefs ORDER BY review_date DESC LIMIT 1"
     ).fetchone()
+    real_ai_rows = conn.execute(
+        "SELECT r.* FROM real_ai_reviews r "
+        "WHERE r.review_date = (SELECT MAX(review_date) FROM real_ai_reviews WHERE symbol = r.symbol) "
+        "ORDER BY r.review_date DESC, r.symbol"
+    ).fetchall()
+    real_ai_map = {r["symbol"]: dict(r) for r in real_ai_rows}
+    for h in real_holdings:
+        h["ai_review"] = real_ai_map.get(h["symbol"])
     conn.close()
 
     return json.dumps({
@@ -1068,6 +1076,7 @@ def get_status(data_dir: str) -> str:
         "swap_suggestions": swap_suggestions,
         "holdings": mock_holdings,
         "real_holdings": real_holdings,
+        "real_ai_reviews": list(real_ai_map.values()),
         "open_orders": open_orders,
         "executed_trades": executed_trades,
         "signals": signals,
@@ -1350,8 +1359,8 @@ def export_ai_prompt(data_dir: str, symbols_csv: str = "") -> str:
     real_lines = []
     for h in real_holdings:
         real_lines.append(
-            f"- {h['symbol']}: Entry=₹{h.get('entry_price')}, LTP=₹{h.get('current_price')}, "
-            f"P&L={h.get('pnl_pct', 0):+.1f}%, Stop=₹{h.get('current_stop')}, Days={h.get('holding_days', 0)}"
+            f"- {h['symbol']}: Entry=₹{h.get('avg')}, LTP=₹{h.get('ltp')}, "
+            f"P&L={h.get('pnl_pct', 0):+.1f}%, Stop=₹{h.get('stop')}, Days={h.get('days', 0)}"
         )
     real_text = (
         f"Open Real Holdings (Deployed {real_port.get('deployed_pct', 0):.0f}% of ₹{real_port.get('capital', 1000000):,.0f}):\n"
@@ -1425,7 +1434,7 @@ def _extract_ai_payload(text: str):
         if ch in ("{", "["):
             try:
                 obj, _ = decoder.raw_decode(text[i:])
-                if isinstance(obj, dict) and "stocks" in obj:
+                if isinstance(obj, dict) and ("stocks" in obj or "holdings" in obj):
                     return obj
                 if isinstance(obj, list) and (not obj or isinstance(obj[0], dict)):
                     return obj
@@ -1492,6 +1501,216 @@ def record_ai_review(data_dir: str, review_text: str) -> str:
         paper_report.generate_reports(db_path=str(db_file), config_path=cfg_file_path, date_str=today, out_dir=str(root / "reports"))
 
         return json.dumps({"success": True, "recorded_count": count})
+    except Exception as e:
+        return json.dumps({"success": False, "error": str(e)})
+
+
+def export_real_ai_prompt(data_dir: str, symbols_csv: str = "") -> str:
+    """Build rich holding-management prompt for open REAL trades using live price/volume action & news."""
+    root = setup_env(data_dir)
+    db_file = root / "data" / "paper" / "paper.db"
+    if not db_file.exists():
+        return ""
+    conn = db.connect(db_file)
+    real_rows = db.open_trades(conn, "REAL")
+    req_syms = {s.strip().upper() for s in symbols_csv.split(",") if s.strip()} if symbols_csv else set()
+    if req_syms:
+        real_rows = [r for r in real_rows if r["symbol"].upper() in req_syms]
+    if not real_rows:
+        conn.close()
+        return ""
+
+    today = datetime.now(IST).strftime("%Y-%m-%d")
+    today_dt = datetime.strptime(today, "%Y-%m-%d")
+    syms = sorted({r["symbol"] for r in real_rows})
+    quotes = yahoo_fetch.fetch_live_quotes(syms)
+    hist_map = yahoo_fetch.download(syms, period="3mo")
+
+    holding_blocks = []
+    for r in real_rows:
+        sym = r["symbol"]
+        qty = int(r["qty_open"] or 0)
+        entry = float(r["entry_price"] or 0.0)
+        stop = float(r["current_stop"] or 0.0)
+        target_pct = r["target_pct"] if "target_pct" in r.keys() and r["target_pct"] is not None else None
+        q = quotes.get(sym) or {}
+        df = hist_map.get(sym)
+
+        ltp = float(q.get("ltp") or (df["Close"].iloc[-1] if df is not None and len(df) else entry))
+        intraday_pct = float(q.get("intraday_pct") or 0.0)
+        pnl_pct = ((ltp / entry) - 1.0) * 100.0 if entry else 0.0
+        pnl_inr = (ltp - entry) * qty
+        stop_dist_pct = ((ltp - stop) / ltp * 100.0) if ltp and stop else 0.0
+        try:
+            days_held = max(0, (today_dt - datetime.strptime(r["entry_date"], "%Y-%m-%d")).days) if r["entry_date"] else 0
+        except Exception:
+            days_held = int(r["holding_days"] or 0)
+
+        vol_line = "Volume/MA stats unavailable"
+        if df is not None and len(df) >= 20:
+            cl = df["Close"].astype(float)
+            hi = df["High"].astype(float)
+            lo = df["Low"].astype(float)
+            vo = df["Volume"].astype(float)
+            ema21 = float(cl.ewm(span=21, adjust=False).mean().iloc[-1])
+            sma50 = float(cl.rolling(min(50, len(cl))).mean().iloc[-1])
+            avg_vol20 = float(vo.tail(20).mean() or 1.0)
+            avg_vol5 = float(vo.tail(5).mean() or 0.0)
+            last_vol = float(vo.iloc[-1] or 0.0)
+            high20 = float(hi.tail(20).max())
+            pullback_pct = ((ltp - high20) / high20 * 100.0) if high20 else 0.0
+            close_diff = cl.diff().tail(10)
+            vol_tail = vo.tail(10)
+            up_days = int(((close_diff > 0) & (vol_tail >= avg_vol20)).sum())
+            down_days = int(((close_diff < 0) & (vol_tail >= avg_vol20)).sum())
+            rng5 = ((hi.tail(5).max() - lo.tail(5).min()) / ltp * 100.0) if ltp else 0.0
+            vol_line = (
+                f"vs 21-EMA ₹{ema21:,.2f} ({(ltp/ema21 - 1)*100:+.1f}%), vs 50-SMA ₹{sma50:,.2f} ({(ltp/sma50 - 1)*100:+.1f}%), "
+                f"LastVol/20DAvg={last_vol/avg_vol20:.2f}x, 5DVol/20DAvg={avg_vol5/avg_vol20:.2f}x, "
+                f"Last 10d heavy-vol up/down days={up_days} up / {down_days} down, "
+                f"Pullback from 20D high={pullback_pct:+.1f}%, 5D price range={rng5:.1f}%"
+            )
+
+        news_rows = conn.execute(
+            "SELECT title, pub_date FROM seen_news WHERE symbol=? ORDER BY first_seen DESC LIMIT 3",
+            (sym,),
+        ).fetchall()
+        news_str = "; ".join(f"{nr['title'].rsplit(' - ', 1)[0]} ({nr['pub_date']})" for nr in news_rows) or "No recent cached news"
+
+        holding_blocks.append(
+            f"- {sym}: BuyPrice=₹{entry:,.2f} (BuyDate={r['entry_date']}, DaysHeld={days_held}d), "
+            f"Qty={qty} (Invested ₹{entry*qty:,.0f}), LTP=₹{ltp:,.2f} (Today {intraday_pct:+.2f}%), "
+            f"Overall P&L={pnl_pct:+.2f}% (₹{pnl_inr:+,.0f}), CurrentStop=₹{stop:,.2f} ({stop_dist_pct:.1f}% cushion)"
+            + (f", CustomTarget=+{float(target_pct):.1f}%" if target_pct else "")
+            + f"\n  Price & Volume Action: {vol_line}\n  Recent News: {news_str}"
+        )
+
+    conn.close()
+    holdings_text = "\n".join(holding_blocks)
+    return f"""You are an expert Mark Minervini SEPA / Swing Trading Portfolio Manager reviewing active REAL-MONEY NSE holdings on {today}.
+Check live web search if available for any fresh today/upcoming earnings, corporate news, block deals, or sector news on these symbols.
+
+Active Real Holdings:
+{holdings_text}
+
+For EACH active holding, give a thorough, practical position-management review grounded in the user's exact Buy Price, current LTP, P&L, Stop Loss, and the current Volume & Price Action:
+1. "action": HOLD | RAISE_STOP | PARTIAL_TRIM | EXIT
+2. "hold_horizon": Exactly how long / under what price/MA conditions to keep holding (e.g. "Hold 2-4 weeks while daily closes stay above 21-EMA ₹985; target ₹1,150" or "Trim 50% at +20% / exit if 50-SMA breaks").
+3. "volume_price_action": Clear 1-2 sentence read on whether current volume & price action show healthy accumulation / tight consolidation or distribution / weakening momentum.
+4. "stop_plan": Exact stop-loss adjustment based on their buy price ₹ and current stop ₹.
+5. "detailed_review": Good 4-6 sentence detailed review explicitly mentioning their Buy Price, Current Price, Volume trend, Price Action near key moving averages, and any earnings/news catalysts or risks.
+
+Output ONE valid JSON block enclosed in ```json and ``` matching this schema:
+{{
+  "portfolio_summary": "2-3 sentence overall assessment of active real holdings and capital safety.",
+  "holdings": [
+    {{
+      "symbol": "SYMBOL",
+      "action": "HOLD|RAISE_STOP|PARTIAL_TRIM|EXIT",
+      "hold_horizon": "...",
+      "volume_price_action": "...",
+      "stop_plan": "...",
+      "detailed_review": "..."
+    }}
+  ]
+}}
+"""
+
+
+def record_real_ai_review(data_dir: str, review_text: str) -> str:
+    """Save Real Holdings AI review into real_ai_reviews & notifications; return notifications_to_post."""
+    root = setup_env(data_dir)
+    db_file = root / "data" / "paper" / "paper.db"
+    today = datetime.now(IST).strftime("%Y-%m-%d")
+    now_ts = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S IST")
+
+    try:
+        payload = _extract_ai_payload(review_text)
+        items = payload.get("holdings") if isinstance(payload, dict) else payload
+        if not isinstance(items, list):
+            return json.dumps({"success": False, "error": "JSON must contain holdings[] list"})
+
+        conn = db.connect(db_file)
+        real_rows = db.open_trades(conn, "REAL")
+        real_by_sym = {r["symbol"]: dict(r) for r in real_rows}
+        syms = [r["symbol"] for r in real_rows]
+        quotes = yahoo_fetch.fetch_live_quotes(syms) if syms else {}
+
+        count = 0
+        notifications_to_post = []
+        for h in items:
+            sym = str(h.get("symbol") or "").upper().strip()
+            if not sym:
+                continue
+            tr = real_by_sym.get(sym, {})
+            entry = float(tr.get("entry_price") or 0.0)
+            ltp = float((quotes.get(sym) or {}).get("ltp") or entry)
+            pnl_pct = round(((ltp / entry) - 1.0) * 100.0, 2) if entry else 0.0
+            action = str(h.get("action") or "HOLD").upper().strip()
+            horizon = str(h.get("hold_horizon") or "").strip()
+            vp = str(h.get("volume_price_action") or "").strip()
+            stop_plan = str(h.get("stop_plan") or "").strip()
+            detail = str(h.get("detailed_review") or "").strip()
+
+            conn.execute(
+                "INSERT INTO real_ai_reviews(review_date, symbol, action, hold_horizon, volume_price_action, stop_plan, detailed_review, entry_price, current_price, pnl_pct, created_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?) "
+                "ON CONFLICT(review_date, symbol) DO UPDATE SET "
+                "action=excluded.action, hold_horizon=excluded.hold_horizon, volume_price_action=excluded.volume_price_action, "
+                "stop_plan=excluded.stop_plan, detailed_review=excluded.detailed_review, entry_price=excluded.entry_price, "
+                "current_price=excluded.current_price, pnl_pct=excluded.pnl_pct, created_at=excluded.created_at",
+                (today, sym, action, horizon, vp, stop_plan, detail, entry, ltp, pnl_pct, now_ts),
+            )
+
+            notif_title = f"🤖 Real AI Review: {sym} → {action} ({pnl_pct:+.1f}%)"
+            parts = []
+            if entry > 0:
+                parts.append(f"Buy ₹{entry:,.2f} • LTP ₹{ltp:,.2f} ({pnl_pct:+.1f}%)")
+            if horizon:
+                parts.append(f"Hold Till: {horizon}")
+            if vp:
+                parts.append(f"Vol/Price: {vp}")
+            if stop_plan:
+                parts.append(f"Stop Plan: {stop_plan}")
+            if detail:
+                parts.append(detail)
+            notif_body = "\n".join(parts)
+
+            exists = conn.execute(
+                "SELECT 1 FROM notifications WHERE date_group=? AND title=? AND category='REAL_AI'",
+                (today, notif_title),
+            ).fetchone()
+            if not exists:
+                conn.execute(
+                    "INSERT INTO notifications(created_at, date_group, title, body, category, symbol, is_read) "
+                    "VALUES(?,?,?,?,'REAL_AI',?,0)",
+                    (now_ts, today, notif_title, notif_body, sym),
+                )
+            else:
+                conn.execute(
+                    "UPDATE notifications SET body=?, created_at=?, is_read=0 WHERE date_group=? AND title=? AND category='REAL_AI'",
+                    (notif_body, now_ts, today, notif_title),
+                )
+
+            is_neg_action = action in ("EXIT", "SELL")
+            notifications_to_post.append({
+                "kind": "NEGATIVE_ALERT" if is_neg_action else "REAL_AI_REVIEW",
+                "group": "negative" if is_neg_action else "real_ai",
+                "title": notif_title,
+                "body": notif_body,
+                "symbol": sym,
+                "category": "REAL_AI",
+                "tab": 0,
+            })
+            count += 1
+
+        conn.commit()
+        conn.close()
+        return json.dumps({
+            "success": True,
+            "recorded_count": count,
+            "notifications_to_post": notifications_to_post,
+        })
     except Exception as e:
         return json.dumps({"success": False, "error": str(e)})
 

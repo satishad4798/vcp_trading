@@ -76,6 +76,28 @@ class CatchupWorker(
                         shouldPushDrive = true
                     }
                 }
+
+                // 3. Catch-up for 14:00 IST Active Real Holdings AI Review (does NOT re-run 12:00 scanner)
+                val lastRealAiDate = prefs.getString("last_real_ai_date", "") ?: ""
+                val realHoldingsCount = status.optJSONArray("real_holdings")?.length() ?: 0
+                val geminiKey = prefs.getString("gemini_api_key", "") ?: ""
+                if (nowTime.isAfter(LocalTime.of(14, 0)) &&
+                    lastRealAiDate != todayStr &&
+                    realHoldingsCount > 0 &&
+                    geminiKey.isNotBlank()
+                ) {
+                    Log.i(TAG, "CatchupWorker running 14:00 IST Real Holdings AI Review...")
+                    val aiRes = com.vcp.trading.service.GeminiReviewService.runRealHoldingsReview(
+                        applicationContext,
+                        geminiKey,
+                        "",
+                        postNotifications = true
+                    )
+                    if (aiRes.isSuccess) {
+                        prefs.edit().putString("last_real_ai_date", todayStr).apply()
+                        shouldPushDrive = true
+                    }
+                }
             }
 
             if (shouldPushDrive && DriveSyncManager.isAutoSyncEnabled(applicationContext)) {
@@ -83,6 +105,7 @@ class CatchupWorker(
             }
 
             AlarmScheduler.scheduleNextDailyAlarm(applicationContext)
+            AlarmScheduler.scheduleNextRealAiAlarm(applicationContext)
             Result.success()
         } catch (e: Exception) {
             Log.e(TAG, "Error in CatchupWorker: ${e.message}", e)

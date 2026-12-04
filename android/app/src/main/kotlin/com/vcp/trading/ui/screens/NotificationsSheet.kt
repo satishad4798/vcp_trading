@@ -39,6 +39,7 @@ fun NotificationsSheet(
 
     var notificationsJson by remember { mutableStateOf<JSONObject?>(null) }
     var loading by remember { mutableStateOf(true) }
+    var selectedFilter by remember { mutableStateOf("ALL") } // ALL, NEGATIVE, REAL_AI, POSITIVE
 
     fun loadNotifications() {
         scope.launch(Dispatchers.IO) {
@@ -133,7 +134,25 @@ fun NotificationsSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf(
+                    "ALL" to "All",
+                    "NEGATIVE" to "🚨 Negative",
+                    "REAL_AI" to "🤖 AI Review",
+                    "POSITIVE" to "📈 Picks & Up"
+                ).forEach { (key, label) ->
+                    FilterChip(
+                        selected = selectedFilter == key,
+                        onClick = { selectedFilter = key },
+                        label = { Text(label, fontSize = 11.sp, maxLines = 1) }
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(4.dp))
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
             if (loading) {
@@ -160,8 +179,21 @@ fun NotificationsSheet(
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     for (dateKey in dateKeys) {
-                        val items = grouped.optJSONArray(dateKey)
-                        if (items != null && items.length() > 0) {
+                        val rawItems = grouped.optJSONArray(dateKey) ?: continue
+                        val filteredItems = (0 until rawItems.length()).map { rawItems.getJSONObject(it) }.filter { n ->
+                            val cat = n.optString("category", "")
+                            val t = n.optString("title", "")
+                            val isNeg = cat in listOf("SELL", "LOSS_MOVE", "NEG_NEWS") ||
+                                (cat == "PRICE_MOVE" && t.contains("down", ignoreCase = true)) ||
+                                t.startsWith("🚨")
+                            when (selectedFilter) {
+                                "NEGATIVE" -> isNeg
+                                "REAL_AI" -> cat == "REAL_AI"
+                                "POSITIVE" -> !isNeg && cat != "REAL_AI"
+                                else -> true
+                            }
+                        }
+                        if (filteredItems.isNotEmpty()) {
                             item {
                                 // Date Header
                                 Surface(
@@ -179,8 +211,7 @@ fun NotificationsSheet(
                                 }
                             }
 
-                            for (i in 0 until items.length()) {
-                                val notif = items.getJSONObject(i)
+                            for (notif in filteredItems) {
                                 item {
                                     NotificationItemCard(
                                         notif = notif,
@@ -217,16 +248,18 @@ fun NotificationItemCard(
     val createdAt = notif.optString("created_at", "")
 
     val categoryColor = when (category) {
-        "BUY" -> if (isDark) Color(0xFF00C087) else Color(0xFF2E7D32)
-        "SELL" -> if (isDark) Color(0xFFEB5757) else Color(0xFFC62828)
+        "BUY", "GAIN_MOVE" -> if (isDark) Color(0xFF00C087) else Color(0xFF2E7D32)
+        "SELL", "LOSS_MOVE", "NEG_NEWS" -> if (isDark) Color(0xFFEB5757) else Color(0xFFC62828)
+        "REAL_AI" -> MaterialTheme.colorScheme.primary
         "STOP_MOVE", "BREAKEVEN" -> MaterialTheme.colorScheme.primary
         "PARTIAL_SELL" -> Color(0xFFFAB219)
         else -> MaterialTheme.colorScheme.secondary
     }
 
     val icon = when (category) {
-        "BUY" -> Icons.Filled.AddCircle
-        "SELL" -> Icons.Filled.Cancel
+        "BUY", "GAIN_MOVE" -> Icons.Filled.TrendingUp
+        "SELL", "LOSS_MOVE", "NEG_NEWS" -> Icons.Filled.Warning
+        "REAL_AI" -> Icons.Filled.AutoAwesome
         "STOP_MOVE", "BREAKEVEN" -> Icons.Filled.Security
         "PARTIAL_SELL" -> Icons.Filled.MonetizationOn
         else -> Icons.Filled.Notifications

@@ -61,6 +61,7 @@ fun PortfolioScreen(
     var editingRealTrade by remember { mutableStateOf<JSONObject?>(null) }
     var partialSellingTrade by remember { mutableStateOf<JSONObject?>(null) }
     var copyToRealPrefill by remember { mutableStateOf<JSONObject?>(null) }
+    var isRunningRealAi by remember { mutableStateOf(false) }
 
     // Real Trades Data
     val realPortfolio = statusJson?.optJSONObject("real_portfolio")
@@ -502,6 +503,40 @@ fun PortfolioScreen(
                                 fontWeight = FontWeight.Bold,
                                 color = pnlTextColor
                             )
+                        }
+
+                        if (realHoldings.length() > 0) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Button(
+                                    onClick = {
+                                        if (!isRunningRealAi) {
+                                            isRunningRealAi = true
+                                            bridge.realHoldingsAiReview("") { isRunningRealAi = false }
+                                        }
+                                    },
+                                    enabled = !isRunningRealAi,
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                    modifier = Modifier.height(32.dp)
+                                ) {
+                                    if (isRunningRealAi) {
+                                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                    }
+                                    Text(if (isRunningRealAi) "Analyzing..." else "✨ AI Review Holdings (2 PM Auto)", fontSize = 11.5.sp)
+                                }
+                                OutlinedButton(
+                                    onClick = { bridge.exportRealPromptAndShare("") },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier.height(32.dp)
+                                ) {
+                                    Text("Share Prompt", fontSize = 11.5.sp)
+                                }
+                            }
                         }
                     }
                 }
@@ -1381,6 +1416,51 @@ fun HoldingItemRow(
                 fontWeight = FontWeight.SemiBold,
                 color = if (adviceType == "EXIT") redColor else Color(0xFFFAB219)
             )
+        }
+        val aiRev = item.optJSONObject("ai_review")
+        if (aiRev != null) {
+            val aiAct = aiRev.optString("action", "HOLD")
+            val horizon = aiRev.optString("hold_horizon", "")
+            val vp = aiRev.optString("volume_price_action", "")
+            val stopPlan = aiRev.optString("stop_plan", "")
+            val detail = aiRev.optString("detailed_review", "")
+            val revDate = aiRev.optString("review_date", "")
+            Spacer(modifier = Modifier.height(6.dp))
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(8.dp),
+                color = if (isDark) Color(0xFF141E2B) else Color(0xFFEAF2FD)
+            ) {
+                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "🤖 AI Review: $aiAct",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (aiAct == "EXIT") redColor else MaterialTheme.colorScheme.primary
+                        )
+                        if (revDate.isNotBlank()) {
+                            Text(revDate, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    if (horizon.isNotBlank()) {
+                        Text("⏱ Hold Till: $horizon", fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+                    }
+                    if (vp.isNotBlank()) {
+                        Text("📊 Vol & Price: $vp", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (stopPlan.isNotBlank()) {
+                        Text("🛡 Stop Plan: $stopPlan", fontSize = 11.5.sp, color = Color(0xFFFAB219))
+                    }
+                    if (detail.isNotBlank()) {
+                        Text(detail, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurface)
+                    }
+                }
+            }
         }
     }
 }

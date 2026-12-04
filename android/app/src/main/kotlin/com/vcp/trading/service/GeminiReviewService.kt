@@ -84,6 +84,37 @@ object GeminiReviewService {
         return sb.toString().trim()
     }
 
+    private fun executePromptWithFallback(apiKey: String, prompt: String): Result<String> {
+        var extractedText: String? = null
+        var lastCode = 0
+        var lastErr = ""
+        outer@ for (useSearch in listOf(true, false)) {
+            for (model in MODELS) {
+                val (code, body) = callGemini(model, apiKey, prompt, useSearch)
+                if (code == 200) {
+                    val candidateText = runCatching { extractResponseText(body) }.getOrDefault("")
+                    if (candidateText.isNotBlank()) {
+                        extractedText = candidateText
+                        break@outer
+                    }
+                    lastCode = 200
+                    lastErr = "Empty text from $model"
+                    Log.w(TAG, "Model $model (search=$useSearch) returned empty text, trying fallback")
+                    continue
+                }
+                lastCode = code
+                lastErr = body
+                Log.w(TAG, "Model $model (search=$useSearch) failed ($code)")
+                if (code !in listOf(400, 403, 404, 429, 503)) break@outer
+            }
+        }
+        return if (extractedText != null) {
+            Result.success(extractedText)
+        } else {
+            Result.failure(Exception("Gemini API error ($lastCode): $lastErr"))
+        }
+    }
+
     suspend fun runReview(context: Context, apiKey: String, symbolsCsv: String = ""): Result<Int> = withContext(Dispatchers.IO) {
         try {
             if (apiKey.isBlank()) {
@@ -98,31 +129,9 @@ object GeminiReviewService {
             val prompt = appEntry.callAttr("export_ai_prompt", dataDir.absolutePath, symbolsCsv).toString()
 
             // 2. Call Google AI Studio Gemini API with Search grounding first, then ungrounded fallback
-            var extractedText: String? = null
-            var lastCode = 0
-            var lastErr = ""
-            outer@ for (useSearch in listOf(true, false)) {
-                for (model in MODELS) {
-                    val (code, body) = callGemini(model, apiKey, prompt, useSearch)
-                    if (code == 200) {
-                        val candidateText = runCatching { extractResponseText(body) }.getOrDefault("")
-                        if (candidateText.isNotBlank()) {
-                            extractedText = candidateText
-                            break@outer
-                        }
-                        lastCode = 200
-                        lastErr = "Empty text from $model"
-                        Log.w(TAG, "Model $model (search=$useSearch) returned empty text, trying fallback")
-                        continue
-                    }
-                    lastCode = code
-                    lastErr = body
-                    Log.w(TAG, "Model $model (search=$useSearch) failed ($code)")
-                    if (code !in listOf(400, 403, 404, 429, 503)) break@outer
-                }
+            val text = executePromptWithFallback(apiKey, prompt).getOrElse {
+                return@withContext Result.failure(it)
             }
-            val text = extractedText
-                ?: return@withContext Result.failure(Exception("Gemini API error ($lastCode): $lastErr"))
 
             // 3. Record grades into SQLite via Python
             val recordResultStr = appEntry.callAttr("record_ai_review", dataDir.absolutePath, text).toString()
@@ -138,6 +147,50 @@ object GeminiReviewService {
             }
         } catch (e: Exception) {
             Log.e(TAG, "Gemini review failed: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun runRealHoldingsReview(
+        context: Context,
+        apiKey: String,
+        symbolsCsv: String = "",
+        postNotifications: Boolean = true
+    ): Result<Int> = withContext(Dispatchers.IO) {
+        try {
+            if (apiKey.isBlank()) {
+                return@withContext Result.failure(IllegalArgumentException("Gemini API key is missing. Add it in Settings."))
+            }
+
+            val dataDir = VcpApp.getDataDir(context)
+            val py = Python.getInstance()
+            val appEntry = py.getModule("app_entry")
+
+            val prompt = appEntry.callAttr("export_real_ai_prompt", dataDir.absolutePath, symbolsCsv).toString()
+            if (prompt.isBlank()) {
+                return@withContext Result.success(0)
+            }
+
+            val text = executePromptWithFallback(apiKey, prompt).getOrElse {
+                return@withContext Result.failure(it)
+            }
+
+            val recordResultStr = appEntry.callAttr("record_real_ai_review", dataDir.absolutePath, text).toString()
+            val recordJson = JSONObject(recordResultStr)
+            val success = recordJson.optBoolean("success", false)
+            val count = recordJson.optInt("recorded_count", 0)
+
+            if (success) {
+                if (postNotifications) {
+                    NotificationHelper.postFromArray(context, recordJson.optJSONArray("notifications_to_post"))
+                }
+                DriveSyncManager.pushIfEnabledAsync(context, "real_ai_review")
+                Result.success(count)
+            } else {
+                Result.failure(Exception(recordJson.optString("error", "Failed to record real holdings review")))
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Real holdings AI review failed: ${e.message}", e)
             Result.failure(e)
         }
     }
