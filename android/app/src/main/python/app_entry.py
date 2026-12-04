@@ -313,7 +313,7 @@ def reset_trading_data(data_dir: str) -> str:
         with sqlite3.connect(db_file) as src, sqlite3.connect(backup_path) as dst:
             src.backup(dst)
         conn = db.connect(db_file)
-        for tbl in ("trade_events", "trades", "orders", "signals", "equity", "ai_reviews", "notifications", "runs", "shadow_trades"):
+        for tbl in ("trade_events", "trades", "orders", "signals", "equity", "ai_reviews", "ai_briefs", "notifications", "runs", "shadow_trades"):
             try:
                 conn.execute(f"DELETE FROM {tbl}")
             except Exception:
@@ -639,7 +639,8 @@ def get_status(data_dir: str) -> str:
 
     # Latest prices and signal metrics across all tracked symbols
     latest_sig_rows = conn.execute(
-        "SELECT s.*, r.grade as ai_grade, r.verdict as ai_verdict, r.thesis as ai_thesis "
+        "SELECT s.*, r.grade as ai_grade, r.verdict as ai_verdict, r.thesis as ai_thesis, "
+        "r.target as ai_target, r.conviction as ai_conviction, r.risks as ai_risks, r.catalyst as ai_catalyst "
         "FROM signals s LEFT JOIN ai_reviews r ON s.symbol=r.symbol "
         "AND r.review_date=(SELECT MAX(review_date) FROM ai_reviews WHERE symbol=s.symbol) "
         "WHERE s.run_date=(SELECT MAX(run_date) FROM signals WHERE symbol=s.symbol)"
@@ -793,7 +794,8 @@ def get_status(data_dir: str) -> str:
 
     if run_dates_desc:
         today_rows = conn.execute("""
-            SELECT s.*, r.grade as ai_grade, r.verdict as ai_verdict, r.thesis as ai_thesis
+            SELECT s.*, r.grade as ai_grade, r.verdict as ai_verdict, r.thesis as ai_thesis,
+                   r.target as ai_target, r.conviction as ai_conviction, r.risks as ai_risks, r.catalyst as ai_catalyst
             FROM signals s
             LEFT JOIN ai_reviews r ON s.symbol = r.symbol
                 AND r.review_date = (SELECT MAX(review_date) FROM ai_reviews WHERE symbol = s.symbol)
@@ -808,7 +810,8 @@ def get_status(data_dir: str) -> str:
         # Carryover scan: recent BUY / WAIT-TRIGGER setups not seen today that remain valid inside +5% buy zone
         if len(run_dates_desc) > 1:
             hist_rows = conn.execute("""
-                SELECT s.*, r.grade as ai_grade, r.verdict as ai_verdict, r.thesis as ai_thesis
+                SELECT s.*, r.grade as ai_grade, r.verdict as ai_verdict, r.thesis as ai_thesis,
+                       r.target as ai_target, r.conviction as ai_conviction, r.risks as ai_risks, r.catalyst as ai_catalyst
                 FROM signals s
                 LEFT JOIN ai_reviews r ON s.symbol = r.symbol
                     AND r.review_date = (SELECT MAX(review_date) FROM ai_reviews WHERE symbol = s.symbol)
@@ -1036,6 +1039,11 @@ def get_status(data_dir: str) -> str:
         except Exception:
             pass
 
+    ai_brief_row = conn.execute(
+        "SELECT review_date, market_brief, portfolio_advice, created_at FROM ai_briefs ORDER BY review_date DESC LIMIT 1"
+    ).fetchone()
+    conn.close()
+
     return json.dumps({
         "initialized": True,
         "last_run": dict(last_run) if last_run else None,
@@ -1063,6 +1071,7 @@ def get_status(data_dir: str) -> str:
         "open_orders": open_orders,
         "executed_trades": executed_trades,
         "signals": signals,
+        "ai_brief": dict(ai_brief_row) if ai_brief_row else None,
         "ad_hoc_checks": ad_hoc_checks,
         "shadow_tracker": tracker_data,
         "dashboard_path": str(root / "reports" / "dashboard.html")
@@ -1282,13 +1291,17 @@ def analyze_single_stock(data_dir: str, symbol: str) -> str:
     # Check if AI grade exists in ai_reviews
     conn = db.connect(root / "data" / "paper" / "paper.db")
     rev = conn.execute(
-        "SELECT grade, verdict, thesis FROM ai_reviews WHERE symbol=? ORDER BY review_date DESC LIMIT 1",
+        "SELECT grade, verdict, thesis, target, conviction, risks, catalyst FROM ai_reviews WHERE symbol=? ORDER BY review_date DESC LIMIT 1",
         (sym,),
     ).fetchone()
     if rev:
         sig_row["ai_grade"] = rev["grade"]
         sig_row["ai_verdict"] = rev["verdict"]
         sig_row["ai_thesis"] = rev["thesis"]
+        sig_row["ai_target"] = rev["target"]
+        sig_row["ai_conviction"] = rev["conviction"]
+        sig_row["ai_risks"] = rev["risks"]
+        sig_row["ai_catalyst"] = rev["catalyst"]
 
     now_ist = datetime.now(IST).strftime("%Y-%m-%d %H:%M IST")
     conn.execute(
@@ -1332,47 +1345,79 @@ def export_ai_prompt(data_dir: str, symbols_csv: str = "") -> str:
         )
     stocks_text = "\n".join(stock_lines) if stock_lines else "No Actionable Plan candidates currently shortlisted."
 
+    real_holdings = status.get("real_holdings") or []
+    real_port = status.get("real_portfolio") or {}
+    real_lines = []
+    for h in real_holdings:
+        real_lines.append(
+            f"- {h['symbol']}: Entry=₹{h.get('entry_price')}, LTP=₹{h.get('current_price')}, "
+            f"P&L={h.get('pnl_pct', 0):+.1f}%, Stop=₹{h.get('current_stop')}, Days={h.get('holding_days', 0)}"
+        )
+    real_text = (
+        f"Open Real Holdings (Deployed {real_port.get('deployed_pct', 0):.0f}% of ₹{real_port.get('capital', 1000000):,.0f}):\n"
+        + "\n".join(real_lines)
+        if real_lines else "Open Real Holdings: None"
+    )
+
     scope_label = f"selected stock(s): {', '.join(sorted(req_syms))}" if req_syms else "today's Actionable Plan shortlist"
     prompt = f"""You are an expert Mark Minervini SEPA / Volatility Contraction Pattern (VCP) trader reviewing NSE stocks ({today}).
-Review {scope_label}:
+Review {scope_label}. Also use web search if available to check upcoming quarterly results / earnings dates, recent NSE news, sector tailwinds, or red flags (pledge/SEBI/block deals).
 
 Candidates:
 {stocks_text}
 
-Rubric:
-1. Grade each stock strictly: A+, A, B, C, or PASS.
-2. Verdict: BUY_NOW (breakout valid in buy zone), BUY_STOP (set buy-stop at pivot), WAIT (needs tighter right side), or PASS.
-3. Evaluate Trend Template 8/8, RS leadership, contraction tightening depth, volume dry-up (<0.6x ideal), and stop risk (<=8%).
+{real_text}
 
-Keep commentary concise (2-3 bullets max per stock). At the very end of your response, output ONE valid JSON block enclosed in ```json and ``` matching this schema:
-[
-  {{
-    "symbol": "SYMBOL",
-    "grade": "A+|A|B|C|PASS",
-    "verdict": "BUY_NOW|BUY_STOP|WAIT|PASS",
-    "conviction": 1-5,
-    "entry": 0.0,
-    "stop": 0.0,
-    "target": 0.0,
-    "thesis": "Concise 1-2 sentence thesis",
-    "risks": "Main risk"
-  }}
-]
+Rubric:
+1. Grade each candidate strictly: A+, A, B, C, or PASS.
+2. Verdict: BUY_NOW (breakout valid in buy zone), BUY_STOP (set buy-stop at pivot), WAIT (needs tighter right side), or PASS.
+3. Evaluate Trend Template 8/8, RS leadership, contraction tightening depth, volume dry-up (<0.6x ideal), stop risk (<=8%), plus earnings proximity & news catalysts.
+4. Keep commentary concise.
+
+At the very end of your response, output ONE valid JSON block enclosed in ```json and ``` matching this schema:
+{{
+  "market_brief": "Max 3 short lines separated by newlines: market/sector tone + key upcoming earnings or news highlights across shortlist.",
+  "portfolio_advice": "Max 2-3 short lines on Open Real Holdings (hold, raise stop, trim, or swap into top shortlist), or empty string if none.",
+  "stocks": [
+    {{
+      "symbol": "SYMBOL",
+      "grade": "A+|A|B|C|PASS",
+      "verdict": "BUY_NOW|BUY_STOP|WAIT|PASS",
+      "conviction": 1,
+      "entry": 0.0,
+      "stop": 0.0,
+      "target": 0.0,
+      "catalyst": "1 concise line (<=120 chars) highlighting upcoming earnings date & recent news",
+      "thesis": "Concise 1-2 sentence technical + fundamental thesis",
+      "risks": "Main risk"
+    }}
+  ]
+}}
 """
     return prompt
 
 
-def _extract_json_array(text: str) -> list:
-    """Extract the JSON array of stock grades from fenced or unfenced AI markdown."""
-    fenced = re.findall(r"```(?:json)?\s*(\[\s*\{.*?\}\s*\])\s*```", text, re.DOTALL)
-    if fenced:
-        return json.loads(fenced[-1])
+def _extract_ai_payload(text: str):
+    """Extract JSON object ({stocks, market_brief, portfolio_advice}) or legacy list from AI output."""
+    # 1. Check fenced ```json ... ``` or ``` ... ``` blocks from last to first
+    blocks = re.findall(r"```(?:json)?\s*\n(.*?)```", text, re.DOTALL)
+    for block in reversed(blocks):
+        cleaned = block.strip()
+        try:
+            obj = json.loads(cleaned)
+            if isinstance(obj, (dict, list)):
+                return obj
+        except json.JSONDecodeError:
+            continue
 
+    # 2. Scan for outermost JSON object with "stocks", or JSON list of dicts
     decoder = json.JSONDecoder()
-    for i in range(len(text) - 1, -1, -1):
-        if text[i] == "[":
+    for i, ch in enumerate(text):
+        if ch in ("{", "["):
             try:
                 obj, _ = decoder.raw_decode(text[i:])
+                if isinstance(obj, dict) and "stocks" in obj:
+                    return obj
                 if isinstance(obj, list) and (not obj or isinstance(obj[0], dict)):
                     return obj
             except json.JSONDecodeError:
@@ -1381,31 +1426,54 @@ def _extract_json_array(text: str) -> list:
 
 
 def record_ai_review(data_dir: str, review_text: str) -> str:
-    """Parse JSON block from AI output and record grades into ai_reviews SQLite table."""
+    """Parse JSON block from AI output and record grades + brief into SQLite."""
     root = setup_env(data_dir)
     db_file = root / "data" / "paper" / "paper.db"
     today = datetime.now(IST).strftime("%Y-%m-%d")
 
     try:
-        grades = _extract_json_array(review_text)
-        if not isinstance(grades, list):
-            return json.dumps({"success": False, "error": "JSON is not a list of grades"})
+        payload = _extract_ai_payload(review_text)
+        market_brief = ""
+        portfolio_advice = ""
+        if isinstance(payload, dict):
+            grades = payload.get("stocks") or []
+            market_brief = str(payload.get("market_brief") or "").strip()
+            portfolio_advice = str(payload.get("portfolio_advice") or "").strip()
+        elif isinstance(payload, list):
+            grades = payload
+        else:
+            return json.dumps({"success": False, "error": "JSON must be an object with stocks[] or a list of grades"})
 
         conn = db.connect(db_file)
+        if market_brief or portfolio_advice:
+            now_ts = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S IST")
+            conn.execute(
+                "INSERT INTO ai_briefs(review_date, market_brief, portfolio_advice, created_at) "
+                "VALUES(?,?,?,?) "
+                "ON CONFLICT(review_date) DO UPDATE SET "
+                "market_brief=excluded.market_brief, portfolio_advice=excluded.portfolio_advice, created_at=excluded.created_at",
+                (today, market_brief, portfolio_advice, now_ts),
+            )
+
         count = 0
         for g in grades:
             sym = g.get("symbol")
             if not sym:
                 continue
+            catalyst = str(g.get("catalyst") or "").strip()[:160]
+            try:
+                conv_val = min(5, max(1, int(g.get("conviction") or 3)))
+            except Exception:
+                conv_val = 3
             conn.execute(
-                "INSERT INTO ai_reviews(review_date, symbol, grade, verdict, entry, stop, target, conviction, thesis, risks) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?) "
+                "INSERT INTO ai_reviews(review_date, symbol, grade, verdict, entry, stop, target, conviction, thesis, risks, catalyst) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?) "
                 "ON CONFLICT(review_date, symbol) DO UPDATE SET "
                 "grade=excluded.grade, verdict=excluded.verdict, entry=excluded.entry, stop=excluded.stop, "
-                "target=excluded.target, conviction=excluded.conviction, thesis=excluded.thesis, risks=excluded.risks",
+                "target=excluded.target, conviction=excluded.conviction, thesis=excluded.thesis, risks=excluded.risks, catalyst=excluded.catalyst",
                 (today, sym, g.get("grade", "B"), g.get("verdict", "WAIT"),
-                 g.get("entry"), g.get("stop"), g.get("target"), g.get("conviction", 3),
-                 g.get("thesis", ""), g.get("risks", ""))
+                 g.get("entry"), g.get("stop"), g.get("target"), conv_val,
+                 g.get("thesis", ""), g.get("risks", ""), catalyst)
             )
             count += 1
         conn.commit()

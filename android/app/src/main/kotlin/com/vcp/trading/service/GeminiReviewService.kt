@@ -19,13 +19,12 @@ object GeminiReviewService {
     private const val TAG = "GeminiReviewService"
     private val MODELS = listOf(
         "gemini-3.5-flash-lite",
+        "gemini-flash-lite-latest",
         "gemini-3.5-flash",
         "gemini-flash-latest",
-        "gemini-flash-lite-latest",
-        "gemini-2.5-flash-lite",
     )
 
-    private fun callGemini(model: String, apiKey: String, prompt: String): Pair<Int, String> {
+    private fun callGemini(model: String, apiKey: String, prompt: String, useSearch: Boolean): Pair<Int, String> {
         val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey")
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
@@ -43,8 +42,14 @@ object GeminiReviewService {
                     })
                 })
             })
+            if (useSearch) {
+                put("tools", JSONArray().apply {
+                    put(JSONObject().put("google_search", JSONObject()))
+                })
+            }
             put("generationConfig", JSONObject().apply {
                 put("temperature", 0.2)
+                put("maxOutputTokens", 4096)
             })
         }
 
@@ -57,6 +62,26 @@ object GeminiReviewService {
         val stream = if (code == 200) conn.inputStream else conn.errorStream
         val body = stream?.let { BufferedReader(InputStreamReader(it)).readText() } ?: ""
         return code to body
+    }
+
+    private fun extractResponseText(responseBody: String): String {
+        val jsonResponse = JSONObject(responseBody)
+        val parts = jsonResponse.getJSONArray("candidates")
+            .getJSONObject(0)
+            .getJSONObject("content")
+            .getJSONArray("parts")
+        val sb = StringBuilder()
+        for (i in 0 until parts.length()) {
+            val part = parts.getJSONObject(i)
+            if (!part.optBoolean("thought", false)) {
+                val t = part.optString("text", "")
+                if (t.isNotBlank()) {
+                    if (sb.isNotEmpty()) sb.append('\n')
+                    sb.append(t)
+                }
+            }
+        }
+        return sb.toString().trim()
     }
 
     suspend fun runReview(context: Context, apiKey: String, symbolsCsv: String = ""): Result<Int> = withContext(Dispatchers.IO) {
@@ -72,29 +97,32 @@ object GeminiReviewService {
             // 1. Get the prompt for Actionable Plan shortlist (or specific single stock)
             val prompt = appEntry.callAttr("export_ai_prompt", dataDir.absolutePath, symbolsCsv).toString()
 
-            // 2. Call Google AI Studio Gemini API with fallback across active models
-            var responseText: String? = null
+            // 2. Call Google AI Studio Gemini API with Search grounding first, then ungrounded fallback
+            var extractedText: String? = null
             var lastCode = 0
             var lastErr = ""
-            for (model in MODELS) {
-                val (code, body) = callGemini(model, apiKey, prompt)
-                if (code == 200) {
-                    responseText = body
-                    break
+            outer@ for (useSearch in listOf(true, false)) {
+                for (model in MODELS) {
+                    val (code, body) = callGemini(model, apiKey, prompt, useSearch)
+                    if (code == 200) {
+                        val candidateText = runCatching { extractResponseText(body) }.getOrDefault("")
+                        if (candidateText.isNotBlank()) {
+                            extractedText = candidateText
+                            break@outer
+                        }
+                        lastCode = 200
+                        lastErr = "Empty text from $model"
+                        Log.w(TAG, "Model $model (search=$useSearch) returned empty text, trying fallback")
+                        continue
+                    }
+                    lastCode = code
+                    lastErr = body
+                    Log.w(TAG, "Model $model (search=$useSearch) failed ($code)")
+                    if (code !in listOf(400, 403, 404, 429, 503)) break@outer
                 }
-                lastCode = code
-                lastErr = body
-                Log.w(TAG, "Model $model failed ($code), trying fallback")
-                if (code !in listOf(404, 429, 503)) break
             }
-            if (responseText == null) {
-                return@withContext Result.failure(Exception("Gemini API error ($lastCode): $lastErr"))
-            }
-
-            val jsonResponse = JSONObject(responseText)
-            val candidate = jsonResponse.getJSONArray("candidates").getJSONObject(0)
-            val content = candidate.getJSONObject("content")
-            val text = content.getJSONArray("parts").getJSONObject(0).getString("text")
+            val text = extractedText
+                ?: return@withContext Result.failure(Exception("Gemini API error ($lastCode): $lastErr"))
 
             // 3. Record grades into SQLite via Python
             val recordResultStr = appEntry.callAttr("record_ai_review", dataDir.absolutePath, text).toString()

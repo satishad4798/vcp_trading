@@ -65,6 +65,11 @@ fun TradePlanScreen(
     val marketState = portfolio?.optString("market_state", "STRONG") ?: "STRONG"
     val runDate = portfolio?.optString("run_date", "") ?: ""
 
+    val aiBrief = statusJson?.optJSONObject("ai_brief")
+    val aiMarketBrief = aiBrief?.optString("market_brief", "")?.takeIf { it != "null" } ?: ""
+    val aiPortfolioAdvice = aiBrief?.optString("portfolio_advice", "")?.takeIf { it != "null" } ?: ""
+    val aiBriefDate = aiBrief?.optString("review_date", "")?.takeIf { it != "null" } ?: ""
+
     val allSignals = statusJson?.optJSONArray("signals") ?: JSONArray()
     val signalsList = remember(allSignals) {
         (0 until allSignals.length()).map { allSignals.getJSONObject(it) }
@@ -104,7 +109,13 @@ fun TradePlanScreen(
     val rawList = if (selectedTab == 0) actionableSignals else signalsList
 
     val displayList = remember(rawList, selectedSort) {
+        val gradeOrder = mapOf("A+" to 6, "A" to 5, "B" to 4, "C" to 3, "PASS" to 1)
         when (selectedSort) {
+            "AI" -> rawList.sortedWith(
+                compareByDescending<JSONObject> { gradeOrder[it.optString("ai_grade", "").uppercase()] ?: 0 }
+                    .thenByDescending { it.optInt("ai_conviction", 0) }
+                    .thenByDescending { it.optDouble("rank_score", 0.0) }
+            )
             "VCP" -> rawList.sortedByDescending { it.optInt("vcp_score", 0) }
             "RS" -> rawList.sortedByDescending { it.optDouble("rs", 0.0) }
             "STOP" -> rawList.sortedBy { it.optDouble("stop_pct", 99.0) }
@@ -290,6 +301,13 @@ fun TradePlanScreen(
                 }
                 item {
                     FilterChip(
+                        selected = selectedSort == "AI",
+                        onClick = { selectedSort = "AI" },
+                        label = { Text("✨ AI Grade", fontSize = 12.sp) }
+                    )
+                }
+                item {
+                    FilterChip(
                         selected = selectedSort == "VCP",
                         onClick = { selectedSort = "VCP" },
                         label = { Text("VCP (5 ➔ 1)", fontSize = 12.sp) }
@@ -332,6 +350,41 @@ fun TradePlanScreen(
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    if (selectedTab == 0 && (aiMarketBrief.isNotBlank() || aiPortfolioAdvice.isNotBlank())) {
+                        item {
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = if (isDark) Color(0xFF141E2B) else Color(0xFFEAF2FD)
+                                )
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        "✨ AI Earnings & Market Brief${if (aiBriefDate.isNotBlank()) " ($aiBriefDate)" else ""}",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    if (aiMarketBrief.isNotBlank()) {
+                                        Text(
+                                            aiMarketBrief,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                    if (aiPortfolioAdvice.isNotBlank()) {
+                                        Text(
+                                            "💼 Holdings Advice: $aiPortfolioAdvice",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.Medium,
+                                            color = if (isDark) Color(0xFF00C087) else Color(0xFF2E7D32)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if (selectedTab == 0 && swapSuggestions.length() > 0) {
                         item {
                             Card(
@@ -687,6 +740,10 @@ fun RankedSignalCard(
     val aiGrade = signal.optString("ai_grade", "").let { if (it == "null") "" else it }
     val aiVerdict = signal.optString("ai_verdict", "").let { if (it == "null") "" else it }
     val aiThesis = signal.optString("ai_thesis", "").let { if (it == "null") "" else it }
+    val aiRisks = signal.optString("ai_risks", "").let { if (it == "null") "" else it }
+    val aiCatalyst = signal.optString("ai_catalyst", "").let { if (it == "null") "" else it }
+    val aiTarget = signal.optDouble("ai_target", 0.0).let { if (it.isNaN()) 0.0 else it }
+    val aiConviction = signal.optInt("ai_conviction", 0)
 
     val actionColor = when {
         action.startsWith("BUY") -> if (isDark) Color(0xFF00C087) else Color(0xFF2E7D32)
@@ -1014,10 +1071,10 @@ fun RankedSignalCard(
             }
 
             // AI Review Section (if present)
-            if (aiGrade.isNotBlank() || aiThesis.isNotBlank()) {
+            if (aiGrade.isNotBlank() || aiThesis.isNotBlank() || aiCatalyst.isNotBlank()) {
                 Spacer(modifier = Modifier.height(6.dp))
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(6.dp))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1026,12 +1083,23 @@ fun RankedSignalCard(
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            "AI Grade: ",
+                            "AI: ",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Medium
                         )
-                        Badge(containerColor = MaterialTheme.colorScheme.primaryContainer) {
-                            Text(aiGrade, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                        if (aiGrade.isNotBlank()) {
+                            Badge(containerColor = MaterialTheme.colorScheme.primaryContainer) {
+                                Text(aiGrade, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                            }
+                        }
+                        if (aiConviction > 0) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                "★$aiConviction/5",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFFFAB219)
+                            )
                         }
                         if (aiVerdict.isNotBlank()) {
                             Spacer(modifier = Modifier.width(6.dp))
@@ -1043,6 +1111,24 @@ fun RankedSignalCard(
                             )
                         }
                     }
+                    if (aiTarget > close && close > stop && stop > 0) {
+                        val rr = (aiTarget - close) / (close - stop)
+                        Text(
+                            "Target ₹${String.format("%,.0f", aiTarget)} (${String.format("%.1f", rr)}R)",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isDark) Color(0xFF00C087) else Color(0xFF2E7D32)
+                        )
+                    }
+                }
+                if (aiCatalyst.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        "📰 $aiCatalyst",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
                 }
                 if (aiThesis.isNotBlank()) {
                     Spacer(modifier = Modifier.height(3.dp))
@@ -1050,6 +1136,14 @@ fun RankedSignalCard(
                         aiThesis,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (aiRisks.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        "⚠ Risk: $aiRisks",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isDark) Color(0xFFFAB219) else Color(0xFFE65100)
                     )
                 }
             }

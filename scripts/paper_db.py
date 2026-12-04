@@ -71,7 +71,14 @@ CREATE TABLE IF NOT EXISTS ai_reviews (
     verdict TEXT,                                        -- BUY_NOW / BUY_STOP / WAIT / HOLD / TRIM / SELL / PASS
     entry REAL, stop REAL, target REAL, size_mult REAL,  -- size_mult: fraction of the standard 1%-risk size
     conviction INTEGER, scores_json TEXT, thesis TEXT, risks TEXT, invalidation TEXT,
+    catalyst TEXT,                                       -- 1-line earnings & news highlight
     UNIQUE(review_date, symbol)
+);
+CREATE TABLE IF NOT EXISTS ai_briefs (
+    review_date TEXT PRIMARY KEY,
+    market_brief TEXT,
+    portfolio_advice TEXT,
+    created_at TEXT
 );
 CREATE TABLE IF NOT EXISTS equity (
     run_date TEXT PRIMARY KEY, cash REAL, positions_value REAL, equity REAL,
@@ -140,6 +147,9 @@ def connect(path: str | Path = DEFAULT_DB) -> sqlite3.Connection:
         conn.execute("ALTER TABLE trades ADD COLUMN account TEXT DEFAULT 'MOCK'")
     if "target_pct" not in cols:
         conn.execute("ALTER TABLE trades ADD COLUMN target_pct REAL")
+    ai_cols = [r[1] for r in conn.execute("PRAGMA table_info(ai_reviews)").fetchall()]
+    if "catalyst" not in ai_cols:
+        conn.execute("ALTER TABLE ai_reviews ADD COLUMN catalyst TEXT")
     return conn
 
 
