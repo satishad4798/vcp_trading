@@ -42,7 +42,7 @@ A personal swing-trading assistant for Indian (NSE) stocks. Every trading day, i
 ## Getting Started (3 Simple Steps)
 
 1. **Install on Android:**
-   Download **`vcp-trading-v1.0.0.apk`** from [**GitHub Releases (Latest)**](https://github.com/satishad4798/vcp_trading/releases/latest) and open it on your phone *(allow "Install unknown apps" if asked)*.
+   Download the latest **`.apk`** from [**GitHub Releases (Latest)**](https://github.com/satishad4798/vcp_trading/releases/latest) and open it on your phone *(allow "Install unknown apps" if asked)*.
 2. **Enable Notifications:**
    Allow notifications when prompted so daily scans and real-holding alerts reach you during market hours.
 3. **Optional Extras (in App Settings):**
