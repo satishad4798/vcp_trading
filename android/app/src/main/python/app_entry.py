@@ -1344,7 +1344,7 @@ Rubric:
 2. Verdict: BUY_NOW (breakout valid in buy zone), BUY_STOP (set buy-stop at pivot), WAIT (needs tighter right side), or PASS.
 3. Evaluate Trend Template 8/8, RS leadership, contraction tightening depth, volume dry-up (<0.6x ideal), and stop risk (<=8%).
 
-At the very end of your response, output ONE valid JSON block enclosed in ```json and ``` matching this schema:
+Keep commentary concise (2-3 bullets max per stock). At the very end of your response, output ONE valid JSON block enclosed in ```json and ``` matching this schema:
 [
   {{
     "symbol": "SYMBOL",
@@ -1362,17 +1362,32 @@ At the very end of your response, output ONE valid JSON block enclosed in ```jso
     return prompt
 
 
+def _extract_json_array(text: str) -> list:
+    """Extract the JSON array of stock grades from fenced or unfenced AI markdown."""
+    fenced = re.findall(r"```(?:json)?\s*(\[\s*\{.*?\}\s*\])\s*```", text, re.DOTALL)
+    if fenced:
+        return json.loads(fenced[-1])
+
+    decoder = json.JSONDecoder()
+    for i in range(len(text) - 1, -1, -1):
+        if text[i] == "[":
+            try:
+                obj, _ = decoder.raw_decode(text[i:])
+                if isinstance(obj, list) and (not obj or isinstance(obj[0], dict)):
+                    return obj
+            except json.JSONDecodeError:
+                continue
+    return json.loads(text.strip())
+
+
 def record_ai_review(data_dir: str, review_text: str) -> str:
     """Parse JSON block from AI output and record grades into ai_reviews SQLite table."""
     root = setup_env(data_dir)
     db_file = root / "data" / "paper" / "paper.db"
     today = datetime.now(IST).strftime("%Y-%m-%d")
 
-    match = re.search(r"```(?:json)?\s*(\[.*?\])\s*```", review_text, re.DOTALL)
-    json_str = match.group(1) if match else review_text.strip()
-
     try:
-        grades = json.loads(json_str)
+        grades = _extract_json_array(review_text)
         if not isinstance(grades, list):
             return json.dumps({"success": False, "error": "JSON is not a list of grades"})
 

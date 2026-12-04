@@ -17,8 +17,47 @@ import java.net.URL
 
 object GeminiReviewService {
     private const val TAG = "GeminiReviewService"
-    private const val MODEL = "gemini-2.5-flash"
-    private const val GEMINI_API_URL = "https://generativelanguage.googleapis.com/v1beta/models/$MODEL:generateContent"
+    private val MODELS = listOf(
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash",
+        "gemini-flash-latest",
+        "gemini-flash-lite-latest",
+        "gemini-2.5-flash-lite",
+    )
+
+    private fun callGemini(model: String, apiKey: String, prompt: String): Pair<Int, String> {
+        val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey")
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            setRequestProperty("Content-Type", "application/json")
+            doOutput = true
+            connectTimeout = 30_000
+            readTimeout = 90_000
+        }
+
+        val requestBody = JSONObject().apply {
+            put("contents", JSONArray().apply {
+                put(JSONObject().apply {
+                    put("parts", JSONArray().apply {
+                        put(JSONObject().put("text", prompt))
+                    })
+                })
+            })
+            put("generationConfig", JSONObject().apply {
+                put("temperature", 0.2)
+            })
+        }
+
+        OutputStreamWriter(conn.outputStream).use { writer ->
+            writer.write(requestBody.toString())
+            writer.flush()
+        }
+
+        val code = conn.responseCode
+        val stream = if (code == 200) conn.inputStream else conn.errorStream
+        val body = stream?.let { BufferedReader(InputStreamReader(it)).readText() } ?: ""
+        return code to body
+    }
 
     suspend fun runReview(context: Context, apiKey: String, symbolsCsv: String = ""): Result<Int> = withContext(Dispatchers.IO) {
         try {
@@ -33,38 +72,25 @@ object GeminiReviewService {
             // 1. Get the prompt for Actionable Plan shortlist (or specific single stock)
             val prompt = appEntry.callAttr("export_ai_prompt", dataDir.absolutePath, symbolsCsv).toString()
 
-            // 2. Call Google AI Studio Gemini API
-            val url = URL("$GEMINI_API_URL?key=$apiKey")
-            val conn = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                setRequestProperty("Content-Type", "application/json")
-                doOutput = true
-                connectTimeout = 30_000
-                readTimeout = 60_000
+            // 2. Call Google AI Studio Gemini API with fallback across active models
+            var responseText: String? = null
+            var lastCode = 0
+            var lastErr = ""
+            for (model in MODELS) {
+                val (code, body) = callGemini(model, apiKey, prompt)
+                if (code == 200) {
+                    responseText = body
+                    break
+                }
+                lastCode = code
+                lastErr = body
+                Log.w(TAG, "Model $model failed ($code), trying fallback")
+                if (code !in listOf(404, 429, 503)) break
+            }
+            if (responseText == null) {
+                return@withContext Result.failure(Exception("Gemini API error ($lastCode): $lastErr"))
             }
 
-            val requestBody = JSONObject().apply {
-                put("contents", JSONArray().apply {
-                    put(JSONObject().apply {
-                        put("parts", JSONArray().apply {
-                            put(JSONObject().put("text", prompt))
-                        })
-                    })
-                })
-            }
-
-            OutputStreamWriter(conn.outputStream).use { writer ->
-                writer.write(requestBody.toString())
-                writer.flush()
-            }
-
-            val responseCode = conn.responseCode
-            if (responseCode != 200) {
-                val errorStream = conn.errorStream?.let { BufferedReader(InputStreamReader(it)).readText() } ?: ""
-                return@withContext Result.failure(Exception("Gemini API error ($responseCode): $errorStream"))
-            }
-
-            val responseText = conn.inputStream.bufferedReader().use { it.readText() }
             val jsonResponse = JSONObject(responseText)
             val candidate = jsonResponse.getJSONArray("candidates").getJSONObject(0)
             val content = candidate.getJSONObject("content")
