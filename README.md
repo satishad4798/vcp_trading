@@ -72,6 +72,12 @@ An automated NSE (India) swing-trading assistant built around Mark Minervini's *
 ## How to Use & Setup
 
 ### 1. Android App (Primary Device)
+
+**Option A — Download Pre-Built APK (Recommended, No Build Needed):**
+1. Download **`vcp-trading-v1.0.0.apk`** from [**GitHub Releases (Latest)**](https://github.com/satishad4798/vcp_trading/releases/latest).
+2. On your Android phone, open the downloaded `.apk` (enable *"Install unknown apps"* if prompted) and tap **Install**.
+
+**Option B — Build from Source:**
 1. Open `android/` in Android Studio (or build from CLI with JDK 17):
    ```bash
    cd android
