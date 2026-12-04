@@ -151,9 +151,21 @@ def sync_from_drive(force: bool = False) -> dict:
         if meta_file.exists():
             try:
                 mobile_meta = json.loads(meta_file.read_text())
+            except OSError as e:
+                if e.errno == errno.EDEADLK:
+                    stage_meta = DB.parent / "sync_meta_stage.json"
+                    cp = subprocess.run(["/bin/cp", "-f", str(meta_file), str(stage_meta)], capture_output=True, text=True)
+                    if cp.returncode == 0 and stage_meta.exists():
+                        try:
+                            mobile_meta = json.loads(stage_meta.read_text())
+                        except Exception as je:  # noqa: BLE001
+                            print(f"[sync] invalid staged sync_meta.json: {je}", file=sys.stderr)
+                    stage_meta.unlink(missing_ok=True)
+                if not mobile_meta:
+                    mobile_meta = _read_sync_state().get("mobile_meta", {})
             except Exception as e:  # noqa: BLE001
                 print(f"[sync] invalid sync_meta.json: {e}", file=sys.stderr)
-                mobile_meta = {}
+                mobile_meta = _read_sync_state().get("mobile_meta", {})
 
         if not drive_db.exists():
             state = _read_sync_state()
@@ -329,6 +341,11 @@ class Handler(SimpleHTTPRequestHandler):
             qs = parse_qs(urlparse(self.path).query)
             sym = (qs.get("symbol") or [""])[0]
             return self._json(json.loads(app_entry.analyze_single_stock(str(ROOT), sym)))
+        if self.path.startswith("/api/chart-data"):
+            qs = parse_qs(urlparse(self.path).query)
+            sym = (qs.get("symbol") or [""])[0]
+            rng = (qs.get("range") or ["6mo"])[0]
+            return self._json(json.loads(app_entry.get_stock_chart_data(str(ROOT), sym, rng)))
         if self.path.startswith("/api/status"):
             sync_info = sync_from_drive(force=False)
             return self._json({

@@ -221,6 +221,17 @@ def find_vcp(df: pd.DataFrame, _depth=0) -> dict:
         return res
     depths = [x["depth"] for x in cons]
     res["contractions"] = [round(float(d) * 100, 1) for d in depths]
+    res["contraction_windows"] = [
+        {
+            "label": f"C{idx + 1}",
+            "start_date": base.index[x["hi_i"]].strftime("%Y-%m-%d"),
+            "end_date": base.index[x["lo_i"]].strftime("%Y-%m-%d"),
+            "hi": round(float(x["hi"]), 2),
+            "lo": round(float(x["lo"]), 2),
+            "depth_pct": round(float(x["depth"]) * 100, 1),
+        }
+        for idx, x in enumerate(cons)
+    ]
     last = cons[-1]
     pivot = last["hi"]          # high of the last completed contraction
     last_low = last["lo"]       # its low = structural stop

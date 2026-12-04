@@ -5,7 +5,6 @@ import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.view.ViewGroup
-import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.Image
@@ -14,8 +13,8 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -31,6 +30,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.chaquo.python.Python
+import com.vcp.trading.VcpApp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -45,11 +48,57 @@ fun InteractiveChartDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val dataDir = remember { VcpApp.getDataDir(context) }
     val isDark = isSystemInDarkTheme()
-    var selectedChartMode by remember { mutableIntStateOf(0) } // 0: TradingView Live, 1: VCP Minervini Dossier
+
+    // 0: VCP Setup (6M Contractions + Volume Spikes, no MAs), 1: Live 1D (5m), 2: Live 5D (15m), 3: Static Dossier PNG
+    var selectedChartMode by remember { mutableIntStateOf(0) }
+    var chartJson by remember { mutableStateOf<String?>(null) }
+    var isLoading by remember { mutableStateOf(true) }
+    var loadError by remember { mutableStateOf<String?>(null) }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
     val hasDossier = remember(chartPath) {
         chartPath.isNotBlank() && File(chartPath).exists()
+    }
+
+    val rangeKey = when (selectedChartMode) {
+        1 -> "1d"
+        2 -> "5d"
+        else -> "6mo"
+    }
+
+    LaunchedEffect(symbol, selectedChartMode) {
+        if (selectedChartMode == 3) return@LaunchedEffect
+        isLoading = true
+        loadError = null
+        withContext(Dispatchers.IO) {
+            try {
+                val py = Python.getInstance()
+                val appEntry = py.getModule("app_entry")
+                val raw = appEntry.callAttr("get_stock_chart_data", dataDir.absolutePath, symbol, rangeKey).toString()
+                val parsed = org.json.JSONObject(raw)
+                withContext(Dispatchers.Main) {
+                    if (parsed.optBoolean("success", false)) {
+                        chartJson = raw
+                    } else {
+                        loadError = parsed.optString("error", "Unable to load chart data")
+                    }
+                    isLoading = false
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    loadError = e.message ?: "Chart load failed"
+                    isLoading = false
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(chartJson, webViewRef) {
+        val raw = chartJson ?: return@LaunchedEffect
+        val wv = webViewRef ?: return@LaunchedEffect
+        wv.evaluateJavascript("if (window.renderVcpChart) window.renderVcpChart($raw);", null)
     }
 
     Dialog(
@@ -95,17 +144,17 @@ fun InteractiveChartDialog(
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        // Open in external TradingView app button
                         OutlinedButton(
                             onClick = {
-                                val url = "https://in.tradingview.com/chart/?symbol=NSE:$symbol"
+                                val tvSym = symbol.replace("&", "_").replace("-", "_")
+                                val url = "https://in.tradingview.com/chart/?symbol=NSE:${Uri.encode(tvSym)}"
                                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                             },
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                         ) {
                             Text("TradingView", fontSize = 12.sp)
                             Spacer(modifier = Modifier.width(4.dp))
-                            Icon(Icons.Filled.OpenInNew, contentDescription = "Open TradingView", modifier = Modifier.size(14.dp))
+                            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open TradingView", modifier = Modifier.size(14.dp))
                         }
 
                         Spacer(modifier = Modifier.width(8.dp))
@@ -118,23 +167,33 @@ fun InteractiveChartDialog(
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
 
-                // Mode Selector Bar (TradingView Live vs Minervini VCP Dossier)
+                // Mode Selector Bar (In-App VCP Contractions/Volume vs Intraday Live)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     FilterChip(
                         selected = selectedChartMode == 0,
                         onClick = { selectedChartMode = 0 },
-                        label = { Text("📊 Interactive Live Chart", fontSize = 12.sp) }
+                        label = { Text("📐 VCP Contractions", fontSize = 11.5.sp) }
+                    )
+                    FilterChip(
+                        selected = selectedChartMode == 1,
+                        onClick = { selectedChartMode = 1 },
+                        label = { Text("⚡ 1D Live", fontSize = 11.5.sp) }
+                    )
+                    FilterChip(
+                        selected = selectedChartMode == 2,
+                        onClick = { selectedChartMode = 2 },
+                        label = { Text("5D (15m)", fontSize = 11.5.sp) }
                     )
                     if (hasDossier) {
                         FilterChip(
-                            selected = selectedChartMode == 1,
-                            onClick = { selectedChartMode = 1 },
-                            label = { Text("📐 VCP Minervini Setup", fontSize = 12.sp) }
+                            selected = selectedChartMode == 3,
+                            onClick = { selectedChartMode = 3 },
+                            label = { Text("Dossier", fontSize = 11.5.sp) }
                         )
                     }
                 }
@@ -144,10 +203,27 @@ fun InteractiveChartDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
-                        .background(if (isDark) Color(0xFF131722) else Color(0xFFF8F9FA))
+                        .background(if (isDark) Color(0xFF0F1215) else Color(0xFFFFFFFF))
                 ) {
-                    if (selectedChartMode == 0) {
-                        // Embedded TradingView Interactive Chart
+                    if (selectedChartMode == 3) {
+                        val chartFile = remember(chartPath) { File(chartPath) }
+                        val bitmap = remember(chartFile) {
+                            if (chartFile.exists()) BitmapFactory.decodeFile(chartFile.absolutePath) else null
+                        }
+                        if (bitmap != null) {
+                            Box(
+                                modifier = Modifier.fillMaxSize().padding(8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Image(
+                                    bitmap = bitmap.asImageBitmap(),
+                                    contentDescription = "VCP Minervini Chart for $symbol",
+                                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)),
+                                    contentScale = ContentScale.Fit
+                                )
+                            }
+                        }
+                    } else {
                         AndroidView(
                             factory = { ctx ->
                                 WebView(ctx).apply {
@@ -155,88 +231,215 @@ fun InteractiveChartDialog(
                                         ViewGroup.LayoutParams.MATCH_PARENT,
                                         ViewGroup.LayoutParams.MATCH_PARENT
                                     )
-                                    webViewClient = WebViewClient()
                                     settings.javaScriptEnabled = true
                                     settings.domStorageEnabled = true
-                                    settings.loadWithOverviewMode = true
-                                    settings.useWideViewPort = true
-                                    settings.cacheMode = WebSettings.LOAD_DEFAULT
-
-                                    val themeStr = if (isDark) "dark" else "light"
-                                    val bgStr = if (isDark) "#131722" else "#ffffff"
-
-                                    val html = """
-                                        <!DOCTYPE html>
-                                        <html>
-                                        <head>
-                                            <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-                                            <style>
-                                                body, html { margin: 0; padding: 0; width: 100%; height: 100%; background-color: $bgStr; overflow: hidden; }
-                                                #tv_chart_container { width: 100%; height: 100%; }
-                                            </style>
-                                        </head>
-                                        <body>
-                                            <div id="tv_chart_container"></div>
-                                            <script type="text/javascript" src="https://s3.tradingview.com/tv.js"></script>
-                                            <script type="text/javascript">
-                                                new TradingView.widget({
-                                                    "autosize": true,
-                                                    "symbol": "NSE:$symbol",
-                                                    "interval": "D",
-                                                    "timezone": "Asia/Kolkata",
-                                                    "theme": "$themeStr",
-                                                    "style": "1",
-                                                    "locale": "in",
-                                                    "toolbar_bg": "$bgStr",
-                                                    "enable_publishing": false,
-                                                    "hide_top_toolbar": false,
-                                                    "hide_legend": false,
-                                                    "save_image": false,
-                                                    "container_id": "tv_chart_container",
-                                                    "studies": [
-                                                        "MASimple@tv-basicstudies",
-                                                        "MAExp@tv-basicstudies"
-                                                    ]
-                                                });
-                                            </script>
-                                        </body>
-                                        </html>
-                                    """.trimIndent()
-                                    loadDataWithBaseURL("https://in.tradingview.com", html, "text/html", "UTF-8", null)
+                                    webViewClient = object : WebViewClient() {
+                                        override fun onPageFinished(view: WebView?, url: String?) {
+                                            chartJson?.let { raw ->
+                                                view?.evaluateJavascript("if (window.renderVcpChart) window.renderVcpChart($raw);", null)
+                                            }
+                                        }
+                                    }
+                                    loadDataWithBaseURL(null, buildVcpCanvasHtml(isDark), "text/html", "UTF-8", null)
+                                    webViewRef = this
                                 }
                             },
                             modifier = Modifier.fillMaxSize()
                         )
-                    } else {
-                        // Minervini Dossier Chart Image
-                        val chartFile = remember(chartPath) { File(chartPath) }
-                        val bitmap = remember(chartFile) {
-                            if (chartFile.exists()) BitmapFactory.decodeFile(chartFile.absolutePath) else null
-                        }
-                        if (bitmap != null) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(8.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Image(
-                                    bitmap = bitmap.asImageBitmap(),
-                                    contentDescription = "VCP Minervini Chart for $symbol",
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(8.dp)),
-                                    contentScale = ContentScale.Fit
-                                )
-                            }
-                        } else {
-                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                Text("No offline dossier image available for $symbol.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
+
+                        if (isLoading) {
+                            CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+                        } else if (loadError != null) {
+                            Text(
+                                text = loadError ?: "Error",
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.align(Alignment.Center).padding(24.dp)
+                            )
                         }
                     }
                 }
             }
         }
     }
+}
+
+private fun buildVcpCanvasHtml(isDark: Boolean): String {
+    val bg = if (isDark) "#0f1215" else "#ffffff"
+    val fg = if (isDark) "#e6edf3" else "#111827"
+    val muted = if (isDark) "#8b949e" else "#6b7280"
+    val grid = if (isDark) "rgba(255,255,255,0.06)" else "rgba(0,0,0,0.06)"
+    return """
+<!DOCTYPE html>
+<html>
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin:0; padding:0; width:100%; height:100%; background:$bg; color:$fg; font-family:system-ui,-apple-system,sans-serif; overflow:hidden; }
+  #hud { padding:6px 10px; font-size:11.5px; color:$muted; display:flex; justify-content:space-between; flex-wrap:wrap; gap:6px; border-bottom:1px solid $grid; }
+  #hud b { color:$fg; }
+  #wrap { position:relative; width:100%; height:calc(100% - 34px); }
+  canvas { width:100%; height:100%; display:block; touch-action:none; }
+</style>
+</head>
+<body>
+<div id="hud"><span id="hud-left">Loading chart...</span><span id="hud-right"></span></div>
+<div id="wrap"><canvas id="c"></canvas></div>
+<script>
+let LAST_DATA = null;
+let HOVER_IDX = -1;
+
+function fmt(n) { return Number(n || 0).toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2}); }
+
+function draw(data, hoverIdx) {
+  LAST_DATA = data;
+  const canvas = document.getElementById('c');
+  const wrap = document.getElementById('wrap');
+  const dpr = window.devicePixelRatio || 1;
+  const W = wrap.clientWidth, H = wrap.clientHeight;
+  if (!W || !H || !data || !data.candles || !data.candles.length) return;
+  canvas.width = W * dpr;
+  canvas.height = H * dpr;
+  const ctx = canvas.getContext('2d');
+  ctx.scale(dpr, dpr);
+  ctx.clearRect(0, 0, W, H);
+
+  const candles = data.candles;
+  const padL = 8, padR = 54, padT = 18, padB = 22;
+  const plotW = W - padL - padR;
+  const priceH = (H - padT - padB) * 0.72;
+  const volTop = padT + priceH + 14;
+  const volH = H - volTop - padB;
+
+  let minP = Infinity, maxP = -Infinity, maxV = 1;
+  candles.forEach(c => { if (c.l < minP) minP = c.l; if (c.h > maxP) maxP = c.h; if (c.v > maxV) maxV = c.v; });
+  if (data.pivot > 0) maxP = Math.max(maxP, data.pivot * 1.01);
+  if (data.stop > 0) minP = Math.min(minP, data.stop * 0.99);
+  const pSpan = Math.max(1e-6, maxP - minP);
+  minP -= pSpan * 0.05; maxP += pSpan * 0.08;
+  const yOf = p => padT + (maxP - p) / (maxP - minP) * priceH;
+  const stepX = plotW / candles.length;
+  const xOf = i => padL + (i + 0.5) * stepX;
+
+  // Grid & right price axis labels (NO moving averages)
+  ctx.strokeStyle = '$grid'; ctx.lineWidth = 1;
+  ctx.fillStyle = '$muted'; ctx.font = '10px system-ui'; ctx.textAlign = 'left';
+  for (let k = 0; k <= 4; k++) {
+    const p = minP + (maxP - minP) * (k / 4);
+    const y = yOf(p);
+    ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - padR, y); ctx.stroke();
+    ctx.fillText(p.toFixed(0), W - padR + 4, y + 3);
+  }
+
+  // Highlighted VCP Contractions
+  const dateIdx = {};
+  candles.forEach((c, idx) => { dateIdx[c.t] = idx; });
+  const cColors = ['rgba(94,161,255,0.14)', 'rgba(250,178,25,0.16)', 'rgba(0,192,135,0.18)', 'rgba(171,71,188,0.16)'];
+  const cBorders = ['#5ea1ff', '#fab219', '#00c087', '#ce93d8'];
+  (data.contractions || []).forEach((cw, ci) => {
+    const i0 = dateIdx[cw.start_date] ?? 0;
+    const i1 = dateIdx[cw.end_date] ?? (candles.length - 1);
+    const x0 = Math.max(padL, xOf(Math.min(i0, i1)) - stepX * 0.45);
+    const x1 = Math.min(W - padR, xOf(Math.max(i0, i1)) + stepX * 0.45);
+    const yTop = yOf(cw.hi), yBot = yOf(cw.lo);
+    ctx.fillStyle = cColors[ci % cColors.length];
+    ctx.fillRect(x0, yTop, Math.max(4, x1 - x0), Math.max(4, yBot - yTop));
+    ctx.strokeStyle = cBorders[ci % cBorders.length];
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(x0, yTop, Math.max(4, x1 - x0), Math.max(4, yBot - yTop));
+    ctx.fillStyle = cBorders[ci % cBorders.length];
+    ctx.font = 'bold 10px system-ui';
+    ctx.fillText(cw.label + ' -' + cw.depth_pct + '%', x0 + 3, Math.max(padT + 10, yTop - 3));
+  });
+
+  // Pivot & Stop dashed lines
+  function drawLevel(val, col, label) {
+    if (!val || val <= 0) return;
+    const y = yOf(val);
+    if (y < padT || y > padT + priceH) return;
+    ctx.save();
+    ctx.setLineDash([5, 4]);
+    ctx.strokeStyle = col; ctx.lineWidth = 1.3;
+    ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - padR, y); ctx.stroke();
+    ctx.restore();
+    ctx.fillStyle = col; ctx.fillRect(W - padR + 2, y - 8, 50, 15);
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 9.5px system-ui';
+    ctx.fillText(label + ' ' + Math.round(val), W - padR + 4, y + 3);
+  }
+  drawLevel(data.pivot, '#00c087', 'P');
+  drawLevel(data.stop, '#eb5757', 'S');
+
+  // Candles & Volume Bars (highlight spikes >= 1.4x avg)
+  const cwBar = Math.max(1.8, stepX * 0.68);
+  candles.forEach((c, i) => {
+    const x = xOf(i);
+    const up = c.c >= c.o;
+    const col = up ? '#00c087' : '#eb5757';
+    ctx.strokeStyle = col; ctx.lineWidth = 1.1;
+    ctx.beginPath(); ctx.moveTo(x, yOf(c.h)); ctx.lineTo(x, yOf(c.l)); ctx.stroke();
+    const yO = yOf(c.o), yC = yOf(c.c);
+    ctx.fillStyle = col;
+    ctx.fillRect(x - cwBar / 2, Math.min(yO, yC), cwBar, Math.max(1.5, Math.abs(yC - yO)));
+
+    // Volume bar
+    const vh = (c.v / maxV) * volH;
+    const vy = volTop + volH - vh;
+    if (c.is_spike) {
+      ctx.fillStyle = up ? '#00e676' : '#ff5252';
+      ctx.fillRect(x - cwBar / 2, vy, cwBar, vh);
+      // Small spike marker dot above spike bar
+      ctx.fillStyle = '#fab219';
+      ctx.beginPath(); ctx.arc(x, Math.max(volTop, vy - 3), 2, 0, Math.PI * 2); ctx.fill();
+    } else {
+      ctx.fillStyle = up ? 'rgba(0,192,135,0.28)' : 'rgba(235,87,87,0.28)';
+      ctx.fillRect(x - cwBar / 2, vy, cwBar, vh);
+    }
+  });
+
+  // Volume panel title
+  ctx.fillStyle = '$muted'; ctx.font = '10px system-ui';
+  ctx.fillText('Volume (⚡ orange dots = Spike ≥1.4× avg)', padL + 2, volTop - 3);
+
+  // Date ticks
+  const stepTick = Math.max(1, Math.floor(candles.length / 4));
+  for (let i = 0; i < candles.length; i += stepTick) {
+    ctx.fillStyle = '$muted'; ctx.font = '9.5px system-ui';
+    ctx.fillText(candles[i].t.slice(5), Math.max(padL, xOf(i) - 14), H - 5);
+  }
+
+  // Hover Crosshair & HUD
+  const idx = (hoverIdx >= 0 && hoverIdx < candles.length) ? hoverIdx : (candles.length - 1);
+  const cur = candles[idx];
+  if (hoverIdx >= 0) {
+    const hx = xOf(idx), hy = yOf(cur.c);
+    ctx.save(); ctx.setLineDash([3, 3]); ctx.strokeStyle = '$muted';
+    ctx.beginPath(); ctx.moveTo(hx, padT); ctx.lineTo(hx, H - padB); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(padL, hy); ctx.lineTo(W - padR, hy); ctx.stroke();
+    ctx.restore();
+  }
+  const spikeTag = cur.is_spike ? ' ⚡SPIKE' : '';
+  document.getElementById('hud-left').innerHTML =
+    '<b>' + cur.t + '</b> · O ' + fmt(cur.o) + ' H ' + fmt(cur.h) + ' L ' + fmt(cur.l) + ' <b>C ' + fmt(cur.c) + '</b>';
+  document.getElementById('hud-right').innerHTML =
+    'Vol <b>' + (cur.vol_ratio ? cur.vol_ratio.toFixed(1) + 'x' : '-') + spikeTag + '</b>';
+}
+
+window.renderVcpChart = function(data) { HOVER_IDX = -1; draw(data, -1); };
+
+const canvasEl = document.getElementById('c');
+function handlePointer(clientX) {
+  if (!LAST_DATA || !LAST_DATA.candles) return;
+  const rect = canvasEl.getBoundingClientRect();
+  const rel = (clientX - rect.left - 8) / Math.max(1, rect.width - 62);
+  const idx = Math.max(0, Math.min(LAST_DATA.candles.length - 1, Math.floor(rel * LAST_DATA.candles.length)));
+  HOVER_IDX = idx;
+  draw(LAST_DATA, idx);
+}
+canvasEl.addEventListener('pointerdown', e => handlePointer(e.clientX));
+canvasEl.addEventListener('pointermove', e => { if (e.buttons || e.pointerType === 'mouse') handlePointer(e.clientX); });
+window.addEventListener('resize', () => { if (LAST_DATA) draw(LAST_DATA, HOVER_IDX); });
+</script>
+</body>
+</html>
+""".trimIndent()
 }

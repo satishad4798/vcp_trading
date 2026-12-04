@@ -11,7 +11,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.OpenInNew
@@ -129,7 +131,8 @@ fun PortfolioScreen(
     val redColor = if (isDark) Color(0xFFEB5757) else Color(0xFFC62828)
 
     fun openTradingView(sym: String) {
-        val url = "https://in.tradingview.com/chart/?symbol=NSE:$sym"
+        val tvSym = sym.replace("&", "_").replace("-", "_")
+        val url = "https://in.tradingview.com/chart/?symbol=NSE:${Uri.encode(tvSym)}"
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
     }
 
@@ -696,6 +699,25 @@ fun PortfolioScreen(
 
         val pnlPrefix = if (currentPnlPct >= 0) "+" else ""
         val pnlColor = if (currentPnlPct >= 0) greenColor else redColor
+        var showPlanDetails by remember(sym) { mutableStateOf(false) }
+
+        val tpAction = s.optString("action", "")
+        val tpOrderSpec = s.optString("order_spec", "")
+        val tpTt = s.optString("tt", "")
+        val tpRs = s.optDouble("rs_rating", 0.0)
+        val tpVcp = s.optInt("vcp_score", 0)
+        val tpVolDry = s.optDouble("vol_dryup", 0.0)
+        val tpContractions = s.optString("contractions", "")
+        val tpBaseDays = s.optInt("base_days", 0)
+        val tpWhy = s.optJSONArray("why_bullets") ?: JSONArray()
+        val tpCautions = s.optJSONArray("cautions") ?: JSONArray()
+        val tpQty = s.optInt("suggested_qty", 0)
+        val tpAlloc = s.optDouble("suggested_alloc", 0.0)
+        val aiGrade = s.optString("ai_grade", "").let { if (it == "null") "" else it }
+        val aiVerdict = s.optString("ai_verdict", "").let { if (it == "null") "" else it }
+        val aiCatalyst = s.optString("ai_catalyst", "").let { if (it == "null") "" else it }
+        val aiThesis = s.optString("ai_thesis", "").let { if (it == "null") "" else it }
+        val aiRisks = s.optString("ai_risks", "").let { if (it == "null") "" else it }
 
         AlertDialog(
             onDismissRequest = { selectedShadowItem = null },
@@ -730,7 +752,10 @@ fun PortfolioScreen(
                 }
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     DetailRow("Standard Position", "₹1,00,000 ($qty shares)")
                     DetailRow("Trigger / Pivot", "₹${String.format("%,.2f", pivot)}")
                     DetailRow("LTP", "₹${String.format("%,.2f", ltp)}")
@@ -775,6 +800,71 @@ fun PortfolioScreen(
                             style = MaterialTheme.typography.bodySmall,
                             fontSize = 11.sp
                         )
+                    }
+
+                    // Collapsible Trade Plan Setup & AI Analysis (collapsed by default)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showPlanDetails = !showPlanDetails }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            if (showPlanDetails) "▼ Trade Plan Setup & AI Analysis" else "▶ Trade Plan Setup & AI Analysis",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    if (showPlanDetails) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(start = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            if (tpAction.isNotBlank()) {
+                                Text(
+                                    "$tpAction · VCP $tpVcp/5 · RS ${tpRs.toInt()} · TT $tpTt · DryUp ${tpVolDry}x · ${tpBaseDays}d",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            if (tpContractions.isNotBlank()) {
+                                Text("Contractions: $tpContractions", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            if (tpOrderSpec.isNotBlank()) {
+                                Text(tpOrderSpec, fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
+                            }
+                            for (i in 0 until tpWhy.length()) {
+                                Text("• ${tpWhy.getString(i)}", fontSize = 11.sp)
+                            }
+                            for (i in 0 until tpCautions.length()) {
+                                Text("⚠ ${tpCautions.getString(i)}", fontSize = 11.sp, color = Color(0xFFFAB219))
+                            }
+                            if (tpQty > 0) {
+                                Text(
+                                    "1% Risk Sizing: Buy $tpQty sh (Alloc ₹${String.format("%,.0f", tpAlloc)})",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            if (aiGrade.isNotBlank() || aiThesis.isNotBlank()) {
+                                Text(
+                                    "✨ AI: $aiGrade $aiVerdict${if (aiCatalyst.isNotBlank()) " • 📰 $aiCatalyst" else ""}",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                if (aiThesis.isNotBlank()) {
+                                    Text(aiThesis, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                if (aiRisks.isNotBlank()) {
+                                    Text("⚠ AI Risk: $aiRisks", fontSize = 11.sp, color = Color(0xFFFAB219))
+                                }
+                            }
+                        }
                     }
                 }
             },

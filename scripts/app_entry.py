@@ -924,6 +924,54 @@ def get_status(data_dir: str) -> str:
     # Sort signals Strongest to Weakest (unified across today + valid carryovers)
     signals.sort(key=lambda x: x["rank_score"], reverse=True)
 
+    # Enrich every Shadow Book item with exact Trade Plan & AI fields (1:1 collapsed panel in UI)
+    signals_by_sym = {s["symbol"]: s for s in signals}
+    ai_latest_rows = conn.execute(
+        "SELECT r.* FROM ai_reviews r "
+        "WHERE r.review_date = (SELECT MAX(review_date) FROM ai_reviews WHERE symbol = r.symbol)"
+    ).fetchall()
+    ai_latest_map = {r["symbol"]: dict(r) for r in ai_latest_rows}
+    plan_fields = (
+        "action", "tt", "vol_dryup", "vol_ratio", "base_days", "order_spec",
+        "why_bullets", "cautions", "suggested_qty", "suggested_alloc",
+        "freshness_label", "tag_txt", "ai_grade", "ai_verdict", "ai_thesis",
+        "ai_risks", "ai_catalyst", "ai_target", "ai_conviction", "rank_score",
+    )
+    for item in tracker_data.get("items", []):
+        sym = item["symbol"]
+        src = signals_by_sym.get(sym)
+        if not src:
+            sig_fb = latest_by_sym.get(sym)
+            if sig_fb:
+                pos, cau = trade_plan.setup_reasons(sig_fb)
+                close_fb = sig_fb.get("close") or item.get("current_price") or 0.0
+                stop_fb = sig_fb.get("stop") or item.get("stop") or 0.0
+                per_risk = max(1.0, close_fb - stop_fb)
+                qty_fb = min(max(1, math.floor(risk_budget / per_risk)), max(1, math.floor(max_pos_cap / max(1.0, close_fb))))
+                ai_r = ai_latest_map.get(sym) or {}
+                src = {
+                    **sig_fb,
+                    "order_spec": f"{sig_fb.get('action')} @ ₹{close_fb:,.2f} · Stop ₹{stop_fb:,.2f}",
+                    "why_bullets": pos,
+                    "cautions": cau,
+                    "suggested_qty": qty_fb,
+                    "suggested_alloc": round(qty_fb * close_fb, 2),
+                    "freshness_label": item.get("status", ""),
+                    "tag_txt": item.get("status_note", ""),
+                    "ai_grade": ai_r.get("grade"),
+                    "ai_verdict": ai_r.get("verdict"),
+                    "ai_thesis": ai_r.get("thesis"),
+                    "ai_risks": ai_r.get("risks"),
+                    "ai_catalyst": ai_r.get("catalyst"),
+                    "ai_target": ai_r.get("target"),
+                    "ai_conviction": ai_r.get("conviction"),
+                    "rank_score": round(compute_rank_score(sig_fb), 1),
+                }
+        if src:
+            for k in plan_fields:
+                if k in src and src[k] is not None:
+                    item[k] = src[k]
+
     # Strict Top-6 Focus Cap for Actionable Plan (demotes weak-volume & lower-ranked setups to Watchlist)
     actionable_count = 0
     for i, s in enumerate(signals, 1):
@@ -1713,6 +1761,133 @@ def record_real_ai_review(data_dir: str, review_text: str) -> str:
         })
     except Exception as e:
         return json.dumps({"success": False, "error": str(e)})
+
+
+def get_stock_chart_data(data_dir: str, symbol: str, range_key: str = "6mo") -> str:
+    """Return candlestick, VCP contraction zones, and volume spike data (zero moving averages)."""
+    sym = symbol.upper().strip()
+    if not sym:
+        return json.dumps({"success": False, "error": "Missing symbol"})
+    root = setup_env(data_dir)
+    db_file = root / "data" / "paper" / "paper.db"
+
+    sig_pivot = 0.0
+    sig_stop = 0.0
+    if db_file.exists():
+        conn = db.connect(db_file)
+        row = conn.execute(
+            "SELECT pivot, stop FROM signals WHERE symbol=? ORDER BY run_date DESC LIMIT 1",
+            (sym,),
+        ).fetchone()
+        if row:
+            sig_pivot = float(row["pivot"] or 0.0)
+            sig_stop = float(row["stop"] or 0.0)
+        conn.close()
+
+    if range_key in ("1d", "5d"):
+        import requests as _req
+        ticker = sym if sym.startswith("^") else f"{sym}.NS"
+        itv = "5m" if range_key == "1d" else "15m"
+        url = f"{yahoo_fetch.BASE_URL}/{ticker}?range={range_key}&interval={itv}"
+        try:
+            r = _req.get(url, headers={"User-Agent": yahoo_fetch.USER_AGENT}, timeout=12)
+            r.raise_for_status()
+            res = (r.json().get("chart", {}).get("result") or [None])[0]
+            if not res:
+                return json.dumps({"success": False, "error": f"No intraday data for {sym}"})
+            meta = res.get("meta") or {}
+            ts_list = res.get("timestamp") or []
+            q = (res.get("indicators", {}).get("quote") or [{}])[0]
+            vols = [float(v or 0) for v in (q.get("volume") or [])]
+            nonzero_v = [v for v in vols if v > 0]
+            avg_v = (sum(nonzero_v) / len(nonzero_v)) if nonzero_v else 1.0
+            candles = []
+            for idx, ts_val in enumerate(ts_list):
+                o = (q.get("open") or [])[idx]
+                h = (q.get("high") or [])[idx]
+                l = (q.get("low") or [])[idx]
+                c = (q.get("close") or [])[idx]
+                v = vols[idx] if idx < len(vols) else 0.0
+                if o is None or h is None or l is None or c is None:
+                    continue
+                t_str = datetime.fromtimestamp(ts_val, IST).strftime("%d %b %H:%M")
+                vr = round(v / avg_v, 2) if avg_v > 0 else 0.0
+                candles.append({
+                    "t": t_str,
+                    "o": round(float(o), 2),
+                    "h": round(float(h), 2),
+                    "l": round(float(l), 2),
+                    "c": round(float(c), 2),
+                    "v": int(v),
+                    "vol_ratio": vr,
+                    "is_spike": bool(vr >= 1.8),
+                })
+            return json.dumps({
+                "success": True,
+                "symbol": sym,
+                "mode": range_key,
+                "ltp": round(float(meta.get("regularMarketPrice") or (candles[-1]["c"] if candles else 0)), 2),
+                "prev_close": round(float(meta.get("previousClose") or meta.get("chartPreviousClose") or 0), 2),
+                "pivot": sig_pivot,
+                "stop": sig_stop,
+                "contractions": [],
+                "candles": candles[-120:],
+            })
+        except Exception as e:
+            return json.dumps({"success": False, "error": f"Intraday chart error: {e}"})
+
+    # Default VCP Setup Daily Chart (last ~130 trading bars, highlighted contractions + volume spikes, NO MAs)
+    _, df = yahoo_fetch.fetch_symbol_chart(sym, period="1y")
+    if df is None or len(df) < 30:
+        return json.dumps({"success": False, "error": f"No historical chart data found for {sym}"})
+
+    vcp = va.find_vcp(df)
+    pivot = sig_pivot or round(float(vcp.get("pivot") or 0.0), 2)
+    stop = sig_stop or round(float(vcp.get("last_low") or 0.0), 2)
+
+    avg_vol50_series = df["Volume"].rolling(50, min_periods=10).mean()
+    view = df.iloc[-130:]
+    view_dates = {idx.strftime("%Y-%m-%d") for idx in view.index}
+    candles = []
+    for idx, row in view.iterrows():
+        avg_v = float(avg_vol50_series.loc[idx] or 0.0)
+        v = float(row["Volume"] or 0.0)
+        vr = round(v / avg_v, 2) if avg_v > 0 else 0.0
+        candles.append({
+            "t": idx.strftime("%Y-%m-%d"),
+            "o": round(float(row["Open"]), 2),
+            "h": round(float(row["High"]), 2),
+            "l": round(float(row["Low"]), 2),
+            "c": round(float(row["Close"]), 2),
+            "v": int(v),
+            "vol_ratio": vr,
+            "is_spike": bool(vr >= 1.4),
+        })
+
+    # Keep only contractions that overlap the visible 130-day window (or clamp start_date to first visible bar)
+    first_date = candles[0]["t"] if candles else ""
+    last_date = candles[-1]["t"] if candles else ""
+    contractions = []
+    for cw in (vcp.get("contraction_windows") or []):
+        sd = cw["start_date"]
+        ed = cw["end_date"]
+        if ed < first_date or sd > last_date:
+            continue
+        if sd not in view_dates and sd < first_date:
+            sd = first_date
+        contractions.append({**cw, "start_date": sd})
+
+    return json.dumps({
+        "success": True,
+        "symbol": sym,
+        "mode": "vcp",
+        "ltp": candles[-1]["c"] if candles else 0.0,
+        "pivot": round(pivot, 2),
+        "stop": round(stop, 2),
+        "vcp_score": int(vcp.get("score") or 0),
+        "contractions": contractions,
+        "candles": candles,
+    })
 
 
 def export_db_snapshot(data_dir: str, out_path: str) -> str:

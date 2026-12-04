@@ -499,10 +499,150 @@
     }
 
     function openTvExternal(sym) {
-      window.open(`https://in.tradingview.com/chart/?symbol=NSE:${encodeURIComponent(sym)}`, '_blank');
+      const tvSym = String(sym || '').replace(/&|-/g, '_');
+      window.open(`https://in.tradingview.com/chart/?symbol=NSE:${encodeURIComponent(tvSym)}`, '_blank');
     }
 
-    function openChartModal(sym, chartPath = '', pivot = 0, stop = 0, ltp = 0, mode = 'tv') {
+    let _VCP_CHART_DATA = null;
+    let _VCP_HOVER_IDX = -1;
+
+    function drawVcpWebChart(data, hoverIdx = -1) {
+      _VCP_CHART_DATA = data;
+      const canvas = document.getElementById('vcp-web-canvas');
+      if (!canvas || !data || !data.candles || !data.candles.length) return;
+      const dpr = window.devicePixelRatio || 1;
+      const W = canvas.clientWidth || 900, H = canvas.clientHeight || 480;
+      canvas.width = W * dpr; canvas.height = H * dpr;
+      const ctx = canvas.getContext('2d');
+      ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, W, H);
+
+      const isLight = document.body.classList.contains('light');
+      const muted = isLight ? '#6b7280' : '#8b949e';
+      const grid = isLight ? 'rgba(0,0,0,0.07)' : 'rgba(255,255,255,0.07)';
+      const candles = data.candles;
+      const padL = 10, padR = 58, padT = 20, padB = 22;
+      const plotW = W - padL - padR;
+      const priceH = (H - padT - padB) * 0.72;
+      const volTop = padT + priceH + 16;
+      const volH = H - volTop - padB;
+
+      let minP = Infinity, maxP = -Infinity, maxV = 1;
+      candles.forEach(c => { if (c.l < minP) minP = c.l; if (c.h > maxP) maxP = c.h; if (c.v > maxV) maxV = c.v; });
+      if (data.pivot > 0) maxP = Math.max(maxP, data.pivot * 1.01);
+      if (data.stop > 0) minP = Math.min(minP, data.stop * 0.99);
+      const pSpan = Math.max(1e-6, maxP - minP);
+      minP -= pSpan * 0.05; maxP += pSpan * 0.08;
+      const yOf = p => padT + (maxP - p) / (maxP - minP) * priceH;
+      const stepX = plotW / candles.length;
+      const xOf = i => padL + (i + 0.5) * stepX;
+
+      ctx.strokeStyle = grid; ctx.lineWidth = 1;
+      ctx.fillStyle = muted; ctx.font = '11px system-ui'; ctx.textAlign = 'left';
+      for (let k = 0; k <= 4; k++) {
+        const p = minP + (maxP - minP) * (k / 4);
+        const y = yOf(p);
+        ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - padR, y); ctx.stroke();
+        ctx.fillText(p.toFixed(0), W - padR + 5, y + 3);
+      }
+
+      const dateIdx = {};
+      candles.forEach((c, idx) => { dateIdx[c.t] = idx; });
+      const cColors = ['rgba(94,161,255,0.14)', 'rgba(250,178,25,0.16)', 'rgba(0,192,135,0.18)', 'rgba(171,71,188,0.16)'];
+      const cBorders = ['#5ea1ff', '#fab219', '#00c087', '#ce93d8'];
+      (data.contractions || []).forEach((cw, ci) => {
+        const i0 = dateIdx[cw.start_date] ?? 0;
+        const i1 = dateIdx[cw.end_date] ?? (candles.length - 1);
+        const x0 = Math.max(padL, xOf(Math.min(i0, i1)) - stepX * 0.45);
+        const x1 = Math.min(W - padR, xOf(Math.max(i0, i1)) + stepX * 0.45);
+        const yTop = yOf(cw.hi), yBot = yOf(cw.lo);
+        ctx.fillStyle = cColors[ci % cColors.length];
+        ctx.fillRect(x0, yTop, Math.max(4, x1 - x0), Math.max(4, yBot - yTop));
+        ctx.strokeStyle = cBorders[ci % cBorders.length]; ctx.lineWidth = 1.3;
+        ctx.strokeRect(x0, yTop, Math.max(4, x1 - x0), Math.max(4, yBot - yTop));
+        ctx.fillStyle = cBorders[ci % cBorders.length]; ctx.font = 'bold 11px system-ui';
+        ctx.fillText(`${cw.label} -${cw.depth_pct}%`, x0 + 4, Math.max(padT + 12, yTop - 4));
+      });
+
+      const drawLevel = (val, col, label) => {
+        if (!val || val <= 0) return;
+        const y = yOf(val);
+        if (y < padT || y > padT + priceH) return;
+        ctx.save(); ctx.setLineDash([5, 4]); ctx.strokeStyle = col; ctx.lineWidth = 1.4;
+        ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - padR, y); ctx.stroke(); ctx.restore();
+        ctx.fillStyle = col; ctx.fillRect(W - padR + 2, y - 9, 54, 17);
+        ctx.fillStyle = '#fff'; ctx.font = 'bold 10px system-ui';
+        ctx.fillText(`${label} ${Math.round(val)}`, W - padR + 5, y + 3);
+      };
+      drawLevel(data.pivot, '#00c087', 'P');
+      drawLevel(data.stop, '#eb5757', 'S');
+
+      const cwBar = Math.max(2, stepX * 0.68);
+      candles.forEach((c, i) => {
+        const x = xOf(i);
+        const up = c.c >= c.o;
+        const col = up ? '#00c087' : '#eb5757';
+        ctx.strokeStyle = col; ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.moveTo(x, yOf(c.h)); ctx.lineTo(x, yOf(c.l)); ctx.stroke();
+        const yO = yOf(c.o), yC = yOf(c.c);
+        ctx.fillStyle = col;
+        ctx.fillRect(x - cwBar / 2, Math.min(yO, yC), cwBar, Math.max(1.5, Math.abs(yC - yO)));
+
+        const vh = (c.v / maxV) * volH;
+        const vy = volTop + volH - vh;
+        if (c.is_spike) {
+          ctx.fillStyle = up ? '#00e676' : '#ff5252';
+          ctx.fillRect(x - cwBar / 2, vy, cwBar, vh);
+          ctx.fillStyle = '#fab219';
+          ctx.beginPath(); ctx.arc(x, Math.max(volTop, vy - 3), 2.3, 0, Math.PI * 2); ctx.fill();
+        } else {
+          ctx.fillStyle = up ? 'rgba(0,192,135,0.28)' : 'rgba(235,87,87,0.28)';
+          ctx.fillRect(x - cwBar / 2, vy, cwBar, vh);
+        }
+      });
+
+      ctx.fillStyle = muted; ctx.font = '11px system-ui';
+      ctx.fillText('Volume (⚡ orange dots = Spike ≥1.4× avg)', padL + 2, volTop - 4);
+      const stepTick = Math.max(1, Math.floor(candles.length / 5));
+      for (let i = 0; i < candles.length; i += stepTick) {
+        ctx.fillStyle = muted; ctx.font = '10px system-ui';
+        ctx.fillText(candles[i].t.slice(5), Math.max(padL, xOf(i) - 16), H - 5);
+      }
+
+      const idx = (hoverIdx >= 0 && hoverIdx < candles.length) ? hoverIdx : (candles.length - 1);
+      const cur = candles[idx];
+      if (hoverIdx >= 0) {
+        const hx = xOf(idx), hy = yOf(cur.c);
+        ctx.save(); ctx.setLineDash([3, 3]); ctx.strokeStyle = muted;
+        ctx.beginPath(); ctx.moveTo(hx, padT); ctx.lineTo(hx, H - padB); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(padL, hy); ctx.lineTo(W - padR, hy); ctx.stroke();
+        ctx.restore();
+      }
+      const hud = document.getElementById('vcp-chart-hud');
+      if (hud) {
+        const spk = cur.is_spike ? ' ⚡SPIKE' : '';
+        hud.innerHTML = `<b>${esc(cur.t)}</b> · O ${fmtNum(cur.o)} H ${fmtNum(cur.h)} L ${fmtNum(cur.l)} <b>C ${fmtNum(cur.c)}</b> &nbsp;|&nbsp; Vol <b>${cur.vol_ratio ? cur.vol_ratio.toFixed(1) + 'x' : '-'}${spk}</b>`;
+      }
+    }
+
+    async function loadWebChartRange(sym, rangeKey) {
+      const hud = document.getElementById('vcp-chart-hud');
+      if (hud) hud.textContent = `Loading ${sym} (${rangeKey})...`;
+      try {
+        const r = await fetch(`/api/chart-data?symbol=${encodeURIComponent(sym)}&range=${encodeURIComponent(rangeKey)}`);
+        const d = await r.json();
+        if (!d.success) {
+          if (hud) hud.innerHTML = `<span class="red">${esc(d.error || 'Failed to load chart')}</span>`;
+          return;
+        }
+        _VCP_HOVER_IDX = -1;
+        drawVcpWebChart(d, -1);
+      } catch (e) {
+        if (hud) hud.innerHTML = `<span class="red">${esc(e.message)}</span>`;
+      }
+    }
+
+    function openChartModal(sym, chartPath = '', pivot = 0, stop = 0, ltp = 0, mode = '6mo') {
       const backdrop = document.getElementById('modal-backdrop');
       const title = document.getElementById('modal-title');
       const actions = document.getElementById('modal-actions');
@@ -510,7 +650,10 @@
 
       title.innerHTML = `${esc(sym)} <span class="muted" style="margin-left:8px;">LTP ₹${fmtNum(ltp)} • Pivot ₹${fmtNum(pivot)} • Stop ₹${fmtNum(stop, 1)}</span>`;
       actions.innerHTML = `
-        ${chartPath ? `<button onclick="openChartModal('${esc(sym)}','${esc(chartPath)}',${pivot},${stop},${ltp},'${mode === 'tv' ? 'dossier' : 'tv'}')">${mode === 'tv' ? '📐 VCP Dossier' : '📊 Live Chart'}</button>` : ''}
+        <button onclick="openChartModal('${esc(sym)}','${esc(chartPath)}',${pivot},${stop},${ltp},'6mo')">📐 VCP Contractions</button>
+        <button onclick="openChartModal('${esc(sym)}','${esc(chartPath)}',${pivot},${stop},${ltp},'1d')">⚡ 1D Live</button>
+        <button onclick="openChartModal('${esc(sym)}','${esc(chartPath)}',${pivot},${stop},${ltp},'5d')">5D (15m)</button>
+        ${chartPath ? `<button onclick="openChartModal('${esc(sym)}','${esc(chartPath)}',${pivot},${stop},${ltp},'dossier')">🖼 Dossier</button>` : ''}
         <button onclick="openTvExternal('${esc(sym)}')">TradingView ↗</button>
         <button onclick="closeModal()">✕</button>
       `;
@@ -518,24 +661,20 @@
       if (mode === 'dossier' && chartPath) {
         body.innerHTML = `<img src="${esc(chartPath)}" style="width:100%;max-height:70vh;object-fit:contain;background:#fff;border-radius:8px;" />`;
       } else {
-        body.innerHTML = `<div id="tv-container"></div>`;
-        const isLight = document.body.classList.contains('light');
-        if (window.TradingView) {
-          new TradingView.widget({
-            autosize: true,
-            symbol: `NSE:${sym}`,
-            interval: "D",
-            timezone: "Asia/Kolkata",
-            theme: isLight ? "light" : "dark",
-            style: "1",
-            locale: "in",
-            enable_publishing: false,
-            container_id: "tv-container",
-            studies: ["MASimple@tv-basicstudies", "MAExp@tv-basicstudies"]
-          });
-        } else {
-          body.innerHTML = `<div class="empty">TradingView widget script unavailable offline. Use TradingView ↗ button.</div>`;
-        }
+        body.innerHTML = `
+          <div id="vcp-chart-hud" class="muted" style="margin-bottom:8px;">Loading chart...</div>
+          <canvas id="vcp-web-canvas" style="width:100%;height:62vh;display:block;cursor:crosshair;"></canvas>
+        `;
+        const cvs = document.getElementById('vcp-web-canvas');
+        cvs.addEventListener('mousemove', e => {
+          if (!_VCP_CHART_DATA || !_VCP_CHART_DATA.candles) return;
+          const rect = cvs.getBoundingClientRect();
+          const rel = (e.clientX - rect.left - 10) / Math.max(1, rect.width - 68);
+          const idx = Math.max(0, Math.min(_VCP_CHART_DATA.candles.length - 1, Math.floor(rel * _VCP_CHART_DATA.candles.length)));
+          _VCP_HOVER_IDX = idx;
+          drawVcpWebChart(_VCP_CHART_DATA, idx);
+        });
+        loadWebChartRange(sym, (mode === '1d' || mode === '5d') ? mode : '6mo');
       }
       backdrop.classList.add('open');
     }
@@ -547,12 +686,30 @@
 
       document.getElementById('modal-title').innerHTML = `${esc(item.symbol)} ${statusBadge(item)}`;
       document.getElementById('modal-actions').innerHTML = `
-        <button onclick="openChartModal('${esc(item.symbol)}','${esc(item.chart_path || '')}',${item.pivot},${item.stop},${item.current_price},'tv')">📊 Live Chart</button>
+        <button onclick="openChartModal('${esc(item.symbol)}','${esc(item.chart_path || '')}',${item.pivot},${item.stop},${item.current_price},'6mo')">📐 VCP Chart</button>
         <button onclick="openTvExternal('${esc(item.symbol)}')">TradingView ↗</button>
         <button onclick="closeModal()">✕</button>
       `;
 
       const eventsHtml = (item.lifecycle_events || []).map(ev => `<li style="margin-bottom:6px;">${esc(ev)}</li>`).join('');
+      const tpWhy = (item.why_bullets || []).map(w => `<li>${esc(w)}</li>`).join('');
+      const tpCau = (item.cautions || []).map(c => `<li style="color:var(--amber);">${esc(c)}</li>`).join('');
+      const planHtml = (item.action || tpWhy || item.ai_grade) ? `
+        <details style="margin-top:14px;border-top:1px solid var(--border);padding-top:10px;">
+          <summary>Trade Plan Setup &amp; AI Analysis</summary>
+          <div style="margin-top:8px;display:flex;flex-direction:column;gap:6px;font-size:12.5px;">
+            ${item.action ? `<div><b>${esc(item.action)}</b> · VCP ${item.vcp_score || 0}/5 · RS ${Math.round(item.rs_rating || 0)} · TT ${esc(item.tt || '')} · DryUp ${item.vol_dryup ?? '-'}x · ${item.base_days || 0}d</div>` : ''}
+            ${item.contractions ? `<div class="muted">Contractions: ${esc(item.contractions)}</div>` : ''}
+            ${item.order_spec ? `<div style="color:var(--primary);font-weight:600;">${esc(item.order_spec)}</div>` : ''}
+            ${tpWhy ? `<ul class="bullets">${tpWhy}</ul>` : ''}
+            ${tpCau ? `<ul class="bullets">${tpCau}</ul>` : ''}
+            ${item.suggested_qty ? `<div class="muted">1% Risk Sizing: Buy ${item.suggested_qty} sh (Alloc ₹${fmtInt(item.suggested_alloc)})</div>` : ''}
+            ${item.ai_grade ? `<div style="color:var(--primary);font-weight:600;">✨ AI: ${esc(item.ai_grade)} ${esc(item.ai_verdict || '')}${item.ai_catalyst ? ` · 📰 ${esc(item.ai_catalyst)}` : ''}</div>` : ''}
+            ${item.ai_thesis ? `<div class="muted">${esc(item.ai_thesis)}</div>` : ''}
+            ${item.ai_risks ? `<div style="color:var(--amber);">⚠ Risk: ${esc(item.ai_risks)}</div>` : ''}
+          </div>
+        </details>` : '';
+
       document.getElementById('modal-body').innerHTML = `
         <div class="summary-card" style="margin-bottom:14px;">
           <div><div class="metric-label">Standard Position</div><div class="metric-val">₹1,00,000 (${item.qty} sh)</div></div>
@@ -563,6 +720,7 @@
         ${item.chart_path ? `<img src="${esc(item.chart_path)}" class="dossier-img" style="margin-bottom:14px;" onclick="openChartModal('${esc(item.symbol)}','${esc(item.chart_path)}',${item.pivot},${item.stop},${item.current_price},'dossier')" />` : ''}
         <div style="font-weight:700;margin-bottom:8px;color:var(--primary);">Numbered Lifecycle Events</div>
         <ul class="bullets">${eventsHtml}</ul>
+        ${planHtml}
       `;
       document.getElementById('modal-backdrop').classList.add('open');
     }
