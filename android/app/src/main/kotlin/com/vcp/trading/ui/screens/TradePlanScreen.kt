@@ -171,12 +171,9 @@ fun TradePlanScreen(
         }
     }
 
-    Scaffold { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-        ) {
+    Column(
+        modifier = Modifier.fillMaxSize()
+    ) {
             // Compact Section Header + Date (Regime is already in top-right badge)
             Row(
                 modifier = Modifier
@@ -410,7 +407,6 @@ fun TradePlanScreen(
                 }
             }
         }
-    }
 
     // Quick Dialog to Log Real Trade
     loggingTrade?.let { sig ->

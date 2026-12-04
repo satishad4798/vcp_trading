@@ -63,6 +63,7 @@ fun OrdersScreen(
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0.dp),
         topBar = {
             Column {
                 TabRow(

@@ -224,6 +224,7 @@ fun PortfolioScreen(
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0.dp),
         topBar = {
             if (mode == "shadow") {
                 TabRow(
