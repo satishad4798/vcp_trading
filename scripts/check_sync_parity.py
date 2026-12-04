@@ -1,0 +1,177 @@
+"""Parity & Sync Verification Script for VCP Trading (Android <-> Mac Webview).
+
+Verifies:
+  1. Every Python file in android/app/src/main/python/ is identical to scripts/.
+  2. app_entry.get_status() satisfies the shared JSON contract used by both Android Compose UI
+     and Mac scripts/web_dashboard.html.
+  3. Mac background scanner (com.vcp.papertrade) is disabled and dashboard_server.py is read-only.
+  4. Google Drive VCP_Sync folder status.
+"""
+from __future__ import annotations
+
+import filecmp
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SCRIPTS_DIR = ROOT / "scripts"
+ANDROID_PY_DIR = ROOT / "android" / "app" / "src" / "main" / "python"
+
+sys.path.insert(0, str(SCRIPTS_DIR))
+import app_entry  # noqa: E402
+
+REQUIRED_TOP_KEYS = {
+    "initialized",
+    "portfolio",
+    "real_portfolio",
+    "real_alerts",
+    "real_news",
+    "swap_suggestions",
+    "holdings",
+    "real_holdings",
+    "open_orders",
+    "executed_trades",
+    "signals",
+    "ad_hoc_checks",
+    "shadow_tracker",
+}
+
+REQUIRED_SHADOW_ITEM_KEYS = {
+    "symbol",
+    "pivot",
+    "stop",
+    "stop_pct",
+    "status",
+    "current_price",
+    "current_pnl_pct",
+    "current_r",
+    "is_noise_pullback",
+    "qty",
+    "invested",
+    "current_val",
+    "pnl_amount",
+    "lifecycle_events",
+    "chart_path",
+}
+
+REQUIRED_SIGNAL_KEYS = {
+    "symbol",
+    "action",
+    "close",
+    "pivot",
+    "stop",
+    "stop_pct",
+    "rank",
+    "rank_score",
+    "is_actionable",
+    "freshness_label",
+    "why_bullets",
+    "cautions",
+    "suggested_qty",
+    "suggested_alloc",
+}
+
+
+def check_python_sync(fix: bool = False) -> list[str]:
+    issues = []
+    if not ANDROID_PY_DIR.exists():
+        return [f"Missing Android Python directory: {ANDROID_PY_DIR}"]
+
+    for dst in sorted(ANDROID_PY_DIR.glob("*.py")):
+        src = SCRIPTS_DIR / dst.name
+        if not src.exists():
+            issues.append(f"Orphan Python file in Android bundle (missing in scripts/): {dst.name}")
+            continue
+        if not filecmp.cmp(src, dst, shallow=False):
+            if fix:
+                dst.write_bytes(src.read_bytes())
+                print(f"[FIXED] Copied {src.name} -> android/app/src/main/python/{dst.name}")
+            else:
+                issues.append(f"Python drift detected: scripts/{src.name} != android/app/src/main/python/{dst.name}")
+
+    # Ensure critical entrypoints exist in both
+    for core in ("app_entry.py", "paper_db.py", "paper_trader.py", "real_monitor.py", "trade_plan.py", "vcp_analyzer.py", "yahoo_fetch.py"):
+        dst = ANDROID_PY_DIR / core
+        src = SCRIPTS_DIR / core
+        if not dst.exists():
+            if fix and src.exists():
+                dst.write_bytes(src.read_bytes())
+                print(f"[FIXED] Copied missing {core} to Android bundle")
+            else:
+                issues.append(f"Missing core Python file in Android bundle: {core}")
+    return issues
+
+
+def check_shared_contract() -> list[str]:
+    issues = []
+    raw = app_entry.get_status(str(ROOT))
+    data = json.loads(raw)
+    if not data.get("initialized"):
+        print("[WARN] Local paper.db not initialized yet; skipping item-level contract checks.")
+        return issues
+
+    missing_top = REQUIRED_TOP_KEYS - set(data.keys())
+    if missing_top:
+        issues.append(f"app_entry.get_status() missing top-level keys: {sorted(missing_top)}")
+
+    st_items = (data.get("shadow_tracker") or {}).get("items") or []
+    if st_items:
+        missing_shadow = REQUIRED_SHADOW_ITEM_KEYS - set(st_items[0].keys())
+        if missing_shadow:
+            issues.append(f"shadow_tracker.items missing keys: {sorted(missing_shadow)}")
+
+    signals = data.get("signals") or []
+    if signals:
+        missing_sig = REQUIRED_SIGNAL_KEYS - set(signals[0].keys())
+        if missing_sig:
+            issues.append(f"signals[] missing keys: {sorted(missing_sig)}")
+    return issues
+
+
+def check_mac_mirror_mode() -> list[str]:
+    issues = []
+    # 1. Check launchd com.vcp.papertrade is unloaded
+    try:
+        out = subprocess.check_output(["launchctl", "list"], text=True)
+        if "com.vcp.papertrade" in out:
+            issues.append("Mac scheduler com.vcp.papertrade is still loaded in launchctl (should be unloaded so Mobile is source of truth).")
+    except Exception:
+        pass
+
+    # 2. Check web_dashboard.html exists
+    if not (SCRIPTS_DIR / "web_dashboard.html").exists():
+        issues.append("Missing scripts/web_dashboard.html")
+
+    # 3. Check dashboard_server.py exposes /api/app-status and disables /api/run-today
+    srv_src = (SCRIPTS_DIR / "dashboard_server.py").read_text()
+    if "/api/app-status" not in srv_src:
+        issues.append("scripts/dashboard_server.py missing /api/app-status shared endpoint")
+    if "readonly_mirror" not in srv_src:
+        issues.append("scripts/dashboard_server.py not configured in readonly_mirror mode")
+    return issues
+
+
+def main():
+    fix = "--fix" in sys.argv
+    all_issues = []
+    all_issues.extend(check_python_sync(fix=fix))
+    all_issues.extend(check_shared_contract())
+    all_issues.extend(check_mac_mirror_mode())
+
+    drive_matches = list((Path.home() / "Library" / "CloudStorage").glob("GoogleDrive-*/My Drive/VCP_Sync"))
+    drive_msg = str(drive_matches[0]) if drive_matches else "Not found"
+    print(f"Google Drive VCP_Sync folder: {drive_msg}")
+
+    if all_issues:
+        print("\nSYNC PARITY FAILURES:")
+        for issue in all_issues:
+            print(f"  - {issue}")
+        sys.exit(1)
+
+    print("ALL SYNC PARITY CHECKS PASSED (scripts <-> Android Python <-> Mac Webview).")
+
+
+if __name__ == "__main__":
+    main()

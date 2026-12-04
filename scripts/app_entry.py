@@ -1,0 +1,1447 @@
+"""Unified application entrypoint for Android / Chaquopy & CLI.
+
+Provides clean programmatic APIs that return JSON results:
+  - run_daily(data_dir, date=None)
+  - run_catchup(data_dir)
+  - get_status(data_dir)
+  - export_ai_prompt(data_dir)
+  - record_ai_review(data_dir, review_json_or_text)
+"""
+from __future__ import annotations
+
+import json
+import math
+import os
+import re
+import sqlite3
+import sys
+import traceback
+from datetime import datetime
+from pathlib import Path
+import pandas as pd
+
+# Add scripts directory to sys.path
+SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+import chartink_fetch
+import paper_db as db
+import paper_report
+import paper_trader as pt
+import real_monitor
+import trade_plan
+import vcp_analyzer as va
+import yahoo_fetch
+from paper_trader import IST, is_trading_day
+
+
+DEFAULT_CONFIG = {
+    "strategy_version": "v2",
+    "capital": 500000,
+    "real_capital": 1000000,
+    "risk_pct": 1.0,
+    "max_positions": {
+        "STRONG": 5,
+        "RECOVERING": 4,
+        "WEAK": 5,
+        "UNKNOWN": 4
+    },
+    "size_mult": {
+        "STRONG": 1.0,
+        "RECOVERING": 1.0,
+        "WEAK": 0.5,
+        "UNKNOWN": 0.5
+    },
+    "weak_vol_size_mult": 0.5,
+    "max_position_pct": 25,
+    "slippage_pct": 0.1,
+    "costs": {
+        "buy_pct": 0.12,
+        "sell_pct": 0.12,
+        "sell_flat": 16
+    },
+    "order_expiry_days": 10,
+    "reentry_cooldown_days": 10,
+    "intraday_volume_fraction_at_2pm": 0.65,
+    "intraday_volume_profile": {
+        "09:15": 0.0,
+        "12:00": 0.45,
+        "14:00": 0.65,
+        "15:30": 1.0
+    },
+    "exits": {
+        "breakeven_at": 0.1,
+        "partial_at": 0.2,
+        "partial_frac": 0.3333,
+        "eight_week_rule_days": 15,
+        "eight_week_hold_days": 40,
+        "climax_gain_15d": 0.25,
+        "failed_breakout_days": 5,
+        "failed_breakout_below_pivot": 0.03,
+        "trail_ema": 21
+    },
+    "strategy_params": {
+        "MAX_FIRST_CONTRACTION": 0.35,
+        "MAX_LAST_CONTRACTION": 0.12,
+        "MIN_CONTRACTIONS": 2,
+        "BASE_MIN_DAYS": 20,
+        "BASE_MAX_DAYS": 260,
+        "ZIGZAG_PCT": 0.04,
+        "MAX_STOP_PCT": 0.08,
+        "BUY_ZONE_PCT": 0.05,
+        "BREAKOUT_VOL_MULT": 1.4
+    },
+    "tradingview_layout_url": "https://in.tradingview.com/chart/G4Sz7qOO/"
+}
+
+
+def setup_env(data_dir: str):
+    """Ensure data root and subdirectories exist and configure environment paths."""
+    root = Path(data_dir).resolve()
+    os.environ["VCP_DATA_DIR"] = str(root)
+    db_path = root / "data" / "paper" / "paper.db"
+    os.environ["VCP_DB_PATH"] = str(db_path)
+
+    (root / "data" / "paper").mkdir(parents=True, exist_ok=True)
+    (root / "data" / "screener").mkdir(parents=True, exist_ok=True)
+    (root / "reports").mkdir(parents=True, exist_ok=True)
+    (root / "logs").mkdir(parents=True, exist_ok=True)
+
+    # Copy / ensure complete config
+    cfg_target = root / "config" / "paper.json"
+    needs_write = True
+    if cfg_target.exists():
+        try:
+            existing = json.loads(cfg_target.read_text())
+            if "slippage_pct" in existing and "strategy_params" in existing:
+                needs_write = False
+        except Exception:
+            pass
+    if needs_write:
+        cfg_target.parent.mkdir(parents=True, exist_ok=True)
+        default_cfg = SCRIPTS_DIR.parent / "config" / "paper.json"
+        if default_cfg.exists():
+            cfg_target.write_text(default_cfg.read_text())
+        else:
+            cfg_target.write_text(json.dumps(DEFAULT_CONFIG, indent=2))
+
+    return root
+
+
+def run_daily(data_dir: str, run_date: str | None = None) -> str:
+    """Execute the daily VCP analysis and paper trade run.
+    Returns a JSON string containing execution summary, notification text, and status.
+    """
+    root = setup_env(data_dir)
+    today = run_date or datetime.now(IST).strftime("%Y-%m-%d")
+    db_file = root / "data" / "paper" / "paper.db"
+    log_file = root / "logs" / f"{today}.log"
+
+    try:
+        # 1. Fetch Chartink screener
+        screener_out = root / "data" / "screener_sam47.csv"
+        try:
+            df_screener = chartink_fetch.fetch("sam47")
+            df_screener.to_csv(screener_out, index=False)
+            df_screener.to_csv(root / "data" / "screener" / f"sam47_{today}.csv", index=False)
+            screener_count = len(df_screener)
+        except Exception as e:
+            screener_count = 0
+            # If fetch fails, check if previous screener exists
+            if not screener_out.exists():
+                return json.dumps({
+                    "success": False,
+                    "date": today,
+                    "error": f"Chartink screener fetch failed: {e}",
+                    "title": "VCP Run Failed",
+                    "body": f"Could not fetch Chartink screener: {e}"
+                })
+
+        # Read screener list
+        screener = pt.read_screener(screener_out)
+        if not screener and (SCRIPTS_DIR.parent / "data" / "screener_sam47.csv").exists():
+            screener = pt.read_screener(SCRIPTS_DIR.parent / "data" / "screener_sam47.csv")
+
+        # 2. Prepare symbols and fetch historical data
+        cfg = pt.load_config(root / "config" / "paper.json")
+        conn = db.connect(db_file)
+        syms = pt.symbols_needed(conn, screener)
+        full, bench = pt.fetch(syms, "2y")
+        if bench is None:
+            return json.dumps({
+                "success": False,
+                "date": today,
+                "error": "Failed to download market index (^CRSLDX). Please check your internet connection.",
+                "notification_title": "VCP Run Failed",
+                "notification_body": "Could not download market benchmark data."
+            })
+
+        # Determine target date: if today has no bar (weekend/holiday), use the latest available bar date
+        bench_latest_date = bench.index[-1].strftime("%Y-%m-%d")
+        now = datetime.now(IST)
+        is_live = (run_date is None) and is_trading_day(pd.Timestamp(today)) and (bench_latest_date == today)
+        target_date = today if is_live else (run_date or bench_latest_date)
+        mode = "live" if is_live else "catchup"
+        late = (now.time() >= pt.SESSION_CLOSE) or not is_live
+        frac = pt.vol_fraction(now, cfg) if is_live else 1.0
+
+        result_text = pt.run_day(conn, cfg, target_date, full, bench, screener, mode, frac, late)
+        conn.commit()
+
+        # 3. Generate Reports & Dashboard HTML
+        cfg_file_path = str(root / "config" / "paper.json")
+        paper_report.generate_reports(db_path=str(db_file), config_path=cfg_file_path, date_str=target_date, out_dir=str(root / "reports"))
+
+        # 4. Build Structured Action Notifications (Holding Exits/Trims, Swaps, Top Picks, News)
+        new_buys = []
+        sells = []
+        for line in result_text.splitlines():
+            if "BUY " in line or "BUY_WEAKVOL" in line:
+                new_buys.append(line.strip())
+            elif "SELL " in line or "STOP " in line or "EXIT" in line:
+                sells.append(line.strip())
+
+        notifications_to_post = []
+        status_snapshot = json.loads(get_status(str(root)))
+
+        # A. Hourly real holdings check (stops, custom target, +/-1% moves, today news)
+        try:
+            rm_res = json.loads(real_monitor.run_hourly_real_monitor(str(root), include_news=True))
+            notifications_to_post.extend(rm_res.get("notifications_to_post") or [])
+        except Exception:
+            pass
+
+        # B. Swap suggestions (when Real Book >=80% deployed)
+        swaps = status_snapshot.get("swap_suggestions") or []
+        if swaps:
+            sw = swaps[0]
+            sw_title = f"⚖️ Swap: Close {sw['close_symbol']} → {sw['open_symbol']}"
+            sw_body = sw["reason"]
+            real_monitor._record_notif_db(conn, target_date, sw_title, sw_body, "SWAP", sw["open_symbol"])
+            notifications_to_post.append({
+                "kind": "SWAP_ALERT",
+                "title": sw_title,
+                "body": sw_body,
+                "symbol": sw["open_symbol"],
+                "tab": 0,
+            })
+
+        # C. Top Actionable Picks (only if Actionable Plan has picks)
+        act_picks = [s for s in (status_snapshot.get("signals") or []) if s.get("is_actionable")]
+        if act_picks:
+            top3 = act_picks[:3]
+            picks_summary = " · ".join(
+                f"#{p.get('actionable_rank') or p.get('rank')} {p['symbol']} {p['action']} @ ₹{p['close']:,.0f}"
+                for p in top3
+            )
+            pk_title = f"🔥 {len(act_picks)} Actionable VCP Pick{'s' if len(act_picks) > 1 else ''} ({target_date})"
+            pk_body = f"{picks_summary}. Market: {status_snapshot.get('portfolio', {}).get('market_state', 'UNKNOWN')}."
+            real_monitor._record_notif_db(conn, target_date, pk_title, pk_body, "BUY", top3[0]["symbol"])
+            notifications_to_post.append({
+                "kind": "TOP_PICKS",
+                "title": pk_title,
+                "body": pk_body,
+                "symbol": top3[0]["symbol"],
+                "tab": 1,  # Trade Plan
+            })
+        conn.commit()
+
+        notification_title = notifications_to_post[0]["title"] if notifications_to_post else f"VCP Scan Done ({target_date})"
+        notification_body = notifications_to_post[0]["body"] if notifications_to_post else (
+            f"0 actionable setups today ({screener_count} scanned). Market resting."
+        )
+
+        return json.dumps({
+            "success": True,
+            "date": target_date,
+            "summary": result_text,
+            "screener_count": screener_count,
+            "notification_title": notification_title,
+            "notification_body": notification_body,
+            "notifications_to_post": notifications_to_post,
+            "report_path": str(root / "reports" / "dashboard.html"),
+            "new_buys": new_buys,
+            "sells": sells
+        })
+
+    except Exception as e:
+        err = traceback.format_exc()
+        return json.dumps({
+            "success": False,
+            "date": today,
+            "error": str(e),
+            "traceback": err,
+            "notification_title": "VCP Run Error",
+            "notification_body": f"Run failed on {today}: {e}"
+        })
+
+
+def _get_real_capital(root: Path) -> float:
+    cfg_file = root / "config" / "paper.json"
+    if cfg_file.exists():
+        try:
+            cfg = json.loads(cfg_file.read_text())
+            val = float(cfg.get("real_capital") or 1000000.0)
+            if val >= 10000.0:
+                return val
+        except Exception:
+            pass
+    return 1000000.0
+
+
+def set_real_capital(data_dir: str, capital: float) -> str:
+    """Persist user's real trading capital (default ₹10L) in config/paper.json."""
+    root = setup_env(data_dir)
+    cfg_file = root / "config" / "paper.json"
+    cfg = json.loads(cfg_file.read_text()) if cfg_file.exists() else dict(DEFAULT_CONFIG)
+    cfg["real_capital"] = max(10000.0, float(capital))
+    cfg_file.write_text(json.dumps(cfg, indent=2))
+    return json.dumps({"success": True, "real_capital": cfg["real_capital"]})
+
+
+def reset_trading_data(data_dir: str) -> str:
+    """Backup paper.db safely, then wipe all old trades, orders, signals, runs, and shadow history to start fresh."""
+    root = setup_env(data_dir)
+    db_file = root / "data" / "paper" / "paper.db"
+    backup_path = None
+    if db_file.exists():
+        backups_dir = root / "data" / "paper" / "backups"
+        backups_dir.mkdir(parents=True, exist_ok=True)
+        ts = datetime.now(IST).strftime("%Y%m%d_%H%M%S")
+        backup_path = backups_dir / f"paper_pre_reset_{ts}.db"
+        with sqlite3.connect(db_file) as src, sqlite3.connect(backup_path) as dst:
+            src.backup(dst)
+        conn = db.connect(db_file)
+        for tbl in ("trade_events", "trades", "orders", "signals", "equity", "ai_reviews", "notifications", "runs", "shadow_trades"):
+            try:
+                conn.execute(f"DELETE FROM {tbl}")
+            except Exception:
+                pass
+        conn.commit()
+        conn.execute("VACUUM")
+        conn.close()
+
+    # Clear cached reports/dossier PNGs so old setups don't linger visually
+    import shutil
+    reports_dir = root / "reports"
+    if (reports_dir / "dossier").exists():
+        shutil.rmtree(reports_dir / "dossier", ignore_errors=True)
+    for pattern in ("*.html", "*.md"):
+        for f in reports_dir.glob(pattern):
+            f.unlink(missing_ok=True)
+
+    return json.dumps({
+        "success": True,
+        "backup_path": str(backup_path) if backup_path else "",
+        "reset_at": datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S IST")
+    })
+
+
+def compute_rank_score(s: dict) -> float:
+    score = 0.0
+    action = s.get("action", "")
+    tracker_st = s.get("tracker_status", "")
+    if action == "BUY":
+        score += 160
+    elif tracker_st == "IN_BUY_ZONE" and s.get("is_carryover"):
+        score += 135
+    elif action == "WAIT-TRIGGER":
+        score += 100
+    elif "BUY" in action:
+        score += 45  # Weak-volume BUY penalized below confirmed setups
+
+    score += (s.get("vcp_score") or 0) * 16
+    score += (s.get("rs") or 0) * 0.6
+    if s.get("tt") == "8/8":
+        score += 15
+    vd = s.get("vol_dryup")
+    if vd is not None and vd < 0.6:
+        score += 10
+
+    grade = s.get("ai_grade")
+    if grade == "A+":
+        score += 40
+    elif grade == "A":
+        score += 25
+    elif grade == "B":
+        score += 10
+    elif grade == "C":
+        score -= 15
+    elif grade == "PASS":
+        score -= 50
+
+    stop_pct = s.get("stop_pct") or 8.0
+    if stop_pct <= 5.0:
+        score += 20
+    elif stop_pct <= 6.5:
+        score += 10
+
+    # Multi-day freshness weighting: fresh breakouts beat stale ones, while A+ carryovers stay competitive
+    fresh_days = s.get("freshness_days", 0)
+    if fresh_days == 0:
+        score += 15
+    elif fresh_days == 1:
+        score += 5
+    elif fresh_days >= 4:
+        score -= 15
+
+    return score
+
+
+def compute_shadow_tracker(conn, lookback_days: int = 60, data_root: Path | None = None) -> dict:
+    """Compute and persist clean automated Shadow Book trades (confirmed VCP BUY setups only).
+    Excludes WATCH, AVOID, and weak-volume rejections so Shadow Book stays realistic (max 10 open @ ₹1L = ₹10L)."""
+    try:
+        px_rows = conn.execute(
+            "SELECT symbol, close FROM signals s WHERE run_date=(SELECT MAX(run_date) FROM signals WHERE symbol=s.symbol)"
+        ).fetchall()
+        prices = {r["symbol"]: r["close"] for r in px_rows}
+
+        open_trades = {t["symbol"]: dict(t) for t in conn.execute("SELECT * FROM trades WHERE status='OPEN'").fetchall()}
+        closed_trades = {t["symbol"]: dict(t) for t in conn.execute("SELECT * FROM trades WHERE status='CLOSED' ORDER BY exit_date DESC").fetchall()}
+
+        dates = [r[0] for r in conn.execute("SELECT DISTINCT run_date FROM signals ORDER BY run_date DESC LIMIT ?", (lookback_days,)).fetchall()]
+        if not dates:
+            return {"summary": {"total_tracked": 0, "in_buy_zone_count": 0}, "items": []}
+        min_date = dates[-1]
+
+        signals = conn.execute("""
+            SELECT * FROM signals
+            WHERE run_date >= ?
+            ORDER BY symbol, run_date ASC
+        """, (min_date,)).fetchall()
+
+        by_sym = {}
+        for s in signals:
+            sym = s["symbol"]
+            if sym not in by_sym:
+                by_sym[sym] = []
+            by_sym[sym].append(dict(s))
+
+        # First pass: qualify ONLY confirmed VCP BUY triggers or actual logged trades
+        candidates = []
+        for sym, history in by_sym.items():
+            trade_open = open_trades.get(sym)
+            trade_closed = closed_trades.get(sym)
+            buy_bars = [h for h in history if h.get("action") == "BUY"]
+            if not buy_bars and not trade_open and not trade_closed:
+                continue
+
+            entry_sig = buy_bars[0] if buy_bars else history[0]
+            last = history[-1]
+            pivot = entry_sig["pivot"] or last["pivot"]
+            stop = entry_sig["stop"] or last["stop"]
+            if not pivot or not stop:
+                continue
+
+            trigger_date = (
+                trade_open["entry_date"] if trade_open
+                else (trade_closed["entry_date"] if trade_closed else entry_sig["run_date"])
+            )
+            trigger_price = (
+                trade_open["entry_price"] if trade_open
+                else (trade_closed["entry_price"] if trade_closed else (entry_sig.get("close") or pivot))
+            )
+            qual_score = (last.get("vcp_score") or 0) * 15 + (last.get("rs") or 0) * 0.6
+            candidates.append((sym, history, entry_sig, last, pivot, stop, trigger_date, trigger_price, trade_open, trade_closed, qual_score))
+
+        # Order chronologically by trigger_date then best quality; cap concurrent open Shadow positions to 10 (₹10L cap)
+        candidates.sort(key=lambda x: (x[6], -x[10]))
+        active_open_slots = 0
+        tracked = []
+
+        for sym, history, entry_sig, last, pivot, stop, trigger_date, trigger_price, trade_open, trade_closed, _ in candidates:
+            setup_date = history[0]["run_date"]
+            stop_pct = entry_sig.get("stop_pct") or round((pivot - stop) / pivot * 100, 1)
+            ltp = prices.get(sym, last.get("close") or trigger_price)
+
+            post_trigger = [h for h in history if h["run_date"] >= trigger_date] or [last]
+            all_closes = [h["close"] for h in post_trigger if h.get("close")]
+            peak_close = max(all_closes) if all_closes else ltp
+            min_close = min(all_closes) if all_closes else ltp
+
+            risk_per_share = max(0.01, trigger_price - stop)
+            current_pnl_pct = round((ltp - trigger_price) / trigger_price * 100, 2)
+            current_r = round((ltp - trigger_price) / risk_per_share, 2)
+            peak_gain_pct = round((peak_close - trigger_price) / trigger_price * 100, 2)
+            max_drawdown_pct = round((min_close - trigger_price) / trigger_price * 100, 2)
+
+            exit_date = None
+            exit_reason = None
+
+            if trade_closed:
+                status = "STOPPED_OUT"
+                exit_date = trade_closed["exit_date"]
+                exit_reason = trade_closed["exit_reason"] or "EXIT"
+                current_pnl_pct = round((trade_closed["avg_exit_price"] - trigger_price) / trigger_price * 100, 2) if trade_closed["avg_exit_price"] else -stop_pct
+                current_r = trade_closed["r_multiple"] or -1.0
+                status_note = f"Closed on {exit_date} ({exit_reason}) with P&L {current_pnl_pct:+.1f}% ({current_r:+.2f}R)."
+            elif min_close <= stop or ltp <= stop:
+                status = "STOPPED_OUT"
+                exit_date = last["run_date"]
+                exit_reason = "STOP_LOSS"
+                current_pnl_pct = round((stop - trigger_price) / trigger_price * 100, 2)
+                current_r = -1.0
+                status_note = f"Triggered on {trigger_date} @ ₹{trigger_price:.2f}, stopped out at ₹{stop:.2f}."
+            else:
+                # Enforce realistic 10-position (₹10L) Shadow Book cap for open trades
+                if active_open_slots >= 10 and not trade_open:
+                    continue
+                active_open_slots += 1
+                if ltp <= pivot * 1.05:
+                    status = "IN_BUY_ZONE"
+                    if trigger_date != last["run_date"]:
+                        status_note = f"Confirmed BUY on {trigger_date} @ ₹{trigger_price:.2f}. Pullback to ₹{ltp:.2f} ({current_pnl_pct:+.1f}%) — still inside safe +5% buy zone."
+                    else:
+                        status_note = f"Confirmed BUY on {trigger_date} @ ₹{trigger_price:.2f}. Within +5% buy zone above Stop ₹{stop:.2f}."
+                else:
+                    status = "EXTENDED"
+                    status_note = f"Confirmed BUY on {trigger_date} @ ₹{trigger_price:.2f}. Extended {current_pnl_pct:+.1f}% above pivot — trail stop."
+
+            account_held = "REAL" if trade_open and trade_open.get("account") == "REAL" else ("MOCK" if trade_open else ("CLOSED" if trade_closed else "NONE"))
+            is_noise_pullback = (status == "IN_BUY_ZONE" and bool(trigger_date) and trigger_date != last["run_date"])
+
+            # Standardized ₹1 Lakh sizing per Shadow trade (₹10L total capacity)
+            alloc_capital = 100000.0
+            qty = max(1, int(alloc_capital / trigger_price)) if trigger_price else 10
+            invested = round(qty * trigger_price, 2)
+            exit_fill = stop if status == "STOPPED_OUT" and not trade_closed else (trade_closed["avg_exit_price"] if trade_closed and trade_closed.get("avg_exit_price") else ltp)
+            current_val = round(qty * (exit_fill if status == "STOPPED_OUT" else ltp), 2)
+            pnl_amount = round(current_val - invested, 2)
+
+            events = [
+                f"1. BUY {qty} shares @ ₹{trigger_price:,.2f} on {trigger_date} (Cost ₹{invested:,.0f} · Stop ₹{stop:,.2f})"
+            ]
+            if peak_gain_pct >= 20.0:
+                half_qty = qty // 2
+                partial_pnl = round(half_qty * trigger_price * 0.20, 0)
+                events.append(f"2. 50% PARTIAL PROFIT: Sold {half_qty} shares @ ₹{trigger_price * 1.20:,.2f} (+20.0% / +2R, +₹{partial_pnl:,.0f})")
+                events.append(f"3. STOP ADJUST: Raised stop to Breakeven ₹{trigger_price:,.2f}")
+                if status == "STOPPED_OUT":
+                    events.append(f"4. EXIT: Closed remaining {qty - half_qty} shares @ ₹{exit_fill:,.2f}")
+                else:
+                    events.append(f"4. HOLDING: Remaining {qty - half_qty} shares active @ ₹{ltp:,.2f} ({current_pnl_pct:+.2f}%)")
+            elif status == "STOPPED_OUT":
+                events.append(f"2. EXIT: Closed at ₹{exit_fill:,.2f} on {exit_date or last['run_date']} ({exit_reason or 'STOP_LOSS'}, Realized P&L ₹{pnl_amount:+,.0f})")
+            else:
+                if peak_gain_pct >= 10.0:
+                    events.append(f"2. STOP ADJUST: Peak +{peak_gain_pct:.1f}% reached — trail stop to Breakeven ₹{trigger_price:,.2f}.")
+                    events.append(f"3. HOLDING: Active @ ₹{ltp:,.2f} ({current_pnl_pct:+.2f}%, {current_r:+.2f}R).")
+                elif is_noise_pullback:
+                    events.append(f"2. NOISE PULLBACK: Retraced to ₹{ltp:,.2f} ({current_pnl_pct:+.1f}%). Still valid in +5% Buy Zone above Stop ₹{stop:,.2f}.")
+                else:
+                    events.append(f"2. HOLDING: Active @ ₹{ltp:,.2f} ({current_pnl_pct:+.2f}%, {current_r:+.2f}R). Stop active at ₹{stop:,.2f}.")
+
+            chart_path = ""
+            if data_root:
+                c_cand = Path(data_root) / "reports" / "dossier" / (trigger_date or setup_date) / f"{sym}_daily.png"
+                if c_cand.exists():
+                    chart_path = str(c_cand)
+                else:
+                    for d_dir in sorted((Path(data_root) / "reports" / "dossier").glob("*/"), reverse=True):
+                        cand = d_dir / f"{sym}_daily.png"
+                        if cand.exists():
+                            chart_path = str(cand)
+                            break
+
+            item = {
+                "symbol": sym,
+                "setup_date": setup_date,
+                "trigger_date": trigger_date,
+                "pivot": round(pivot, 2),
+                "stop": round(stop, 2),
+                "stop_pct": round(stop_pct, 1),
+                "vcp_score": last.get("vcp_score") or 0,
+                "rs_rating": round(last.get("rs") or 0.0, 1),
+                "contractions": last.get("contractions") or "",
+                "status": status,
+                "status_note": status_note,
+                "current_price": round(ltp, 2),
+                "current_pnl_pct": current_pnl_pct,
+                "current_r": current_r,
+                "peak_gain_pct": peak_gain_pct,
+                "max_drawdown_pct": max_drawdown_pct,
+                "exit_date": exit_date,
+                "exit_reason": exit_reason,
+                "account_held": account_held,
+                "is_noise_pullback": is_noise_pullback,
+                "alloc_capital": alloc_capital,
+                "qty": qty,
+                "invested": invested,
+                "current_val": current_val,
+                "pnl_amount": pnl_amount,
+                "lifecycle_events": events,
+                "days_listed": len(history),
+                "chart_path": chart_path
+            }
+            tracked.append(item)
+
+        # Keep shadow_trades table synchronized cleanly with valid shadow items only
+        conn.execute("DELETE FROM shadow_trades")
+        for item in tracked:
+            try:
+                conn.execute("""
+                    INSERT OR REPLACE INTO shadow_trades (
+                        symbol, setup_date, trigger_date, pivot, stop, stop_pct,
+                        vcp_score, rs_rating, contractions, status, status_note,
+                        current_price, current_pnl_pct, current_r, peak_gain_pct,
+                        max_drawdown_pct, exit_date, exit_reason, account_held, last_updated
+                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,datetime('now'))
+                """, (
+                    item["symbol"], item["setup_date"], item["trigger_date"], item["pivot"], item["stop"], item["stop_pct"],
+                    item["vcp_score"], item["rs_rating"], item["contractions"], item["status"], item["status_note"],
+                    item["current_price"], item["current_pnl_pct"], item["current_r"], item["peak_gain_pct"],
+                    item["max_drawdown_pct"], item["exit_date"], item["exit_reason"], item["account_held"]
+                ))
+            except Exception:
+                pass
+        conn.commit()
+
+        # Sort: IN_BUY_ZONE first, then EXTENDED, then STOPPED_OUT
+        status_priority = {"IN_BUY_ZONE": 1, "EXTENDED": 2, "STOPPED_OUT": 3}
+        tracked.sort(key=lambda x: (status_priority.get(x["status"], 9), -x["current_pnl_pct"]))
+
+        winners = [t for t in tracked if t["current_pnl_pct"] > 0]
+        win_rate = round(len(winners) / len(tracked) * 100, 1) if tracked else 0.0
+        avg_ret = round(sum(t["current_pnl_pct"] for t in tracked) / len(tracked), 2) if tracked else 0.0
+        in_buy_zone_count = sum(1 for t in tracked if t["status"] == "IN_BUY_ZONE")
+
+        summary = {
+            "total_tracked": len(tracked),
+            "triggered_count": len(tracked),
+            "in_buy_zone_count": in_buy_zone_count,
+            "pending_count": 0,
+            "stopped_count": sum(1 for t in tracked if t["status"] == "STOPPED_OUT"),
+            "win_rate": win_rate,
+            "avg_return": avg_ret,
+            "lookback_days": lookback_days,
+            "min_date": min_date
+        }
+
+        return {"summary": summary, "items": tracked}
+    except Exception as e:
+        return {"summary": {"error": str(e)}, "items": []}
+
+
+def get_status(data_dir: str) -> str:
+    """Return high-level summary of paper account (equity, open trades, holdings, orders, signals)."""
+    root = setup_env(data_dir)
+    db_file = root / "data" / "paper" / "paper.db"
+    if not db_file.exists():
+        return json.dumps({"initialized": False})
+
+    conn = db.connect(db_file)
+    real_capital = _get_real_capital(root)
+    last_run = conn.execute("SELECT * FROM runs ORDER BY run_date DESC LIMIT 1").fetchone()
+    last_equity = conn.execute("SELECT * FROM equity ORDER BY run_date DESC LIMIT 1").fetchone()
+    target_date = last_run["run_date"] if last_run else datetime.now(IST).strftime("%Y-%m-%d")
+
+    # Latest prices and signal metrics across all tracked symbols
+    latest_sig_rows = conn.execute(
+        "SELECT s.*, r.grade as ai_grade, r.verdict as ai_verdict, r.thesis as ai_thesis "
+        "FROM signals s LEFT JOIN ai_reviews r ON s.symbol=r.symbol "
+        "AND r.review_date=(SELECT MAX(review_date) FROM ai_reviews WHERE symbol=s.symbol) "
+        "WHERE s.run_date=(SELECT MAX(run_date) FROM signals WHERE symbol=s.symbol)"
+    ).fetchall()
+    latest_by_sym = {r["symbol"]: dict(r) for r in latest_sig_rows}
+    prices = {sym: r["close"] for sym, r in latest_by_sym.items() if r.get("close")}
+
+    # Overlay freshest intraday quotes from hourly real_monitor_state for today
+    today_ist = datetime.now(IST).strftime("%Y-%m-%d")
+    mon_rows = conn.execute(
+        "SELECT symbol, last_price FROM real_monitor_state WHERE run_date=? AND last_price IS NOT NULL",
+        (today_ist,),
+    ).fetchall()
+    for mr in mon_rows:
+        if mr["last_price"]:
+            prices[mr["symbol"]] = mr["last_price"]
+
+    # First-trigger history lookup across last 30 days (for Buy Zone & Noise Pullback badges)
+    first_buy_rows = conn.execute(
+        "SELECT symbol, MIN(run_date) as first_buy_date FROM signals WHERE action='BUY' GROUP BY symbol"
+    ).fetchall()
+    first_buy_map = {r["symbol"]: r["first_buy_date"] for r in first_buy_rows}
+
+    # Open holdings helper
+    def build_holdings(account_name: str):
+        rows = conn.execute("SELECT * FROM trades WHERE status='OPEN' AND COALESCE(account,'MOCK')=? ORDER BY entry_date DESC", (account_name,)).fetchall()
+        items = []
+        tot_inv = 0.0
+        tot_cur = 0.0
+        for t in rows:
+            sym = t["symbol"]
+            qty = t["qty_open"]
+            entry = t["entry_price"]
+            ltp = prices.get(sym, entry)
+            inv = qty * entry
+            cur = qty * ltp
+            pnl = cur - inv
+            pnl_pct = (ltp / entry - 1) * 100 if entry else 0
+            tot_inv += inv
+            tot_cur += cur
+            stop_val = round(t["current_stop"], 2) if t["current_stop"] else None
+
+            # Calculate holding days dynamically if holding_days wasn't incremented by mock engine
+            h_days = t["holding_days"] or 0
+            if account_name == "REAL" and t["entry_date"]:
+                try:
+                    d0 = datetime.strptime(t["entry_date"], "%Y-%m-%d")
+                    d1 = datetime.strptime(target_date, "%Y-%m-%d")
+                    h_days = max(h_days, max(0, (d1 - d0).days))
+                except Exception:
+                    pass
+
+            sig_info = latest_by_sym.get(sym, {})
+            sym_rs = round(sig_info.get("rs") or 0.0, 1)
+            sym_vcp = sig_info.get("vcp_score") or 0
+            sym_act = sig_info.get("action") or ""
+            target_pct = t["target_pct"] if "target_pct" in t.keys() and t["target_pct"] is not None else None
+
+            advice = ""
+            advice_type = "HOLD"
+            if stop_val and ltp <= stop_val:
+                advice = f"EXIT NOW: LTP ₹{ltp:,.2f} breached stop ₹{stop_val:,.2f}."
+                advice_type = "EXIT"
+            elif sym_act == "SELL":
+                advice = "EXIT SIGNAL: Trend/50-SMA break detected."
+                advice_type = "EXIT"
+            elif target_pct is not None and float(target_pct) > 0 and pnl_pct >= float(target_pct):
+                advice = f"TARGET HIT: Up {pnl_pct:+.1f}% (target +{float(target_pct):.1f}%). Book profit or raise stop."
+                advice_type = "TRIM"
+            elif pnl_pct >= 20.0:
+                advice = f"TRIM 50%: Up {pnl_pct:+.1f}% (+2R target hit). Raise stop to breakeven ₹{entry:,.2f}."
+                advice_type = "TRIM"
+            elif pnl_pct >= 10.0 and stop_val and stop_val < entry:
+                advice = f"RAISE STOP: Up {pnl_pct:+.1f}% — trail stop to breakeven ₹{entry:,.2f}."
+                advice_type = "STOP_MOVE"
+
+            items.append({
+                "id": t["id"],
+                "symbol": sym,
+                "qty": qty,
+                "avg": round(entry, 2),
+                "invested": round(inv, 2),
+                "ltp": round(ltp, 2),
+                "pnl": round(pnl, 2),
+                "pnl_pct": round(pnl_pct, 2),
+                "stop": stop_val,
+                "target_pct": round(float(target_pct), 1) if target_pct is not None else None,
+                "stop_type": t["stop_reason"],
+                "days": h_days,
+                "entry_date": t["entry_date"],
+                "account": account_name,
+                "rs": sym_rs,
+                "vcp_score": sym_vcp,
+                "advice": advice,
+                "advice_type": advice_type,
+            })
+        pnl_tot = tot_cur - tot_inv
+        pnl_pct_tot = (pnl_tot / tot_inv * 100) if tot_inv else 0.0
+        summary = {
+            "total_invested": round(tot_inv, 2),
+            "total_current": round(tot_cur, 2),
+            "total_pnl": round(pnl_tot, 2),
+            "total_pnl_pct": round(pnl_pct_tot, 2),
+            "open_positions": len(items)
+        }
+        return items, summary
+
+    mock_holdings, mock_summary = build_holdings("MOCK")
+    real_holdings, real_summary = build_holdings("REAL")
+    real_deployed_pct = round((real_summary["total_invested"] / real_capital * 100), 1) if real_capital > 0 else 0.0
+    real_avail_cash = round(max(0.0, real_capital - real_summary["total_invested"]), 2)
+    real_summary["capital"] = round(real_capital, 2)
+    real_summary["deployed_pct"] = real_deployed_pct
+    real_summary["available_cash"] = real_avail_cash
+    held_real_syms = {h["symbol"] for h in real_holdings}
+
+    # Open orders
+    open_orders = [dict(o) for o in db.open_orders(conn)]
+
+    # Closed executed trades
+    closed_rows = conn.execute("SELECT * FROM trades WHERE status='CLOSED' ORDER BY exit_date DESC").fetchall()
+    executed_trades = []
+    for c in closed_rows:
+        tid = c["id"]
+        evs = conn.execute("SELECT run_date, event, price, qty, note, cash_delta FROM trade_events WHERE trade_id=? ORDER BY id", (tid,)).fetchall()
+        setup = json.loads(c["setup_json"]) if c["setup_json"] else {}
+        executed_trades.append({
+            "id": tid,
+            "symbol": c["symbol"],
+            "account": c["account"] if "account" in c.keys() else "MOCK",
+            "entry_type": c["entry_type"],
+            "entry_date": c["entry_date"],
+            "entry_price": round(c["entry_price"], 2),
+            "exit_date": c["exit_date"],
+            "avg_exit_price": round(c["avg_exit_price"], 2) if c["avg_exit_price"] else None,
+            "exit_reason": c["exit_reason"],
+            "realized_pnl": round(c["realized_pnl"], 2) if c["realized_pnl"] else 0.0,
+            "r_multiple": round(c["r_multiple"], 2) if c["r_multiple"] is not None else None,
+            "holding_days": c["holding_days"],
+            "partials": c["partials"],
+            "max_gain_pct": round(c["mfe_pct"], 1) if c["mfe_pct"] else None,
+            "max_loss_pct": round(c["mae_pct"], 1) if c["mae_pct"] else None,
+            "setup": setup,
+            "events": [dict(e) for e in evs]
+        })
+
+    # Merge today's signals + valid carryover setups from the last 5 trading runs
+    run_dates_desc = [r[0] for r in conn.execute("SELECT DISTINCT run_date FROM signals ORDER BY run_date DESC LIMIT 6").fetchall()]
+    latest_sig_date = run_dates_desc[0] if run_dates_desc else target_date
+    signals_by_sym = {}
+
+    if run_dates_desc:
+        today_rows = conn.execute("""
+            SELECT s.*, r.grade as ai_grade, r.verdict as ai_verdict, r.thesis as ai_thesis
+            FROM signals s
+            LEFT JOIN ai_reviews r ON s.symbol = r.symbol
+                AND r.review_date = (SELECT MAX(review_date) FROM ai_reviews WHERE symbol = s.symbol)
+            WHERE s.run_date = ?
+        """, (latest_sig_date,)).fetchall()
+        for r in today_rows:
+            d = dict(r)
+            d["freshness_days"] = 0
+            d["is_carryover"] = False
+            signals_by_sym[d["symbol"]] = d
+
+        # Carryover scan: recent BUY / WAIT-TRIGGER setups not seen today that remain valid inside +5% buy zone
+        if len(run_dates_desc) > 1:
+            hist_rows = conn.execute("""
+                SELECT s.*, r.grade as ai_grade, r.verdict as ai_verdict, r.thesis as ai_thesis
+                FROM signals s
+                LEFT JOIN ai_reviews r ON s.symbol = r.symbol
+                    AND r.review_date = (SELECT MAX(review_date) FROM ai_reviews WHERE symbol = s.symbol)
+                WHERE s.run_date < ? AND s.run_date >= ? AND s.action IN ('BUY', 'WAIT-TRIGGER')
+                ORDER BY s.run_date DESC
+            """, (latest_sig_date, run_dates_desc[-1])).fetchall()
+            date_index = {d_str: idx for idx, d_str in enumerate(run_dates_desc)}
+            for r in hist_rows:
+                sym = r["symbol"]
+                if sym in signals_by_sym or sym in held_real_syms:
+                    continue
+                d = dict(r)
+                ltp = prices.get(sym, d.get("close") or 0.0)
+                pivot = d.get("pivot") or 0.0
+                stop = d.get("stop") or 0.0
+                if pivot > 0 and stop > 0 and stop < ltp <= pivot * 1.05:
+                    d["close"] = ltp
+                    d["freshness_days"] = date_index.get(d["run_date"], 1)
+                    d["is_carryover"] = True
+                    signals_by_sym[sym] = d
+
+    signals = list(signals_by_sym.values())
+
+    try:
+        plan_data = trade_plan.plan(conn, latest_sig_date, real_capital)
+        plan_by_sym = {item["symbol"]: item for item in plan_data.get("items", [])}
+    except Exception:
+        plan_by_sym = {}
+
+    # Clean Shadow Book (confirmed VCP BUY setups only, max 10 concurrent @ ₹1L = ₹10L)
+    tracker_data = compute_shadow_tracker(conn, 60, data_root=root)
+    tracker_by_sym = {item["symbol"]: item for item in tracker_data.get("items", [])}
+
+    risk_budget = real_capital * 0.01  # 1% of configured real capital
+    max_pos_cap = real_capital * 0.25  # 25% max allocation per position
+
+    for s in signals:
+        sym = s["symbol"]
+        tp_item = plan_by_sym.get(sym)
+        if tp_item:
+            s["order_spec"] = tp_item.get("order")
+            # Strip misleading legacy 5-slot paper-account messages
+            raw_why = tp_item.get("why") or []
+            s["why_bullets"] = [
+                w for w in raw_why
+                if "paper account" not in w.lower() and "free position slot" not in w.lower()
+            ]
+            if not s["why_bullets"]:
+                pos, _ = trade_plan.setup_reasons(s)
+                s["why_bullets"] = pos
+            s["cautions"] = tp_item.get("cautions") or []
+            s["tag"] = tp_item.get("tag")
+            raw_txt = tp_item.get("tag_txt") or ""
+            s["tag_txt"] = "" if "paper account" in raw_txt.lower() else raw_txt
+        else:
+            pos, cau = trade_plan.setup_reasons(s)
+            s["order_spec"] = f"{s.get('action')} @ {s.get('close')} · Stop {s.get('stop')}"
+            s["why_bullets"] = pos
+            s["cautions"] = cau
+            s["tag"] = "CARRYOVER" if s.get("is_carryover") else "WATCH"
+            s["tag_txt"] = f"Carryover from {s.get('run_date')} — still inside safe buy zone" if s.get("is_carryover") else (s.get("note") or "")
+
+        # Map tracker / first-trigger performance & noise pullback info
+        tr = tracker_by_sym.get(sym)
+        close_px = s.get("close") or 0.0
+        pivot_px = s.get("pivot") or 0.0
+        stop_px = s.get("stop") or 0.0
+        if tr:
+            s["first_trigger_date"] = tr.get("trigger_date")
+            s["first_trigger_price"] = tr.get("pivot")
+            s["yield_since_trigger"] = tr.get("current_pnl_pct", 0.0)
+            s["yield_r"] = tr.get("current_r", 0.0)
+            s["tracker_status"] = tr.get("status")
+            s["is_noise_pullback"] = tr.get("is_noise_pullback", False)
+        elif sym in first_buy_map and pivot_px > 0 and close_px > stop_px:
+            f_date = first_buy_map[sym]
+            s["first_trigger_date"] = f_date
+            s["first_trigger_price"] = pivot_px
+            s["yield_since_trigger"] = round((close_px - pivot_px) / pivot_px * 100, 2)
+            s["yield_r"] = round((close_px - pivot_px) / max(0.01, pivot_px - stop_px), 2)
+            s["tracker_status"] = "IN_BUY_ZONE" if close_px <= pivot_px * 1.05 else "EXTENDED"
+            s["is_noise_pullback"] = (s["tracker_status"] == "IN_BUY_ZONE" and f_date != latest_sig_date)
+
+        # Freshness badge text for UI
+        if s.get("is_noise_pullback"):
+            s["freshness_label"] = f"NOISE PULLBACK ({s.get('freshness_days', 1)}d)"
+        elif s.get("is_carryover"):
+            s["freshness_label"] = f"CARRYOVER ({s.get('freshness_days', 1)}d)"
+        else:
+            s["freshness_label"] = "NEW TODAY"
+
+        # Chart thumbnail check
+        chart_file = root / "reports" / "dossier" / target_date / f"{sym}_daily.png"
+        if not chart_file.exists():
+            for d_dir in sorted((root / "reports" / "dossier").glob("*/"), reverse=True):
+                cand = d_dir / f"{sym}_daily.png"
+                if cand.exists():
+                    chart_file = cand
+                    break
+        if chart_file.exists():
+            s["chart_path"] = str(chart_file)
+
+        s["rank_score"] = round(compute_rank_score(s), 1)
+        per_share_risk = max(1.0, close_px - stop_px)
+        raw_qty = max(1, math.floor(risk_budget / per_share_risk))
+        cap_qty = max(1, math.floor(max_pos_cap / max(1.0, close_px)))
+        s["suggested_qty"] = min(raw_qty, cap_qty)
+        s["suggested_alloc"] = round(s["suggested_qty"] * close_px, 2)
+
+    # Sort signals Strongest to Weakest (unified across today + valid carryovers)
+    signals.sort(key=lambda x: x["rank_score"], reverse=True)
+
+    # Strict Top-6 Focus Cap for Actionable Plan (demotes weak-volume & lower-ranked setups to Watchlist)
+    actionable_count = 0
+    for i, s in enumerate(signals, 1):
+        s["rank"] = i
+        act = s.get("action", "")
+        in_held = s["symbol"] in held_real_syms
+        eligible = (
+            not in_held
+            and (
+                act == "BUY"
+                or (s.get("is_carryover") and s.get("tracker_status") == "IN_BUY_ZONE")
+                or (act == "WAIT-TRIGGER" and (s.get("vcp_score") or 0) >= 3 and (s.get("rs") or 0) >= 75 and (s.get("stop_pct") or 99) <= 8.0)
+            )
+        )
+        if eligible and actionable_count < 6:
+            actionable_count += 1
+            s["is_actionable"] = True
+            s["actionable_rank"] = actionable_count
+            s["is_top_pick"] = (actionable_count <= 3)
+        else:
+            s["is_actionable"] = False
+            s["actionable_rank"] = None
+            s["is_top_pick"] = False
+
+    # Build Real Portfolio Advisories & Capital Swap Suggestions (at >=80% of Real Capital or low cash)
+    real_alerts = []
+    for h in real_holdings:
+        if h.get("advice"):
+            real_alerts.append({
+                "symbol": h["symbol"],
+                "trade_id": h["id"],
+                "type": h["advice_type"],
+                "message": h["advice"],
+            })
+
+    swap_suggestions = []
+    top_candidates = [
+        s for s in signals
+        if s.get("is_actionable") and s.get("symbol") not in held_real_syms
+        and (s.get("action") == "BUY" or s.get("tracker_status") == "IN_BUY_ZONE" or s.get("actionable_rank", 99) <= 3)
+    ][:3]
+
+    if real_holdings and top_candidates:
+        top_pick = top_candidates[0]
+        needs_capital = (real_deployed_pct >= 80.0) or (real_avail_cash < top_pick["suggested_alloc"])
+        if needs_capital:
+            # Find weakest laggard holdings eligible for rotation
+            ranked_holdings = []
+            for h in real_holdings:
+                sig_h = latest_by_sym.get(h["symbol"], {})
+                h_rank = compute_rank_score(sig_h) if sig_h else (80.0 + h["pnl_pct"])
+                is_laggard = (h["days"] >= 7 and h["pnl_pct"] < 3.0) or (0 < h.get("rs", 0) < 70)
+                score_gap = top_pick["rank_score"] - h_rank
+                if is_laggard or score_gap >= 60.0:
+                    ranked_holdings.append((h["pnl_pct"], h.get("rs", 70), h_rank, score_gap, h))
+            ranked_holdings.sort(key=lambda x: (x[0], x[1], x[2]))
+
+            for idx, (_, _, _, score_gap, weak_h) in enumerate(ranked_holdings[:2]):
+                pick = top_candidates[min(idx, len(top_candidates) - 1)]
+                why_weak = []
+                if weak_h["days"] >= 7 and weak_h["pnl_pct"] < 3.0:
+                    why_weak.append(f"stalled {weak_h['pnl_pct']:+.1f}% in {weak_h['days']}d")
+                elif weak_h["pnl_pct"] < 0:
+                    why_weak.append(f"in drawdown ({weak_h['pnl_pct']:+.1f}%)")
+                if 0 < weak_h.get("rs", 0) < 70:
+                    why_weak.append(f"weak RS {weak_h['rs']:.0f}")
+                if not why_weak:
+                    why_weak.append(f"lower setup score (gap {score_gap:.0f} pts)")
+
+                swap_suggestions.append({
+                    "close_symbol": weak_h["symbol"],
+                    "close_trade_id": weak_h["id"],
+                    "close_pnl_pct": weak_h["pnl_pct"],
+                    "close_days": weak_h["days"],
+                    "close_rs": weak_h.get("rs", 0),
+                    "freed_capital": round(weak_h["qty"] * weak_h["ltp"], 0),
+                    "open_symbol": pick["symbol"],
+                    "open_action": pick.get("action", ""),
+                    "open_rank": pick.get("actionable_rank") or pick.get("rank"),
+                    "open_rs": round(pick.get("rs") or 0, 0),
+                    "open_vcp_score": pick.get("vcp_score") or 0,
+                    "open_price": pick.get("close") or 0,
+                    "reason": (
+                        f"Capital {real_deployed_pct:.0f}% deployed (₹{real_avail_cash:,.0f} free). "
+                        f"{weak_h['symbol']} ({', '.join(why_weak)}) → Rotate ₹{weak_h['qty'] * weak_h['ltp']:,.0f} "
+                        f"into #{pick.get('actionable_rank') or pick.get('rank')} {pick['symbol']} "
+                        f"({pick.get('action')}, VCP {pick.get('vcp_score')}/5, RS {pick.get('rs') or 0:.0f})."
+                    )
+                })
+
+    # Count unread notifications
+    unread_count = conn.execute("SELECT COUNT(*) FROM notifications WHERE is_read=0").fetchone()[0]
+
+    # Recent news for held REAL stocks (from seen_news)
+    real_news = []
+    if held_real_syms:
+        placeholders = ",".join("?" for _ in held_real_syms)
+        news_rows = conn.execute(
+            f"SELECT symbol, title, link, pub_date, is_high_impact, first_seen FROM seen_news "
+            f"WHERE symbol IN ({placeholders}) ORDER BY first_seen DESC LIMIT 12",
+            tuple(held_real_syms),
+        ).fetchall()
+        real_news = [dict(nr) for nr in news_rows]
+
+    # Recent single-stock ad-hoc checks
+    adhoc_rows = conn.execute("SELECT symbol, checked_at, payload_json FROM ad_hoc_checks ORDER BY checked_at DESC LIMIT 10").fetchall()
+    ad_hoc_checks = []
+    for ar in adhoc_rows:
+        try:
+            p = json.loads(ar["payload_json"])
+            p["checked_at"] = ar["checked_at"]
+            ad_hoc_checks.append(p)
+        except Exception:
+            pass
+
+    return json.dumps({
+        "initialized": True,
+        "last_run": dict(last_run) if last_run else None,
+        "equity": dict(last_equity) if last_equity else None,
+        "unread_notifications": unread_count,
+        "portfolio": {
+            "total_invested": mock_summary["total_invested"],
+            "total_current": mock_summary["total_current"],
+            "total_pnl": mock_summary["total_pnl"],
+            "total_pnl_pct": mock_summary["total_pnl_pct"],
+            "cash": round(last_equity["cash"], 2) if last_equity else 0.0,
+            "equity": round(last_equity["equity"], 2) if last_equity else mock_summary["total_current"],
+            "exposure_pct": round(last_equity["exposure_pct"], 1) if last_equity else 0.0,
+            "open_positions": mock_summary["open_positions"],
+            "bench_close": round(last_run["bench_close"], 2) if last_run and last_run["bench_close"] else 0.0,
+            "market_state": last_run["market_state"] if last_run else "UNKNOWN",
+            "run_date": last_run["run_date"] if last_run else ""
+        },
+        "real_portfolio": real_summary,
+        "real_alerts": real_alerts,
+        "real_news": real_news,
+        "swap_suggestions": swap_suggestions,
+        "holdings": mock_holdings,
+        "real_holdings": real_holdings,
+        "open_orders": open_orders,
+        "executed_trades": executed_trades,
+        "signals": signals,
+        "ad_hoc_checks": ad_hoc_checks,
+        "shadow_tracker": tracker_data,
+        "dashboard_path": str(root / "reports" / "dashboard.html")
+    }, default=str)
+
+
+def get_notifications(data_dir: str) -> str:
+    """Return all notifications grouped by date (real alerts only, no fake seeds)."""
+    root = setup_env(data_dir)
+    db_file = root / "data" / "paper" / "paper.db"
+    conn = db.connect(db_file)
+
+    rows = conn.execute("SELECT * FROM notifications ORDER BY created_at DESC, id DESC").fetchall()
+    unread = conn.execute("SELECT COUNT(*) FROM notifications WHERE is_read=0").fetchone()[0]
+
+    grouped = {}
+    for r in rows:
+        d = r["date_group"]
+        if d not in grouped:
+            grouped[d] = []
+        grouped[d].append(dict(r))
+
+    return json.dumps({
+        "unread_count": unread,
+        "grouped": grouped
+    }, default=str)
+
+
+def mark_notification_read(data_dir: str, notif_id: int) -> str:
+    """Mark a specific notification as read."""
+    root = setup_env(data_dir)
+    conn = db.connect(root / "data" / "paper" / "paper.db")
+    conn.execute("UPDATE notifications SET is_read=1 WHERE id=?", (notif_id,))
+    conn.commit()
+    return json.dumps({"success": True})
+
+
+def mark_all_notifications_read(data_dir: str) -> str:
+    """Mark all notifications as read."""
+    root = setup_env(data_dir)
+    conn = db.connect(root / "data" / "paper" / "paper.db")
+    conn.execute("UPDATE notifications SET is_read=1 WHERE is_read=0")
+    conn.commit()
+    return json.dumps({"success": True})
+
+
+def add_real_trade(data_dir: str, symbol: str, entry_date: str, entry_price: float, qty: int, stop: float, setup_json: str = "", target_pct: float | None = None) -> str:
+    """Log a real trade taken by the user (with optional custom profit target %)."""
+    root = setup_env(data_dir)
+    conn = db.connect(root / "data" / "paper" / "paper.db")
+    today = entry_date or datetime.now(IST).strftime("%Y-%m-%d")
+    t_pct = float(target_pct) if target_pct is not None and float(target_pct) > 0 else None
+
+    cur = conn.execute(
+        "INSERT INTO trades(symbol,strategy_version,params_hash,entry_type,entry_date,entry_price,qty_initial,"
+        "qty_open,initial_stop,current_stop,stop_reason,pivot,market_state,setup_json,status,realized_pnl,fees,"
+        "max_price,min_price,mfe_pct,mae_pct,holding_days,last_update,account,target_pct) VALUES"
+        "(?,'v2','real','REAL_MANUAL',?,?,?,?,?,?,'INITIAL_STOP',?,'STRONG',?,'OPEN',0,0,?,?,0,0,0,?,'REAL',?)",
+        (symbol, today, entry_price, qty, qty, stop, stop, stop, setup_json, entry_price, entry_price, today, t_pct)
+    )
+    tid = cur.lastrowid
+    db.log_event(conn, today, symbol, "ENTRY", entry_price, qty, note=f"REAL trade logged: {qty}@{entry_price}", trade_id=tid)
+
+    target_txt = f" Target +{t_pct:.1f}%." if t_pct else ""
+    conn.execute(
+        "INSERT INTO notifications(created_at, date_group, title, body, category, symbol, is_read) VALUES(?,?,?,?,?,?,0)",
+        (datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S"), today, f"Real Trade Added: {symbol}",
+         f"Bought {qty} shares @ ₹{entry_price:,.2f}. Initial stop at ₹{stop:,.2f}.{target_txt}", "BUY", symbol)
+    )
+    conn.commit()
+    return json.dumps({"success": True, "trade_id": tid})
+
+
+def update_real_trade(data_dir: str, trade_id: int, new_stop: float, target_pct: float | None = None) -> str:
+    """Update trailing stop-loss and/or custom profit target % for an open REAL trade."""
+    root = setup_env(data_dir)
+    conn = db.connect(root / "data" / "paper" / "paper.db")
+    t = conn.execute("SELECT * FROM trades WHERE id=?", (trade_id,)).fetchone()
+    if not t:
+        return json.dumps({"success": False, "error": "Trade not found"})
+
+    today = datetime.now(IST).strftime("%Y-%m-%d")
+    t_pct = float(target_pct) if target_pct is not None and float(target_pct) > 0 else None
+    conn.execute(
+        "UPDATE trades SET current_stop=?, stop_reason='MANUAL_TRAIL', target_pct=?, last_update=? WHERE id=?",
+        (float(new_stop), t_pct, today, trade_id)
+    )
+    db.log_event(conn, today, t["symbol"], "STOP_MOVE", float(new_stop), None,
+                 note=f"Updated stop ₹{t['current_stop']} -> ₹{new_stop}" + (f", target +{t_pct:.1f}%" if t_pct else ""),
+                 trade_id=trade_id)
+    conn.commit()
+    return json.dumps({"success": True})
+
+
+def partial_sell_real_trade(data_dir: str, trade_id: int, sell_qty: int, sell_price: float, reason: str = "PARTIAL_PROFIT") -> str:
+    """Sell partial quantity of an open REAL trade (e.g. 50% at +20%) and keep remaining shares active."""
+    root = setup_env(data_dir)
+    conn = db.connect(root / "data" / "paper" / "paper.db")
+    t = conn.execute("SELECT * FROM trades WHERE id=?", (trade_id,)).fetchone()
+    if not t:
+        return json.dumps({"success": False, "error": "Trade not found"})
+
+    qty_open = int(t["qty_open"] or 0)
+    if sell_qty >= qty_open:
+        return close_real_trade(data_dir, trade_id, "", sell_price, reason)
+
+    today = datetime.now(IST).strftime("%Y-%m-%d")
+    pnl_part = (sell_price - float(t["entry_price"])) * sell_qty
+    new_open = qty_open - sell_qty
+    new_realized = float(t["realized_pnl"] or 0.0) + pnl_part
+    new_partials = int(t["partials"] or 0) + 1
+
+    conn.execute(
+        "UPDATE trades SET qty_open=?, partials=?, realized_pnl=?, last_update=? WHERE id=?",
+        (new_open, new_partials, new_realized, today, trade_id)
+    )
+    db.log_event(conn, today, t["symbol"], "PARTIAL_SELL", sell_price, sell_qty,
+                 note=f"Sold {sell_qty} shares @ ₹{sell_price:,.2f} ({reason}): +₹{pnl_part:,.0f}, {new_open} shares remain",
+                 trade_id=trade_id)
+    conn.execute(
+        "INSERT INTO notifications(created_at, date_group, title, body, category, symbol, is_read) VALUES(?,?,?,?,?,?,0)",
+        (datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S"), today, f"Partial Profit: {t['symbol']}",
+         f"Sold {sell_qty} @ ₹{sell_price:,.2f} (P&L ₹{pnl_part:+,.0f}). {new_open} shares remaining.", "SELL", t["symbol"])
+    )
+    conn.commit()
+    return json.dumps({"success": True, "qty_remaining": new_open, "partial_pnl": round(pnl_part, 2)})
+
+
+def close_real_trade(data_dir: str, trade_id: int, exit_date: str, exit_price: float, reason: str) -> str:
+    """Close an open real trade."""
+    root = setup_env(data_dir)
+    conn = db.connect(root / "data" / "paper" / "paper.db")
+    today = exit_date or datetime.now(IST).strftime("%Y-%m-%d")
+
+    t = conn.execute("SELECT * FROM trades WHERE id=?", (trade_id,)).fetchone()
+    if not t:
+        return json.dumps({"success": False, "error": "Trade not found"})
+
+    pnl_final = (exit_price - t["entry_price"]) * t["qty_open"] + float(t["realized_pnl"] or 0.0)
+    init_risk = (t["entry_price"] - t["initial_stop"]) * t["qty_initial"]
+    r_mult = round(pnl_final / init_risk, 2) if init_risk else None
+
+    conn.execute(
+        "UPDATE trades SET status='CLOSED', exit_date=?, avg_exit_price=?, exit_reason=?, realized_pnl=?, r_multiple=?, qty_open=0, last_update=? WHERE id=?",
+        (today, exit_price, reason, pnl_final, r_mult, today, trade_id)
+    )
+    db.log_event(conn, today, t["symbol"], "EXIT", exit_price, t["qty_open"], note=f"REAL trade exit ({reason}): pnl ₹{pnl_final:,.2f}", trade_id=trade_id)
+
+    conn.execute(
+        "INSERT INTO notifications(created_at, date_group, title, body, category, symbol, is_read) VALUES(?,?,?,?,?,?,0)",
+        (datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S"), today, f"Real Trade Closed: {t['symbol']}",
+         f"Exited @ ₹{exit_price:,.2f} ({reason}). Realized P&L: ₹{pnl_final:+,.2f} ({r_mult:+.2f}R).", "SELL", t["symbol"])
+    )
+    conn.commit()
+    return json.dumps({"success": True})
+
+
+def analyze_single_stock(data_dir: str, symbol: str) -> str:
+    """Run live Minervini VCP & Trend Template check on ANY NSE ticker (outside sam47 screener too)."""
+    root = setup_env(data_dir)
+    sym = symbol.strip().upper().replace(".NS", "").replace(".BO", "")
+    if not sym:
+        return json.dumps({"success": False, "error": "Enter a valid NSE symbol (e.g. HAL, TRENT)"})
+
+    data = yahoo_fetch.download([sym, "^CRSLDX"], period="2y", max_workers=4)
+    df = data.get(sym)
+    bench = data.get("^CRSLDX")
+    if df is None or len(df) < 120:
+        return json.dumps({"success": False, "error": f"Insufficient NSE data for '{sym}'. Check ticker spelling."})
+
+    market_state = va.market_state_from(bench)
+    market_ok = market_state in ("STRONG", "RECOVERING", "UNKNOWN")
+
+    # Compute RS relative to Nifty 500 benchmark spread (avoids single-item percentile=100 distortion)
+    s_rs = va.rs_score(df["Close"])
+    b_rs = va.rs_score(bench["Close"]) if bench is not None else 0.0
+    spread = (s_rs - b_rs) if (s_rs == s_rs and b_rs == b_rs) else 0.0
+    rs_pct = max(5.0, min(99.0, 60.0 + spread * 100.0))
+
+    real_capital = _get_real_capital(root)
+    dec = va.decide(sym, df, rs_pct, real_capital, 1.0, market_ok)
+
+    # Convert decision dict into ranked-card schema matching Actionable Plan
+    cons = dec.get("contractions_%") or []
+    sig_row = {
+        "symbol": sym,
+        "action": dec.get("action"),
+        "close": dec.get("close"),
+        "pivot": dec.get("pivot"),
+        "entry": dec.get("entry"),
+        "stop": dec.get("stop"),
+        "stop_pct": dec.get("stop_%"),
+        "tt": dec.get("tt"),
+        "rs": dec.get("rs"),
+        "contractions": json.dumps(cons),
+        "vol_dryup": dec.get("vol_dryup"),
+        "vol_today": dec.get("vol_today"),
+        "base_days": dec.get("base_days"),
+        "vcp_score": dec.get("vcp_score"),
+        "note": dec.get("note") or "",
+        "market_state": market_state,
+    }
+    pos, cau = trade_plan.setup_reasons(sig_row)
+    sig_row["why_bullets"] = pos
+    sig_row["cautions"] = cau
+    sig_row["order_spec"] = f"{sig_row['action']} @ ₹{sig_row['entry'] or sig_row['close']} · Stop ₹{sig_row['stop']} ({sig_row['stop_pct']}%)"
+
+    risk_budget = real_capital * 0.01
+    max_pos_cap = real_capital * 0.25
+    close_px = float(sig_row.get("close") or 1.0)
+    stop_px = float(sig_row.get("stop") or 0.0)
+    per_share_risk = max(1.0, close_px - stop_px)
+    sig_row["suggested_qty"] = min(max(1, math.floor(risk_budget / per_share_risk)), max(1, math.floor(max_pos_cap / max(1.0, close_px))))
+    sig_row["suggested_alloc"] = round(sig_row["suggested_qty"] * close_px, 2)
+    sig_row["rank_score"] = round(compute_rank_score(sig_row), 1)
+
+    # Check if AI grade exists in ai_reviews
+    conn = db.connect(root / "data" / "paper" / "paper.db")
+    rev = conn.execute(
+        "SELECT grade, verdict, thesis FROM ai_reviews WHERE symbol=? ORDER BY review_date DESC LIMIT 1",
+        (sym,),
+    ).fetchone()
+    if rev:
+        sig_row["ai_grade"] = rev["grade"]
+        sig_row["ai_verdict"] = rev["verdict"]
+        sig_row["ai_thesis"] = rev["thesis"]
+
+    now_ist = datetime.now(IST).strftime("%Y-%m-%d %H:%M IST")
+    conn.execute(
+        "INSERT OR REPLACE INTO ad_hoc_checks(symbol, checked_at, payload_json) VALUES(?,?,?)",
+        (sym, now_ist, json.dumps(sig_row, default=str)),
+    )
+    conn.commit()
+    conn.close()
+
+    return json.dumps({"success": True, "stock": sig_row}, default=str)
+
+
+def export_ai_prompt(data_dir: str, symbols_csv: str = "") -> str:
+    """Generate structured VCP review prompt for Actionable Plan shortlist (or specific single symbol)."""
+    root = setup_env(data_dir)
+    today = datetime.now(IST).strftime("%Y-%m-%d")
+
+    status = json.loads(get_status(str(root)))
+    all_signals = status.get("signals") or []
+    ad_hoc = status.get("ad_hoc_checks") or []
+
+    req_syms = {s.strip().upper() for s in symbols_csv.split(",") if s.strip()} if symbols_csv else set()
+    if req_syms:
+        candidates = [s for s in all_signals if s["symbol"].upper() in req_syms]
+        seen = {c["symbol"].upper() for c in candidates}
+        for ah in ad_hoc:
+            if ah["symbol"].upper() in req_syms and ah["symbol"].upper() not in seen:
+                candidates.append(ah)
+    else:
+        # Strictly shortlist ONLY Actionable Plan items (Top <= 6)
+        candidates = [s for s in all_signals if s.get("is_actionable")]
+
+    stock_lines = []
+    for s in candidates:
+        stock_lines.append(
+            f"- {s['symbol']}: Action={s.get('action')}, Tag={s.get('freshness_label', 'TODAY')}, "
+            f"Close=₹{s.get('close')}, Pivot=₹{s.get('pivot')}, Stop=₹{s.get('stop')} ({s.get('stop_pct')}%), "
+            f"RS={s.get('rs')}, VCP={s.get('vcp_score')}/5, TT={s.get('tt')}, "
+            f"Contractions={s.get('contractions')}, VolDryUp={s.get('vol_dryup')}x"
+            + (f", YieldSinceTrigger={s.get('yield_since_trigger'):+.1f}%" if s.get("first_trigger_date") else "")
+        )
+    stocks_text = "\n".join(stock_lines) if stock_lines else "No Actionable Plan candidates currently shortlisted."
+
+    scope_label = f"selected stock(s): {', '.join(sorted(req_syms))}" if req_syms else "today's Actionable Plan shortlist"
+    prompt = f"""You are an expert Mark Minervini SEPA / Volatility Contraction Pattern (VCP) trader reviewing NSE stocks ({today}).
+Review {scope_label}:
+
+Candidates:
+{stocks_text}
+
+Rubric:
+1. Grade each stock strictly: A+, A, B, C, or PASS.
+2. Verdict: BUY_NOW (breakout valid in buy zone), BUY_STOP (set buy-stop at pivot), WAIT (needs tighter right side), or PASS.
+3. Evaluate Trend Template 8/8, RS leadership, contraction tightening depth, volume dry-up (<0.6x ideal), and stop risk (<=8%).
+
+At the very end of your response, output ONE valid JSON block enclosed in ```json and ``` matching this schema:
+[
+  {{
+    "symbol": "SYMBOL",
+    "grade": "A+|A|B|C|PASS",
+    "verdict": "BUY_NOW|BUY_STOP|WAIT|PASS",
+    "conviction": 1-5,
+    "entry": 0.0,
+    "stop": 0.0,
+    "target": 0.0,
+    "thesis": "Concise 1-2 sentence thesis",
+    "risks": "Main risk"
+  }}
+]
+"""
+    return prompt
+
+
+def record_ai_review(data_dir: str, review_text: str) -> str:
+    """Parse JSON block from AI output and record grades into ai_reviews SQLite table."""
+    root = setup_env(data_dir)
+    db_file = root / "data" / "paper" / "paper.db"
+    today = datetime.now(IST).strftime("%Y-%m-%d")
+
+    match = re.search(r"```(?:json)?\s*(\[.*?\])\s*```", review_text, re.DOTALL)
+    json_str = match.group(1) if match else review_text.strip()
+
+    try:
+        grades = json.loads(json_str)
+        if not isinstance(grades, list):
+            return json.dumps({"success": False, "error": "JSON is not a list of grades"})
+
+        conn = db.connect(db_file)
+        count = 0
+        for g in grades:
+            sym = g.get("symbol")
+            if not sym:
+                continue
+            conn.execute(
+                "INSERT INTO ai_reviews(review_date, symbol, grade, verdict, entry, stop, target, conviction, thesis, risks) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?) "
+                "ON CONFLICT(review_date, symbol) DO UPDATE SET "
+                "grade=excluded.grade, verdict=excluded.verdict, entry=excluded.entry, stop=excluded.stop, "
+                "target=excluded.target, conviction=excluded.conviction, thesis=excluded.thesis, risks=excluded.risks",
+                (today, sym, g.get("grade", "B"), g.get("verdict", "WAIT"),
+                 g.get("entry"), g.get("stop"), g.get("target"), g.get("conviction", 3),
+                 g.get("thesis", ""), g.get("risks", ""))
+            )
+            count += 1
+        conn.commit()
+
+        # Rebuild report with updated AI grades
+        cfg_file_path = str(root / "config" / "paper.json")
+        paper_report.generate_reports(db_path=str(db_file), config_path=cfg_file_path, date_str=today, out_dir=str(root / "reports"))
+
+        return json.dumps({"success": True, "recorded_count": count})
+    except Exception as e:
+        return json.dumps({"success": False, "error": str(e)})
+
+
+def export_db_snapshot(data_dir: str, out_path: str) -> str:
+    """Create a consistent SQLite backup snapshot of paper.db safe for syncing to Google Drive."""
+    root = setup_env(data_dir)
+    db_file = root / "data" / "paper" / "paper.db"
+    if not db_file.exists():
+        return json.dumps({"ok": False, "error": "paper.db does not exist yet"})
+    out = Path(out_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    if out.exists():
+        out.unlink()
+    with sqlite3.connect(db_file) as src, sqlite3.connect(out) as dst:
+        src.backup(dst)
+    last_run = None
+    with sqlite3.connect(out) as c:
+        c.row_factory = sqlite3.Row
+        row = c.execute("SELECT run_date, market_state FROM runs ORDER BY run_date DESC LIMIT 1").fetchone()
+        if row:
+            last_run = dict(row)
+    return json.dumps({
+        "ok": True,
+        "path": str(out),
+        "size_bytes": out.stat().st_size,
+        "last_run_date": last_run["run_date"] if last_run else "",
+        "market_state": last_run["market_state"] if last_run else ""
+    })
+
+
+if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("action", choices=["status", "run", "prompt"])
+    parser.add_argument("--dir", default=str(SCRIPTS_DIR.parent))
+    parser.add_argument("--date", default=None)
+    args = parser.parse_args()
+
+    if args.action == "status":
+        print(get_status(args.dir))
+    elif args.action == "run":
+        print(run_daily(args.dir, args.date))
+    elif args.action == "prompt":
+        print(export_ai_prompt(args.dir))

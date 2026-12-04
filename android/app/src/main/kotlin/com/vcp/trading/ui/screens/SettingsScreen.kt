@@ -1,0 +1,518 @@
+package com.vcp.trading.ui.screens
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.BatteryAlert
+import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.FileUpload
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
+import com.chaquo.python.Python
+import com.vcp.trading.VcpApp
+import com.vcp.trading.service.NotificationHelper
+import com.vcp.trading.sync.DriveSyncManager
+import org.json.JSONObject
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(
+    currentThemeMode: String = "system",
+    onThemeModeChanged: (String) -> Unit = {}
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val prefs = remember { context.getSharedPreferences("vcp_prefs", Context.MODE_PRIVATE) }
+
+    var apiKey by remember { mutableStateOf(prefs.getString("gemini_api_key", "") ?: "") }
+    var nextRunText by remember { mutableStateOf(prefs.getString("next_run_text", "12:00 IST (Next Trading Day)") ?: "") }
+    var driveUrl by remember { mutableStateOf(prefs.getString(DriveSyncManager.KEY_URL, "") ?: "") }
+    var driveSecret by remember { mutableStateOf(prefs.getString(DriveSyncManager.KEY_SECRET, "") ?: "") }
+    var driveAutoSync by remember { mutableStateOf(prefs.getBoolean(DriveSyncManager.KEY_AUTO_SYNC, true)) }
+    var driveLastStatus by remember { mutableStateOf(prefs.getString(DriveSyncManager.KEY_LAST_STATUS, "Not synced yet") ?: "Not synced yet") }
+    var isSyncingNow by remember { mutableStateOf(false) }
+    var realCapitalText by remember { mutableStateOf(prefs.getString("real_capital_str", "1000000") ?: "1000000") }
+    var showResetConfirm by remember { mutableStateOf(false) }
+    var isResetting by remember { mutableStateOf(false) }
+
+    val dataDir = remember { VcpApp.getDataDir(context) }
+    val dbFile = remember { File(dataDir, "data/paper/paper.db") }
+
+    // File picker launcher to import paper.db
+    val importLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            try {
+                dbFile.parentFile?.mkdirs()
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    FileOutputStream(dbFile).use { output ->
+                        input.copyTo(output)
+                    }
+                }
+                Toast.makeText(context, "paper.db imported successfully!", Toast.LENGTH_LONG).show()
+            } catch (e: Exception) {
+                Toast.makeText(context, "Import failed: ${e.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(title = { Text("Settings & Data") })
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .padding(16.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(20.dp)
+        ) {
+            // Theme Setting Card
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.DarkMode, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Appearance", fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        val options = listOf("System", "Dark", "Light")
+                        val values = listOf("system", "dark", "light")
+                        options.forEachIndexed { index, label ->
+                            val value = values[index]
+                            SegmentedButton(
+                                selected = currentThemeMode == value,
+                                onClick = {
+                                    prefs.edit().putString("theme_mode", value).apply()
+                                    onThemeModeChanged(value)
+                                },
+                                shape = SegmentedButtonDefaults.itemShape(index = index, count = options.size)
+                            ) {
+                                Text(label)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Section 1: Execution Schedule & Action Alerts
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text("Daily Schedule & Action Alerts", fontWeight = FontWeight.Bold)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text("Full VCP Scans: 12:00 & 15:05 IST (Mon–Fri)", style = MaterialTheme.typography.bodyMedium)
+                    Text("Hourly Real Monitor: Stops, Targets, ±1% Moves & News (09:20–15:35 IST)", style = MaterialTheme.typography.bodySmall)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text("Next Full Scan: $nextRunText", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                NotificationHelper.postDirect(
+                                    context,
+                                    2199,
+                                    "🔔 VCP Test Alert",
+                                    "Action notifications are working! You will get lockscreen alerts for Top Picks, ±1% Holding Moves, Stops/Targets & Breaking News.",
+                                    openTab = 1
+                                )
+                                Toast.makeText(context, "Test notification sent!", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Test Alert")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                scope.launch(Dispatchers.IO) {
+                                    try {
+                                        val resStr = Python.getInstance().getModule("real_monitor")
+                                            .callAttr("run_hourly_real_monitor", dataDir.absolutePath, true)
+                                            .toString()
+                                        val resJson = JSONObject(resStr)
+                                        val arr = resJson.optJSONArray("notifications_to_post")
+                                        val checked = resJson.optInt("checked", 0)
+                                        if (arr != null && arr.length() > 0) {
+                                            NotificationHelper.postFromArray(context, arr)
+                                        }
+                                        withContext(Dispatchers.Main) {
+                                            val msg = if (checked == 0) "No open Real Trades to monitor."
+                                            else "Checked $checked Real holding(s): ${arr?.length() ?: 0} new alert(s)."
+                                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                        }
+                                    } catch (e: Exception) {
+                                        withContext(Dispatchers.Main) {
+                                            Toast.makeText(context, "Monitor error: ${e.message}", Toast.LENGTH_LONG).show()
+                                        }
+                                    }
+                                }
+                            },
+                            modifier = Modifier.weight(1.2f)
+                        ) {
+                            Text("Check Real Now")
+                        }
+                    }
+                }
+            }
+
+            // Section 2: AI Review API Key
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row {
+                        Icon(Icons.Filled.Key, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Google AI Studio (Gemini Free API)", fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        "Enables 100% automated in-app AI review without copy-pasting. Get a free key at aistudio.google.com.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = apiKey,
+                        onValueChange = { apiKey = it },
+                        label = { Text("Gemini API Key") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Button(
+                        onClick = {
+                            prefs.edit().putString("gemini_api_key", apiKey.trim()).apply()
+                            Toast.makeText(context, "API Key saved!", Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Save Key")
+                    }
+                }
+            }
+
+            // Section 2.2: Real Trading Capital (used for 1% risk sizing & Swap Advisor)
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.AccountBalanceWallet, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Real Portfolio Capital", fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        "Sets 1% risk sizing (₹10,000/trade on ₹10L) and triggers Swap Suggestions above 80% deployment.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = realCapitalText,
+                        onValueChange = { realCapitalText = it },
+                        label = { Text("Capital (₹, default 1000000)") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Button(
+                        onClick = {
+                            val cap = realCapitalText.toDoubleOrNull() ?: 1000000.0
+                            prefs.edit().putString("real_capital_str", cap.toLong().toString()).apply()
+                            scope.launch(Dispatchers.IO) {
+                                Python.getInstance().getModule("app_entry")
+                                    .callAttr("set_real_capital", dataDir.absolutePath, cap)
+                                withContext(Dispatchers.Main) {
+                                    Toast.makeText(context, "Real capital set to ₹${String.format("%,.0f", cap)}", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Save Capital")
+                    }
+                }
+            }
+
+            // Section 2.5: Google Drive Auto-Sync (Mobile -> Mac Webview)
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.CloudUpload, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Google Drive Sync (Mobile -> Mac)", fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        "Automatically pushes paper.db to VCP_Sync on Google Drive so your Mac Webview mirrors Mobile 1:1.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = driveUrl,
+                        onValueChange = { driveUrl = it },
+                        label = { Text("Apps Script Web App URL (https://script.google.com/...)") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = driveSecret,
+                        onValueChange = { driveSecret = it },
+                        label = { Text("Sync Secret") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Auto-sync after scans & trades", style = MaterialTheme.typography.bodyMedium)
+                        Switch(
+                            checked = driveAutoSync,
+                            onCheckedChange = {
+                                driveAutoSync = it
+                                prefs.edit().putBoolean(DriveSyncManager.KEY_AUTO_SYNC, it).apply()
+                            }
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        "Status: $driveLastStatus",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                prefs.edit()
+                                    .putString(DriveSyncManager.KEY_URL, driveUrl.trim())
+                                    .putString(DriveSyncManager.KEY_SECRET, driveSecret.trim())
+                                    .putBoolean(DriveSyncManager.KEY_AUTO_SYNC, driveAutoSync)
+                                    .apply()
+                                Toast.makeText(context, "Drive sync settings saved!", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Save")
+                        }
+                        Button(
+                            enabled = !isSyncingNow,
+                            onClick = {
+                                prefs.edit()
+                                    .putString(DriveSyncManager.KEY_URL, driveUrl.trim())
+                                    .putString(DriveSyncManager.KEY_SECRET, driveSecret.trim())
+                                    .putBoolean(DriveSyncManager.KEY_AUTO_SYNC, driveAutoSync)
+                                    .apply()
+                                isSyncingNow = true
+                                scope.launch {
+                                    val res = DriveSyncManager.pushDatabaseNow(context, "manual")
+                                    isSyncingNow = false
+                                    driveLastStatus = prefs.getString(DriveSyncManager.KEY_LAST_STATUS, "") ?: ""
+                                    res.onSuccess { msg ->
+                                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                    }.onFailure { err ->
+                                        Toast.makeText(context, "Sync failed: ${err.message}", Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            },
+                            modifier = Modifier.weight(1.3f)
+                        ) {
+                            Text(if (isSyncingNow) "Syncing..." else "Push DB Now")
+                        }
+                    }
+                }
+            }
+
+            // Section 3: Data Migration & Backup
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text("Data Migration & Backup", fontWeight = FontWeight.Bold)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        "Import your existing ₹5L paper account history from your Mac, or export backups.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { importLauncher.launch(arrayOf("*/*")) },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Filled.FileUpload, contentDescription = null)
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Import DB")
+                        }
+
+                        Button(
+                            onClick = {
+                                if (dbFile.exists()) {
+                                    try {
+                                        val uri = FileProvider.getUriForFile(
+                                            context,
+                                            "${context.packageName}.fileprovider",
+                                            dbFile
+                                        )
+                                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "application/octet-stream"
+                                            putExtra(Intent.EXTRA_STREAM, uri)
+                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        }
+                                        context.startActivity(Intent.createChooser(shareIntent, "Backup paper.db"))
+                                    } catch (e: Exception) {
+                                        Toast.makeText(context, "Export error: ${e.message}", Toast.LENGTH_SHORT).show()
+                                    }
+                                } else {
+                                    Toast.makeText(context, "No paper.db created yet.", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Filled.FileDownload, contentDescription = null)
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Export DB")
+                        }
+                    }
+                }
+            }
+
+            // Section 4: Battery Optimization
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row {
+                        Icon(Icons.Filled.BatteryAlert, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Battery Optimization Exemption", fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        "To guarantee 12:00 IST alarms fire on OEM devices (Samsung, Xiaomi, OnePlus), disable battery optimizations.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = {
+                            val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                            context.startActivity(intent)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Open Battery Settings")
+                    }
+                }
+            }
+
+            // Section 5: Start Fresh / Reset Trading Data
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.DeleteForever, contentDescription = null, tint = Color(0xFFEB5757))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Start Fresh (Clear Old History)", fontWeight = FontWeight.Bold, color = Color(0xFFEB5757))
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        "Backs up paper.db, clears all old trades, orders, signals, and shadow history, and keeps your API/Drive settings intact.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedButton(
+                        enabled = !isResetting,
+                        onClick = { showResetConfirm = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (isResetting) "Resetting..." else "Reset Trade Data & Start Fresh", color = Color(0xFFEB5757))
+                    }
+                }
+            }
+        }
+    }
+
+    if (showResetConfirm) {
+        AlertDialog(
+            onDismissRequest = { showResetConfirm = false },
+            title = { Text("Start Fresh from Today?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "This backs up your old paper.db and deletes all previous trades, orders, signals, and shadow history so today starts as Day 1. Your Gemini Key and Drive Sync settings will be kept."
+                )
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEB5757)),
+                    onClick = {
+                        showResetConfirm = false
+                        isResetting = true
+                        scope.launch(Dispatchers.IO) {
+                            try {
+                                Python.getInstance().getModule("app_entry")
+                                    .callAttr("reset_trading_data", dataDir.absolutePath)
+                                if (DriveSyncManager.isAutoSyncEnabled(context)) {
+                                    DriveSyncManager.pushDatabaseNow(context, "fresh_reset")
+                                }
+                                withContext(Dispatchers.Main) {
+                                    isResetting = false
+                                    driveLastStatus = prefs.getString(DriveSyncManager.KEY_LAST_STATUS, "") ?: ""
+                                    Toast.makeText(context, "Data cleared! Run Scan Now in Trade Plan to start Day 1.", Toast.LENGTH_LONG).show()
+                                }
+                            } catch (e: Exception) {
+                                withContext(Dispatchers.Main) {
+                                    isResetting = false
+                                    Toast.makeText(context, "Reset failed: ${e.message}", Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        }
+                    }
+                ) {
+                    Text("Confirm Reset")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetConfirm = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+}

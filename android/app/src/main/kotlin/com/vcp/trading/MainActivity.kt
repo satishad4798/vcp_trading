@@ -1,0 +1,307 @@
+package com.vcp.trading
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.lifecycleScope
+import com.chaquo.python.Python
+import com.vcp.trading.bridge.VcpBridge
+import com.vcp.trading.ui.screens.NotificationsSheet
+import com.vcp.trading.ui.screens.OrdersScreen
+import com.vcp.trading.ui.screens.PortfolioScreen
+import com.vcp.trading.ui.screens.SettingsScreen
+import com.vcp.trading.ui.screens.TradePlanScreen
+import com.vcp.trading.ui.theme.VCPTradingTheme
+import androidx.compose.material.icons.filled.Notifications
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+
+class MainActivity : ComponentActivity() {
+
+    private lateinit var bridge: VcpBridge
+    private var refreshTrigger by mutableIntStateOf(0)
+    private var requestedTab by mutableIntStateOf(-1)
+
+    private val notifPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { /* granted/denied handled gracefully */ }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED
+            ) {
+                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+
+        val initialTab = intent?.getIntExtra("open_tab", -1) ?: -1
+        if (initialTab in 0..3) requestedTab = initialTab
+
+        bridge = VcpBridge(this, lifecycleScope) {
+            refreshTrigger++
+        }
+
+        setContent {
+            val context = LocalContext.current
+            val prefs = remember { context.getSharedPreferences("vcp_prefs", Context.MODE_PRIVATE) }
+            var themeMode by remember { mutableStateOf(prefs.getString("theme_mode", "system") ?: "system") }
+
+            val systemInDark = isSystemInDarkTheme()
+            val isDark = when (themeMode) {
+                "dark" -> true
+                "light" -> false
+                else -> systemInDark
+            }
+
+            VCPTradingTheme(darkTheme = isDark) {
+                MainAppScaffold(
+                    bridge = bridge,
+                    darkTheme = isDark,
+                    themeMode = themeMode,
+                    refreshTrigger = refreshTrigger,
+                    requestedTab = requestedTab,
+                    onRequestedTabHandled = { requestedTab = -1 },
+                    onRefreshRequested = { refreshTrigger++ },
+                    onThemeModeChanged = { themeMode = it }
+                )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val tab = intent.getIntExtra("open_tab", -1)
+        if (tab in 0..3) requestedTab = tab
+    }
+}
+
+@Composable
+fun MainAppScaffold(
+    bridge: VcpBridge,
+    darkTheme: Boolean,
+    themeMode: String,
+    refreshTrigger: Int,
+    requestedTab: Int,
+    onRequestedTabHandled: () -> Unit,
+    onRefreshRequested: () -> Unit,
+    onThemeModeChanged: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val dataDir = remember { VcpApp.getDataDir(context) }
+    var selectedTab by remember { mutableIntStateOf(if (requestedTab in 0..3) requestedTab else 0) }
+    var statusJson by remember { mutableStateOf<JSONObject?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    var showNotificationsSheet by remember { mutableStateOf(false) }
+
+    LaunchedEffect(requestedTab) {
+        if (requestedTab in 0..3) {
+            selectedTab = requestedTab
+            onRequestedTabHandled()
+        }
+    }
+
+    val coroutineScope = rememberCoroutineScope()
+
+    fun loadStatus() {
+        coroutineScope.launch(Dispatchers.IO) {
+            try {
+                val py = Python.getInstance()
+                val appEntry = py.getModule("app_entry")
+                val res = appEntry.callAttr("get_status", dataDir.absolutePath).toString()
+                withContext(Dispatchers.Main) {
+                    statusJson = JSONObject(res)
+                    loading = false
+                }
+            } catch (e: Exception) {
+                e.printStackTrace()
+                withContext(Dispatchers.Main) {
+                    loading = false
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(refreshTrigger) {
+        loadStatus()
+    }
+
+    val portfolio = statusJson?.optJSONObject("portfolio")
+    val benchClose = portfolio?.optDouble("bench_close", 0.0) ?: 0.0
+    val marketState = portfolio?.optString("market_state", "STRONG") ?: "STRONG"
+
+    Scaffold(
+        topBar = {
+            // Zerodha-style Indices / Market Ticker Header
+            Surface(
+                color = if (darkTheme) Color(0xFF14171A) else Color(0xFFF1F3F5),
+                tonalElevation = 2.dp,
+                modifier = Modifier.fillMaxWidth().statusBarsPadding()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // Left: Benchmark Ticker
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "NIFTY 500",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            if (benchClose > 0) String.format("%,.2f", benchClose) else "23,949.35",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    // Right: Notifications Bell & Market Regime
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        val unreadNotifs = statusJson?.optInt("unread_notifications", 0) ?: 0
+                        IconButton(
+                            onClick = { showNotificationsSheet = true },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            BadgedBox(
+                                badge = {
+                                    if (unreadNotifs > 0) {
+                                        Badge(containerColor = MaterialTheme.colorScheme.error) {
+                                            Text("$unreadNotifs", color = MaterialTheme.colorScheme.onError, fontSize = 9.sp)
+                                        }
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    Icons.Filled.Notifications,
+                                    contentDescription = "Notifications",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.width(10.dp))
+
+                        Text(
+                            "REGIME",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Badge(
+                            containerColor = if (marketState == "STRONG") Color(0xFF00C087).copy(alpha = 0.2f)
+                            else Color(0xFFFAB219).copy(alpha = 0.2f)
+                        ) {
+                            Text(
+                                marketState,
+                                color = if (marketState == "STRONG") Color(0xFF00C087) else Color(0xFFFAB219),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        bottomBar = {
+            NavigationBar {
+                NavigationBarItem(
+                    selected = selectedTab == 0,
+                    onClick = { selectedTab = 0 },
+                    icon = { Icon(Icons.Filled.AccountBalanceWallet, contentDescription = "Portfolio") },
+                    label = { Text("Portfolio") }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 1,
+                    onClick = { selectedTab = 1 },
+                    icon = { Icon(Icons.Filled.AutoAwesome, contentDescription = "Trade Plan") },
+                    label = { Text("Trade Plan") }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 2,
+                    onClick = { selectedTab = 2 },
+                    icon = { Icon(Icons.Filled.ReceiptLong, contentDescription = "Orders") },
+                    label = { Text("Orders") }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 3,
+                    onClick = { selectedTab = 3 },
+                    icon = { Icon(Icons.Filled.Settings, contentDescription = "Settings") },
+                    label = { Text("Settings") }
+                )
+            }
+        }
+    ) { padding ->
+        Surface(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+            color = MaterialTheme.colorScheme.background
+        ) {
+            when (selectedTab) {
+                0 -> PortfolioScreen(
+                    bridge = bridge,
+                    statusJson = statusJson,
+                    onRefresh = { onRefreshRequested() }
+                )
+                1 -> TradePlanScreen(
+                    bridge = bridge,
+                    statusJson = statusJson,
+                    onRefresh = { onRefreshRequested() }
+                )
+                2 -> OrdersScreen(
+                    bridge = bridge,
+                    statusJson = statusJson,
+                    onRefresh = { onRefreshRequested() }
+                )
+                3 -> SettingsScreen(
+                    currentThemeMode = themeMode,
+                    onThemeModeChanged = onThemeModeChanged
+                )
+            }
+
+            if (showNotificationsSheet) {
+                NotificationsSheet(
+                    onDismiss = { showNotificationsSheet = false },
+                    onNotificationUpdated = { onRefreshRequested() }
+                )
+            }
+        }
+    }
+}

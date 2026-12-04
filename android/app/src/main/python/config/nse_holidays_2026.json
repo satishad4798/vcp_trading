@@ -1,0 +1,6 @@
+{
+  "_note": "NSE equity trading holidays 2026 - verify against the official NSE circular. The engine also skips any day where Yahoo has no bar for today, so a wrong entry here only costs/saves a no-op run.",
+  "holidays": ["2026-01-26", "2026-03-03", "2026-03-26", "2026-03-31", "2026-04-03", "2026-04-14",
+               "2026-05-01", "2026-05-28", "2026-06-26", "2026-09-14", "2026-10-02", "2026-10-20",
+               "2026-11-10", "2026-11-24", "2026-12-25"]
+}

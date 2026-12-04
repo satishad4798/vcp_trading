@@ -1,0 +1,92 @@
+package com.vcp.trading.worker
+
+import android.content.Context
+import android.util.Log
+import androidx.work.CoroutineWorker
+import androidx.work.WorkerParameters
+import com.chaquo.python.Python
+import com.vcp.trading.VcpApp
+import com.vcp.trading.scheduler.AlarmScheduler
+import com.vcp.trading.service.NotificationHelper
+import com.vcp.trading.sync.DriveSyncManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.time.LocalTime
+import java.time.ZonedDateTime
+
+class CatchupWorker(
+    appContext: Context,
+    workerParams: WorkerParameters
+) : CoroutineWorker(appContext, workerParams) {
+
+    companion object {
+        private const val TAG = "CatchupWorker"
+    }
+
+    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        try {
+            val dataDir = VcpApp.getDataDir(applicationContext)
+            val py = Python.getInstance()
+            val appEntry = py.getModule("app_entry")
+            val realMonitor = py.getModule("real_monitor")
+
+            val nowIst = ZonedDateTime.now(AlarmScheduler.IST_ZONE)
+            val todayStr = nowIst.toLocalDate().toString()
+            val nowTime = nowIst.toLocalTime()
+            val isTradingDay = nowIst.dayOfWeek.value <= 5 // Mon - Fri
+            var shouldPushDrive = false
+
+            if (isTradingDay) {
+                val statusStr = appEntry.callAttr("get_status", dataDir.absolutePath).toString()
+                val status = JSONObject(statusStr)
+                val lastRun = status.optJSONObject("last_run")
+                val lastRunDate = lastRun?.optString("run_date") ?: ""
+                val lastRunTs = lastRun?.optString("ts") ?: ""
+
+                val prefs = applicationContext.getSharedPreferences("vcp_prefs", Context.MODE_PRIVATE)
+                val lastFullWindow = prefs.getString("last_scan_window_$todayStr", "") ?: ""
+
+                // 1. Check missed 12:00 or 15:05 IST full scan windows
+                val missedNoon = nowTime.isAfter(LocalTime.of(12, 0)) && lastRunDate != todayStr
+                val missedPreClose = nowTime.isAfter(LocalTime.of(15, 5)) && lastFullWindow != "1505" && !lastRunTs.contains("T15:")
+                if (missedNoon || missedPreClose) {
+                    Log.i(TAG, "CatchupWorker running full scan (noon=$missedNoon, preClose=$missedPreClose)")
+                    val resultStr = appEntry.callAttr("run_daily", dataDir.absolutePath).toString()
+                    val resJson = JSONObject(resultStr)
+                    if (resJson.optBoolean("success", false)) {
+                        NotificationHelper.postFromArray(applicationContext, resJson.optJSONArray("notifications_to_post"))
+                        if (nowTime.isAfter(LocalTime.of(15, 5))) {
+                            prefs.edit().putString("last_scan_window_$todayStr", "1505").apply()
+                        }
+                        shouldPushDrive = true
+                    }
+                }
+
+                // 2. Hourly Real-Holdings Monitor (09:20 - 15:35 IST): stops, profit targets, +/-1% moves, today news
+                if (nowTime.isAfter(LocalTime.of(9, 20)) && nowTime.isBefore(LocalTime.of(15, 40))) {
+                    Log.i(TAG, "Running hourly Real Trades monitor & news watchdog...")
+                    val monStr = realMonitor.callAttr("run_hourly_real_monitor", dataDir.absolutePath, true).toString()
+                    val monJson = JSONObject(monStr)
+                    val monAlerts = monJson.optJSONArray("notifications_to_post")
+                    if (monAlerts != null && monAlerts.length() > 0) {
+                        NotificationHelper.postFromArray(applicationContext, monAlerts)
+                        shouldPushDrive = true
+                    } else if (monJson.optInt("checked", 0) > 0) {
+                        shouldPushDrive = true
+                    }
+                }
+            }
+
+            if (shouldPushDrive && DriveSyncManager.isAutoSyncEnabled(applicationContext)) {
+                DriveSyncManager.pushDatabaseNow(applicationContext, "hourly_monitor")
+            }
+
+            AlarmScheduler.scheduleNextDailyAlarm(applicationContext)
+            Result.success()
+        } catch (e: Exception) {
+            Log.e(TAG, "Error in CatchupWorker: ${e.message}", e)
+            Result.retry()
+        }
+    }
+}

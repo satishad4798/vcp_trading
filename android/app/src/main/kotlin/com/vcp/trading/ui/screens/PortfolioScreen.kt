@@ -1,0 +1,1397 @@
+package com.vcp.trading.ui.screens
+
+import android.content.Intent
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.widget.Toast
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.chaquo.python.Python
+import com.vcp.trading.VcpApp
+import com.vcp.trading.bridge.VcpBridge
+import com.vcp.trading.sync.DriveSyncManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PortfolioScreen(
+    bridge: VcpBridge,
+    statusJson: JSONObject?,
+    onRefresh: () -> Unit
+) {
+    val context = LocalContext.current
+    val dataDir = remember { VcpApp.getDataDir(context) }
+    val scope = rememberCoroutineScope()
+    val isDark = isSystemInDarkTheme()
+
+    var selectedTab by remember { mutableIntStateOf(0) } // 0: Shadow Book, 1: Real Trades, 2: Capital & Stats
+    var shadowFilter by remember { mutableStateOf("OPEN") } // OPEN, ALL, BUY_ZONE, WINNING, CLOSED
+    var selectedHolding by remember { mutableStateOf<JSONObject?>(null) }
+    var selectedShadowItem by remember { mutableStateOf<JSONObject?>(null) }
+    var viewingChartFor by remember { mutableStateOf<JSONObject?>(null) }
+    var showAddRealDialog by remember { mutableStateOf(false) }
+    var closingTrade by remember { mutableStateOf<JSONObject?>(null) }
+    var editingRealTrade by remember { mutableStateOf<JSONObject?>(null) }
+    var partialSellingTrade by remember { mutableStateOf<JSONObject?>(null) }
+    var copyToRealPrefill by remember { mutableStateOf<JSONObject?>(null) }
+
+    // Real Trades Data
+    val realPortfolio = statusJson?.optJSONObject("real_portfolio")
+    val realHoldings = statusJson?.optJSONArray("real_holdings") ?: JSONArray()
+    val realAlerts = statusJson?.optJSONArray("real_alerts") ?: JSONArray()
+    val realNews = statusJson?.optJSONArray("real_news") ?: JSONArray()
+    val swapSuggestions = statusJson?.optJSONArray("swap_suggestions") ?: JSONArray()
+    val realCapital = realPortfolio?.optDouble("capital", 1000000.0) ?: 1000000.0
+    val realDeployedPct = realPortfolio?.optDouble("deployed_pct", 0.0) ?: 0.0
+    val realAvailCash = realPortfolio?.optDouble("available_cash", realCapital) ?: realCapital
+    val realInvested = realPortfolio?.optDouble("total_invested", 0.0) ?: 0.0
+    val realCurrent = realPortfolio?.optDouble("total_current", 0.0) ?: 0.0
+    val realPnl = realPortfolio?.optDouble("total_pnl", 0.0) ?: 0.0
+    val realPnlPct = realPortfolio?.optDouble("total_pnl_pct", 0.0) ?: 0.0
+
+    // Shadow Book Data (Automated VCP Strategy Engine)
+    val shadowTrackerObj = statusJson?.optJSONObject("shadow_tracker")
+    val shadowSummary = shadowTrackerObj?.optJSONObject("summary")
+    val shadowItemsArr = shadowTrackerObj?.optJSONArray("items") ?: JSONArray()
+    val shadowList = remember(shadowItemsArr) {
+        (0 until shadowItemsArr.length()).map { shadowItemsArr.getJSONObject(it) }
+    }
+
+    val openShadowList = remember(shadowList) {
+        shadowList.filter { it.optString("status") != "STOPPED_OUT" }
+    }
+    val inBuyZoneShadowList = remember(shadowList) {
+        shadowList.filter { it.optString("status") == "IN_BUY_ZONE" }
+    }
+    val winningShadowList = remember(shadowList) {
+        shadowList.filter { it.optDouble("current_pnl_pct", 0.0) > 0.0 && it.optString("status") != "PENDING" }
+    }
+    val closedShadowList = remember(shadowList) {
+        shadowList.filter { it.optString("status") == "STOPPED_OUT" }
+    }
+
+    val displayedShadowList = remember(shadowList, shadowFilter) {
+        when (shadowFilter) {
+            "BUY_ZONE" -> inBuyZoneShadowList
+            "WINNING" -> winningShadowList
+            "CLOSED" -> closedShadowList
+            "ALL" -> shadowList
+            else -> openShadowList
+        }
+    }
+
+    val shadowInvested = remember(openShadowList) {
+        openShadowList.sumOf { it.optDouble("invested", 100000.0) }
+    }
+    val shadowCurrent = remember(openShadowList) {
+        openShadowList.sumOf { it.optDouble("current_val", 100000.0) }
+    }
+    val shadowPnl = shadowCurrent - shadowInvested
+    val shadowPnlPct = if (shadowInvested > 0) (shadowPnl / shadowInvested) * 100.0 else 0.0
+
+    val winRate = shadowSummary?.optDouble("win_rate", 0.0) ?: 0.0
+    val avgReturn = shadowSummary?.optDouble("avg_return", 0.0) ?: 0.0
+
+    // Legacy / Capital Data
+    val mockPortfolio = statusJson?.optJSONObject("portfolio")
+    val cash = mockPortfolio?.optDouble("cash", 0.0) ?: 0.0
+    val exposurePct = mockPortfolio?.optDouble("exposure_pct", 0.0) ?: 0.0
+
+    val greenColor = if (isDark) Color(0xFF00C087) else Color(0xFF2E7D32)
+    val redColor = if (isDark) Color(0xFFEB5757) else Color(0xFFC62828)
+
+    fun openTradingView(sym: String) {
+        val url = "https://in.tradingview.com/chart/?symbol=NSE:$sym"
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    }
+
+    fun addNewRealTrade(sym: String, date: String, price: Double, qty: Int, stop: Double, targetPct: Double?) {
+        scope.launch(Dispatchers.IO) {
+            try {
+                val py = Python.getInstance()
+                val appEntry = py.getModule("app_entry")
+                appEntry.callAttr("add_real_trade", dataDir.absolutePath, sym.uppercase().trim(), date, price, qty, stop, "{}", targetPct)
+                DriveSyncManager.pushIfEnabledAsync(context, "add_real_trade")
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(context, "Logged $sym to Real Trades!", Toast.LENGTH_SHORT).show()
+                    showAddRealDialog = false
+                    copyToRealPrefill = null
+                    onRefresh()
+                }
+            } catch (e: Exception) {
+                e.printStackTrace()
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(context, "Error: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    fun updateRealTradeParams(tid: Int, newStop: Double, targetPct: Double?) {
+        scope.launch(Dispatchers.IO) {
+            try {
+                val py = Python.getInstance()
+                val appEntry = py.getModule("app_entry")
+                appEntry.callAttr("update_real_trade", dataDir.absolutePath, tid, newStop, targetPct)
+                DriveSyncManager.pushIfEnabledAsync(context, "update_real_trade")
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(context, "Updated Stop / Target!", Toast.LENGTH_SHORT).show()
+                    editingRealTrade = null
+                    selectedHolding = null
+                    onRefresh()
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(context, "Error updating: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    fun partialSellRealTrade(tid: Int, sellQty: Int, sellPrice: Double, reason: String) {
+        scope.launch(Dispatchers.IO) {
+            try {
+                val py = Python.getInstance()
+                val appEntry = py.getModule("app_entry")
+                appEntry.callAttr("partial_sell_real_trade", dataDir.absolutePath, tid, sellQty, sellPrice, reason)
+                DriveSyncManager.pushIfEnabledAsync(context, "partial_sell_real_trade")
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(context, "Recorded partial sell ($sellQty sh)!", Toast.LENGTH_SHORT).show()
+                    partialSellingTrade = null
+                    selectedHolding = null
+                    onRefresh()
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(context, "Error selling partial: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    fun closeRealTrade(tid: Int, exitPrice: Double, reason: String) {
+        scope.launch(Dispatchers.IO) {
+            try {
+                val py = Python.getInstance()
+                val appEntry = py.getModule("app_entry")
+                appEntry.callAttr("close_real_trade", dataDir.absolutePath, tid, "", exitPrice, reason)
+                DriveSyncManager.pushIfEnabledAsync(context, "close_real_trade")
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(context, "Closed real trade!", Toast.LENGTH_SHORT).show()
+                    closingTrade = null
+                    selectedHolding = null
+                    onRefresh()
+                }
+            } catch (e: Exception) {
+                e.printStackTrace()
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(context, "Error closing: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            Column {
+                TabRow(
+                    selectedTabIndex = selectedTab,
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    contentColor = MaterialTheme.colorScheme.primary
+                ) {
+                    Tab(
+                        selected = selectedTab == 0,
+                        onClick = { selectedTab = 0 },
+                        text = {
+                            Text(
+                                "Shadow Book (${openShadowList.size})",
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.5.sp,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    )
+                    Tab(
+                        selected = selectedTab == 1,
+                        onClick = { selectedTab = 1 },
+                        text = {
+                            Text(
+                                "Real Trades (${realHoldings.length()})",
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.5.sp,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    )
+                    Tab(
+                        selected = selectedTab == 2,
+                        onClick = { selectedTab = 2 },
+                        text = {
+                            Text(
+                                "Capital & Stats",
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.5.sp,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    )
+                }
+            }
+        },
+        floatingActionButton = {
+            if (selectedTab == 1) {
+                ExtendedFloatingActionButton(
+                    onClick = { showAddRealDialog = true },
+                    icon = { Icon(Icons.Filled.Add, contentDescription = null) },
+                    text = { Text("Add Real Trade") }
+                )
+            }
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+        ) {
+            if (selectedTab == 0) {
+                // SHADOW BOOK TAB (Automated Strategy Engine - ₹1 Lakh / setup)
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (isDark) Color(0xFF1E2225) else Color(0xFFF1F3F5)
+                    )
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column {
+                                Text(
+                                    "Shadow Invested (Open)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    "₹${String.format("%,.0f", shadowInvested)}",
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text(
+                                    "Current Value",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    "₹${String.format("%,.0f", shadowCurrent)}",
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text("Automated Strategy P&L", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("Standard ₹1L / setup · ${openShadowList.size} active", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                            }
+                            val pnlPrefix = if (shadowPnl >= 0) "+" else ""
+                            val pnlTextColor = if (shadowPnl >= 0) greenColor else redColor
+                            Text(
+                                "$pnlPrefix₹${String.format("%,.0f", shadowPnl)}  $pnlPrefix${String.format("%.2f", shadowPnlPct)}%",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = pnlTextColor
+                            )
+                        }
+                    }
+                }
+
+                // Shadow Book Filter Chips
+                LazyRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    item {
+                        FilterChip(
+                            selected = shadowFilter == "OPEN",
+                            onClick = { shadowFilter = "OPEN" },
+                            label = { Text("Open (${openShadowList.size})", fontSize = 12.sp) }
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = shadowFilter == "BUY_ZONE",
+                            onClick = { shadowFilter = "BUY_ZONE" },
+                            label = { Text("In Buy Zone (${inBuyZoneShadowList.size})", fontSize = 12.sp) }
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = shadowFilter == "WINNING",
+                            onClick = { shadowFilter = "WINNING" },
+                            label = { Text("Winning (${winningShadowList.size})", fontSize = 12.sp) }
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = shadowFilter == "CLOSED",
+                            onClick = { shadowFilter = "CLOSED" },
+                            label = { Text("Closed (${closedShadowList.size})", fontSize = 12.sp) }
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = shadowFilter == "ALL",
+                            onClick = { shadowFilter = "ALL" },
+                            label = { Text("All (${shadowList.size})", fontSize = 12.sp) }
+                        )
+                    }
+                }
+
+                // Shadow Holdings List
+                if (displayedShadowList.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            "No setups found under '$shadowFilter' filter.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    ) {
+                        items(displayedShadowList) { item ->
+                            val sym = item.optString("symbol")
+                            ShadowHoldingItemRow(
+                                item = item,
+                                isDark = isDark,
+                                onClick = { selectedShadowItem = item },
+                                onOpenLiveChart = { viewingChartFor = item },
+                                onOpenTradingView = { openTradingView(sym) }
+                            )
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                                thickness = 0.5.dp
+                            )
+                        }
+                    }
+                }
+
+            } else if (selectedTab == 1) {
+                // REAL TRADES TAB (User's actual broker money)
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (isDark) Color(0xFF1E2225) else Color(0xFFF1F3F5)
+                    )
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column {
+                                Text(
+                                    "Real Invested",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    "₹${String.format("%,.2f", realInvested)}",
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text(
+                                    "Current Value",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    "₹${String.format("%,.2f", realCurrent)}",
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text("Realized / Open P&L", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    "Cap ₹${String.format("%,.0f", realCapital)} · ${String.format("%.0f", realDeployedPct)}% deployed · Free ₹${String.format("%,.0f", realAvailCash)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (realDeployedPct >= 85.0) Color(0xFFFAB219) else MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            val pnlPrefix = if (realPnl >= 0) "+" else ""
+                            val pnlTextColor = if (realPnl >= 0) greenColor else redColor
+                            Text(
+                                "$pnlPrefix₹${String.format("%,.2f", realPnl)}  $pnlPrefix${String.format("%.2f", realPnlPct)}%",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = pnlTextColor
+                            )
+                        }
+                    }
+                }
+
+                // Exit / Trim Alerts & Capital Rotation Swap Advisor
+                if (realAlerts.length() > 0 || swapSuggestions.length() > 0) {
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 4.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (isDark) Color(0xFF282012) else Color(0xFFFFF8E1)
+                        )
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (realAlerts.length() > 0) {
+                                Text("⚡ Action Required on Holdings", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFEB5757))
+                                for (i in 0 until realAlerts.length()) {
+                                    val al = realAlerts.getJSONObject(i)
+                                    Text("• ${al.optString("symbol")}: ${al.optString("message")}", fontSize = 11.5.sp)
+                                }
+                            }
+                            if (swapSuggestions.length() > 0) {
+                                Text("⚖️ Capital Swap Suggestions", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFAB219))
+                                for (i in 0 until swapSuggestions.length()) {
+                                    val sw = swapSuggestions.getJSONObject(i)
+                                    val closeSym = sw.optString("close_symbol")
+                                    val closeTid = sw.optInt("close_trade_id", 0)
+                                    Text(sw.optString("reason", ""), fontSize = 11.5.sp)
+                                    val matchHolding = (0 until realHoldings.length())
+                                        .map { realHoldings.getJSONObject(it) }
+                                        .firstOrNull { it.optInt("id", -1) == closeTid }
+                                    if (matchHolding != null) {
+                                        OutlinedButton(
+                                            onClick = { closingTrade = matchHolding },
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                            modifier = Modifier.height(28.dp)
+                                        ) {
+                                            Text("Close $closeSym", fontSize = 11.sp, color = redColor)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Today's Holding News Feed
+                if (realNews.length() > 0) {
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 4.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (isDark) Color(0xFF17202A) else Color(0xFFEAF2F8)
+                        )
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("📰 Breaking News on Holdings (Today)", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                            for (i in 0 until minOf(4, realNews.length())) {
+                                val nw = realNews.getJSONObject(i)
+                                val hi = nw.optInt("is_high_impact", 0) == 1
+                                Text(
+                                    "${if (hi) "🚨 " else "• "}${nw.optString("symbol")}: ${nw.optString("title").substringBeforeLast(" - ")} (${nw.optString("pub_date")})",
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (realHoldings.length() == 0) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            "No real trades logged yet.\nTap '+ Add Real Trade' below or tap any setup in Trade Plan or Shadow Book to log.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    ) {
+                        items((0 until realHoldings.length()).map { realHoldings.getJSONObject(it) }) { item ->
+                            HoldingItemRow(item = item, isDark = isDark) {
+                                selectedHolding = item
+                            }
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                                thickness = 0.5.dp
+                            )
+                        }
+                    }
+                }
+
+            } else {
+                // Capital & Strategy Stats Tab
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Text("Strategy & Benchmark Analytics", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            Spacer(modifier = Modifier.height(10.dp))
+                            DetailRow("Win Rate (60-day)", "${winRate}%")
+                            DetailRow("Avg Yield / Setup", "${if (avgReturn >= 0) "+" else ""}${avgReturn}%")
+                            DetailRow("Total Setups Tracked", "${shadowList.size}")
+                            DetailRow("Setups in Safe Buy Zone", "${inBuyZoneShadowList.size}")
+                            DetailRow("Benchmark (Nifty 500)", "${mockPortfolio?.optDouble("bench_close", 0.0) ?: 0.0}")
+                        }
+                    }
+
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Text("Portfolio Liquidity", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            Spacer(modifier = Modifier.height(10.dp))
+                            DetailRow("Available Paper Cash", "₹${String.format("%,.2f", cash)}")
+                            DetailRow("Real Trades Open", "${realHoldings.length()}")
+                            DetailRow("Exposure Ratio", "${exposurePct}%")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Shadow Book Detail & Lifecycle Dialog
+    selectedShadowItem?.let { s ->
+        val sym = s.optString("symbol")
+        val status = s.optString("status")
+        val pivot = s.optDouble("pivot", 0.0)
+        val ltp = s.optDouble("current_price", 0.0)
+        val stop = s.optDouble("stop", 0.0)
+        val stopPct = s.optDouble("stop_pct", 0.0)
+        val currentPnlPct = s.optDouble("current_pnl_pct", 0.0)
+        val currentR = s.optDouble("current_r", 0.0)
+        val qty = s.optInt("qty", 10)
+        val invested = s.optDouble("invested", 100000.0)
+        val pnlAmount = s.optDouble("pnl_amount", 0.0)
+        val triggerDate = s.optString("trigger_date", s.optString("setup_date", ""))
+        val events = s.optJSONArray("lifecycle_events") ?: JSONArray()
+        val isNoise = s.optBoolean("is_noise_pullback", false)
+        val chartPath = s.optString("chart_path", "")
+
+        val pnlPrefix = if (currentPnlPct >= 0) "+" else ""
+        val pnlColor = if (currentPnlPct >= 0) greenColor else redColor
+
+        AlertDialog(
+            onDismissRequest = { selectedShadowItem = null },
+            title = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(sym, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    Badge(
+                        containerColor = when (status) {
+                            "IN_BUY_ZONE" -> if (isNoise) Color(0xFF1565C0) else Color(0xFF00C087)
+                            "EXTENDED" -> Color(0xFFFAB219)
+                            "STOPPED_OUT" -> Color(0xFFEB5757)
+                            else -> MaterialTheme.colorScheme.surfaceVariant
+                        }
+                    ) {
+                        Text(
+                            when {
+                                isNoise -> "NOISE PULLBACK"
+                                status == "IN_BUY_ZONE" -> "BUY ZONE"
+                                status == "EXTENDED" -> "EXTENDED"
+                                status == "STOPPED_OUT" -> "STOPPED"
+                                else -> status
+                            },
+                            color = Color.White,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    DetailRow("Standard Position", "₹1,00,000 ($qty shares)")
+                    DetailRow("Trigger / Pivot", "₹${String.format("%,.2f", pivot)}")
+                    DetailRow("LTP", "₹${String.format("%,.2f", ltp)}")
+                    DetailRow("P&L Amount", "$pnlPrefix₹${String.format("%,.0f", pnlAmount)}")
+                    DetailRow("Yield / Return", "$pnlPrefix${String.format("%.2f", currentPnlPct)}% ($pnlPrefix${String.format("%.2f", currentR)}R)")
+                    DetailRow("Stop Loss", "₹${String.format("%,.2f", stop)} (-${stopPct}%)")
+                    DetailRow("Trigger Date", triggerDate)
+
+                    // Optional Dossier Chart Thumbnail
+                    if (chartPath.isNotBlank()) {
+                        val chartFile = remember(chartPath) { File(chartPath) }
+                        if (chartFile.exists()) {
+                            val bitmap = remember(chartFile) { BitmapFactory.decodeFile(chartFile.absolutePath) }
+                            if (bitmap != null) {
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Image(
+                                    bitmap = bitmap.asImageBitmap(),
+                                    contentDescription = "VCP Chart",
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(150.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            viewingChartFor = s
+                                        },
+                                    contentScale = ContentScale.Fit
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        "Numbered Lifecycle Events:",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    (0 until events.length()).forEach { idx ->
+                        Text(
+                            events.getString(idx),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                viewingChartFor = s
+                            },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
+                        ) {
+                            Text("📊 Live Chart", fontSize = 12.sp)
+                        }
+                        OutlinedButton(
+                            onClick = { openTradingView(sym) },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
+                        ) {
+                            Text("TradingView ↗", fontSize = 12.sp)
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(
+                            onClick = {
+                                copyToRealPrefill = s
+                                showAddRealDialog = true
+                                selectedShadowItem = null
+                            }
+                        ) {
+                            Text("Copy to Real Trades", fontSize = 12.sp)
+                        }
+                        TextButton(onClick = { selectedShadowItem = null }) {
+                            Text("Close")
+                        }
+                    }
+                }
+            }
+        )
+    }
+
+    // Real Holding Detail Dialog
+    selectedHolding?.let { h ->
+        val isReal = h.optString("account", "") == "REAL"
+        val tid = h.optInt("id", 0)
+        val sym = h.optString("symbol")
+        val ltp = h.optDouble("ltp", 0.0)
+
+        AlertDialog(
+            onDismissRequest = { selectedHolding = null },
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(sym, fontWeight = FontWeight.Bold)
+                    if (isReal) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Badge(containerColor = Color(0xFF00C087)) {
+                            Text("REAL BOOK", color = Color.White)
+                        }
+                    }
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    DetailRow("Quantity", "${h.optInt("qty")}")
+                    DetailRow("Avg Price", "₹${h.optDouble("avg")}")
+                    DetailRow("LTP", "₹$ltp")
+                    DetailRow("Invested", "₹${String.format("%,.2f", h.optDouble("invested"))}")
+                    DetailRow("Current Value", "₹${String.format("%,.2f", h.optInt("qty") * ltp)}")
+                    DetailRow("P&L", "₹${String.format("%,.2f", h.optDouble("pnl"))} (${h.optDouble("pnl_pct")}%)")
+                    DetailRow("Current Stop", "₹${h.optDouble("stop")}")
+                    if (!h.isNull("target_pct")) {
+                        DetailRow("Custom Target", "+${h.optDouble("target_pct")}%")
+                    }
+                    DetailRow("Stop Reason", h.optString("stop_type", "Initial Stop"))
+                    DetailRow("Holding Days", "${h.optInt("days")} days")
+                    DetailRow("Entry Date", h.optString("entry_date", ""))
+                }
+            },
+            confirmButton = {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { viewingChartFor = h },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("📊 Live Chart", fontSize = 12.sp)
+                        }
+                        OutlinedButton(
+                            onClick = { openTradingView(sym) },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("TradingView ↗", fontSize = 12.sp)
+                        }
+                    }
+
+                    if (isReal && tid > 0) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { editingRealTrade = h },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Edit Stop/Target", fontSize = 11.5.sp)
+                            }
+                            OutlinedButton(
+                                onClick = { partialSellingTrade = h },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Partial Sell", fontSize = 11.5.sp)
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (isReal && tid > 0) {
+                            TextButton(
+                                onClick = { closingTrade = h },
+                                colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFEB5757))
+                            ) {
+                                Text("Close Full Trade")
+                            }
+                        } else {
+                            Spacer(modifier = Modifier.width(1.dp))
+                        }
+                        TextButton(onClick = { selectedHolding = null }) {
+                            Text("Dismiss")
+                        }
+                    }
+                }
+            }
+        )
+    }
+
+    // Interactive In-App Chart Dialog (TradingView + Minervini VCP)
+    viewingChartFor?.let { item ->
+        InteractiveChartDialog(
+            symbol = item.optString("symbol"),
+            chartPath = item.optString("chart_path", ""),
+            pivot = item.optDouble("pivot", item.optDouble("avg", 0.0)),
+            stop = item.optDouble("stop", 0.0),
+            ltp = item.optDouble("current_price", item.optDouble("ltp", 0.0)),
+            onDismiss = { viewingChartFor = null }
+        )
+    }
+
+    // Add Real Trade Dialog (Supports pre-filling from Shadow Book + optional Target %)
+    if (showAddRealDialog) {
+        var symText by remember { mutableStateOf(copyToRealPrefill?.optString("symbol") ?: "") }
+        var priceText by remember { mutableStateOf(copyToRealPrefill?.let { String.format("%.2f", it.optDouble("pivot", 0.0)) } ?: "") }
+        var qtyText by remember { mutableStateOf(copyToRealPrefill?.let { "${it.optInt("qty", 10)}" } ?: "") }
+        var stopText by remember { mutableStateOf(copyToRealPrefill?.let { String.format("%.2f", it.optDouble("stop", 0.0)) } ?: "") }
+        var targetPctText by remember { mutableStateOf("") }
+
+        AlertDialog(
+            onDismissRequest = {
+                showAddRealDialog = false
+                copyToRealPrefill = null
+            },
+            title = { Text("Add Real Trade", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = symText,
+                        onValueChange = { symText = it },
+                        label = { Text("Symbol (e.g. PARAS)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = qtyText,
+                        onValueChange = { qtyText = it },
+                        label = { Text("Quantity") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = priceText,
+                        onValueChange = { priceText = it },
+                        label = { Text("Buy Price (₹)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = stopText,
+                        onValueChange = { stopText = it },
+                        label = { Text("Stop Loss (₹)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = targetPctText,
+                        onValueChange = { targetPctText = it },
+                        label = { Text("Profit Target % (optional, e.g. 15 or 20)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val sym = symText.uppercase().trim()
+                        val q = qtyText.toIntOrNull() ?: 0
+                        val p = priceText.toDoubleOrNull() ?: 0.0
+                        val s = stopText.toDoubleOrNull() ?: (p * 0.92)
+                        val tPct = targetPctText.toDoubleOrNull()
+                        if (sym.isNotBlank() && q > 0 && p > 0.0) {
+                            addNewRealTrade(sym, "", p, q, s, tPct)
+                        } else {
+                            Toast.makeText(context, "Please fill valid symbol, quantity and price", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                ) {
+                    Text("Add to Real Book")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showAddRealDialog = false
+                    copyToRealPrefill = null
+                }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    // Edit Real Trade Stop Loss / Target % Dialog
+    editingRealTrade?.let { h ->
+        val tid = h.optInt("id", 0)
+        val sym = h.optString("symbol")
+        var stopEditText by remember { mutableStateOf(String.format("%.2f", h.optDouble("stop", 0.0))) }
+        var targetEditText by remember {
+            mutableStateOf(if (!h.isNull("target_pct")) String.format("%.1f", h.optDouble("target_pct")) else "")
+        }
+
+        AlertDialog(
+            onDismissRequest = { editingRealTrade = null },
+            title = { Text("Edit Stop / Target: $sym", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Entry: ₹${String.format("%,.2f", h.optDouble("avg"))} · LTP: ₹${String.format("%,.2f", h.optDouble("ltp"))}",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = stopEditText,
+                        onValueChange = { stopEditText = it },
+                        label = { Text("New Stop Loss (₹)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = targetEditText,
+                        onValueChange = { targetEditText = it },
+                        label = { Text("Custom Target % (leave blank for +20% rule)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val ns = stopEditText.toDoubleOrNull() ?: h.optDouble("stop", 0.0)
+                    val tp = targetEditText.toDoubleOrNull()
+                    updateRealTradeParams(tid, ns, tp)
+                }) {
+                    Text("Save Changes")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingRealTrade = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    // Partial Sell Real Trade Dialog
+    partialSellingTrade?.let { h ->
+        val tid = h.optInt("id", 0)
+        val sym = h.optString("symbol")
+        val openQty = h.optInt("qty", 1)
+        val ltp = h.optDouble("ltp", 0.0)
+        var sellQtyText by remember { mutableStateOf(maxOf(1, openQty / 2).toString()) }
+        var sellPriceText by remember { mutableStateOf(String.format("%.2f", ltp)) }
+        var reasonText by remember { mutableStateOf("PARTIAL_PROFIT") }
+
+        AlertDialog(
+            onDismissRequest = { partialSellingTrade = null },
+            title = { Text("Partial Sell: $sym", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Open Qty: $openQty shares. Remaining shares stay open with updated P&L.", style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(
+                        value = sellQtyText,
+                        onValueChange = { sellQtyText = it },
+                        label = { Text("Qty to Sell (max $openQty)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = sellPriceText,
+                        onValueChange = { sellPriceText = it },
+                        label = { Text("Sell Price (₹)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = reasonText,
+                        onValueChange = { reasonText = it },
+                        label = { Text("Note / Reason") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val sq = (sellQtyText.toIntOrNull() ?: 1).coerceIn(1, openQty)
+                    val sp = sellPriceText.toDoubleOrNull() ?: ltp
+                    partialSellRealTrade(tid, sq, sp, reasonText)
+                }) {
+                    Text("Record Partial Sell")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { partialSellingTrade = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    // Close Real Trade Confirmation Dialog
+    closingTrade?.let { h ->
+        val tid = h.optInt("id", 0)
+        val sym = h.optString("symbol")
+        val ltp = h.optDouble("ltp", 0.0)
+        var exitPriceText by remember { mutableStateOf(String.format("%.2f", ltp)) }
+        var reasonText by remember { mutableStateOf("MANUAL_EXIT") }
+
+        AlertDialog(
+            onDismissRequest = { closingTrade = null },
+            title = { Text("Close Real Trade: $sym", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Enter the exit fill price from your broker to record realized P&L and log in Tradebook:",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = exitPriceText,
+                        onValueChange = { exitPriceText = it },
+                        label = { Text("Exit Price (₹)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = reasonText,
+                        onValueChange = { reasonText = it },
+                        label = { Text("Exit Reason (e.g. TARGET_HIT, STOP_HIT, MANUAL)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val ep = exitPriceText.toDoubleOrNull() ?: ltp
+                        closeRealTrade(tid, ep, reasonText)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEB5757))
+                ) {
+                    Text("Confirm Exit")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { closingTrade = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+}
+
+@Composable
+fun ShadowHoldingItemRow(
+    item: JSONObject,
+    isDark: Boolean,
+    onClick: () -> Unit,
+    onOpenLiveChart: () -> Unit,
+    onOpenTradingView: () -> Unit
+) {
+    val greenColor = if (isDark) Color(0xFF00C087) else Color(0xFF2E7D32)
+    val redColor = if (isDark) Color(0xFFEB5757) else Color(0xFFC62828)
+
+    val symbol = item.optString("symbol", "")
+    val qty = item.optInt("qty", 10)
+    val pivot = item.optDouble("pivot", 0.0)
+    val ltp = item.optDouble("current_price", 0.0)
+    val invested = item.optDouble("invested", 100000.0)
+    val pnlAmount = item.optDouble("pnl_amount", 0.0)
+    val pnlPct = item.optDouble("current_pnl_pct", 0.0)
+    val currentR = item.optDouble("current_r", 0.0)
+    val stop = item.optDouble("stop", 0.0)
+    val status = item.optString("status", "")
+    val isNoise = item.optBoolean("is_noise_pullback", false)
+
+    val isProfit = pnlAmount >= 0
+    val pnlColor = if (isProfit) greenColor else redColor
+    val prefix = if (isProfit) "+" else ""
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+    ) {
+        // Line 1: Qty • Trigger Price (left) | Status Badge (right)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                "Qty. $qty  •  Trigger ₹${String.format("%,.2f", pivot)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Badge(
+                containerColor = when (status) {
+                    "IN_BUY_ZONE" -> if (isNoise) Color(0xFF1565C0) else Color(0xFF00C087)
+                    "EXTENDED" -> Color(0xFFFAB219)
+                    "STOPPED_OUT" -> Color(0xFFEB5757)
+                    else -> MaterialTheme.colorScheme.surfaceVariant
+                }
+            ) {
+                Text(
+                    when {
+                        isNoise -> "NOISE PULLBACK"
+                        status == "IN_BUY_ZONE" -> "BUY ZONE"
+                        status == "EXTENDED" -> "EXTENDED"
+                        status == "STOPPED_OUT" -> "STOPPED"
+                        else -> status
+                    },
+                    color = Color.White,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(3.dp))
+
+        // Line 2: Symbol & Quick Chart Actions (left) | P&L % and R (right)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    symbol,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                IconButton(
+                    onClick = onOpenLiveChart,
+                    modifier = Modifier.size(24.dp)
+                ) {
+                    Text("📊", fontSize = 13.sp)
+                }
+                Spacer(modifier = Modifier.width(2.dp))
+                IconButton(
+                    onClick = onOpenTradingView,
+                    modifier = Modifier.size(24.dp)
+                ) {
+                    Icon(
+                        Icons.Filled.OpenInNew,
+                        contentDescription = "TradingView",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+            }
+            Text(
+                "$prefix₹${String.format("%,.0f", pnlAmount)} ($prefix${String.format("%.2f", pnlPct)}% · $prefix${String.format("%.2f", currentR)}R)",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                color = pnlColor
+            )
+        }
+
+        Spacer(modifier = Modifier.height(3.dp))
+
+        // Line 3: Standard ₹1L Invested (left) | Stop & LTP (right)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                "Cost ₹${String.format("%,.0f", invested)}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                "Stop ₹${String.format("%,.1f", stop)}  (LTP ₹${String.format("%,.2f", ltp)})",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+fun HoldingItemRow(
+    item: JSONObject,
+    isDark: Boolean,
+    onClick: () -> Unit
+) {
+    val greenColor = if (isDark) Color(0xFF00C087) else Color(0xFF2E7D32)
+    val redColor = if (isDark) Color(0xFFEB5757) else Color(0xFFC62828)
+
+    val symbol = item.optString("symbol", "")
+    val qty = item.optInt("qty", 0)
+    val avg = item.optDouble("avg", 0.0)
+    val ltp = item.optDouble("ltp", 0.0)
+    val invested = item.optDouble("invested", 0.0)
+    val pnl = item.optDouble("pnl", 0.0)
+    val pnlPct = item.optDouble("pnl_pct", 0.0)
+    val stop = item.optDouble("stop", 0.0)
+    val isReal = item.optString("account", "") == "REAL"
+    val days = item.optInt("days", 0)
+    val rs = item.optDouble("rs", 0.0)
+    val advice = item.optString("advice", "")
+    val adviceType = item.optString("advice_type", "HOLD")
+
+    val isProfit = pnl >= 0
+    val pnlColor = if (isProfit) greenColor else redColor
+    val prefix = if (isProfit) "+" else ""
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Qty. $qty  •  Avg. ${String.format("%,.2f", avg)}  •  ${days}d",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (isReal) {
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Badge(containerColor = Color(0xFF00C087).copy(alpha = 0.2f)) {
+                        Text(if (rs > 0) "REAL · RS ${rs.toInt()}" else "REAL", color = Color(0xFF00C087), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+            Text(
+                "$prefix${String.format("%.2f", pnlPct)}%",
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.SemiBold,
+                color = pnlColor
+            )
+        }
+
+        Spacer(modifier = Modifier.height(3.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                symbol,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                "$prefix₹${String.format("%,.2f", pnl)}",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                color = pnlColor
+            )
+        }
+
+        Spacer(modifier = Modifier.height(3.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                "Invested ${String.format("%,.2f", invested)}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                "Stop ₹${String.format("%,.1f", stop)}  (LTP ₹${String.format("%,.2f", ltp)})",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        if (advice.isNotBlank()) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                advice,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = if (adviceType == "EXIT") redColor else Color(0xFFFAB219)
+            )
+        }
+    }
+}
+
+@Composable
+fun DetailRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+    }
+}

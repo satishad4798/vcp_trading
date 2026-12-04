@@ -1,0 +1,58 @@
+{
+  "strategy_version": "v2",
+  "capital": 500000,
+  "risk_pct": 1.0,
+  "max_positions": {
+    "STRONG": 5,
+    "RECOVERING": 4,
+    "WEAK": 5,
+    "UNKNOWN": 4
+  },
+  "size_mult": {
+    "STRONG": 1.0,
+    "RECOVERING": 1.0,
+    "WEAK": 0.5,
+    "UNKNOWN": 0.5
+  },
+  "weak_vol_size_mult": 0.5,
+  "max_position_pct": 25,
+  "slippage_pct": 0.1,
+  "costs": {
+    "buy_pct": 0.12,
+    "sell_pct": 0.12,
+    "sell_flat": 16
+  },
+  "order_expiry_days": 10,
+  "reentry_cooldown_days": 10,
+  "intraday_volume_fraction_at_2pm": 0.65,
+  "intraday_volume_profile": {
+    "09:15": 0.0,
+    "12:00": 0.45,
+    "14:00": 0.65,
+    "15:30": 1.0
+  },
+  "exits": {
+    "breakeven_at": 0.1,
+    "partial_at": 0.2,
+    "partial_frac": 0.3333,
+    "eight_week_rule_days": 15,
+    "eight_week_hold_days": 40,
+    "climax_gain_15d": 0.25,
+    "failed_breakout_days": 5,
+    "failed_breakout_below_pivot": 0.03,
+    "trail_ema": 21
+  },
+  "strategy_params": {
+    "MAX_FIRST_CONTRACTION": 0.35,
+    "MAX_LAST_CONTRACTION": 0.12,
+    "MIN_CONTRACTIONS": 2,
+    "BASE_MIN_DAYS": 20,
+    "BASE_MAX_DAYS": 260,
+    "ZIGZAG_PCT": 0.04,
+    "MAX_STOP_PCT": 0.08,
+    "BUY_ZONE_PCT": 0.05,
+    "BREAKOUT_VOL_MULT": 1.4
+  },
+  "tradingview_layout_url": "https://in.tradingview.com/chart/G4Sz7qOO/",
+  "real_capital": 1000000.0
+}

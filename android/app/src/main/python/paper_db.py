@@ -1,0 +1,208 @@
+"""SQLite storage for the paper-trading account. Schema + small helpers."""
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+from pathlib import Path
+
+ROOT = Path(os.environ.get("VCP_DATA_DIR", Path(__file__).resolve().parent.parent))
+DEFAULT_DB = Path(os.environ.get("VCP_DB_PATH", ROOT / "data" / "paper" / "paper.db"))
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS runs (
+    run_date TEXT PRIMARY KEY,           -- trading date the run represents
+    ts TEXT, mode TEXT,                  -- live / replay
+    strategy_version TEXT, params_hash TEXT, params_json TEXT,
+    market_state TEXT, bench_close REAL, universe INTEGER,
+    late_run INTEGER DEFAULT 0, vol_fraction REAL,
+    status TEXT, error TEXT, summary TEXT
+);
+CREATE TABLE IF NOT EXISTS signals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_date TEXT, symbol TEXT, strategy_version TEXT, params_hash TEXT,
+    action TEXT, close REAL, pivot REAL, entry REAL, stop REAL, stop_pct REAL,
+    tt TEXT, rs REAL, contractions TEXT, n_contractions INTEGER, last_contraction REAL,
+    vol_dryup REAL, vol_ratio REAL, base_days INTEGER, bo_days INTEGER, vcp_score INTEGER,
+    market_state TEXT, note TEXT, taken INTEGER DEFAULT 0,
+    -- forward outcomes (shadow tracking), filled later
+    ret_5d REAL, ret_10d REAL, ret_20d REAL, mfe_20 REAL, mae_20 REAL,
+    pivot_hit INTEGER, sim_outcome TEXT, outcome_done INTEGER DEFAULT 0,
+    UNIQUE(run_date, symbol)
+);
+CREATE TABLE IF NOT EXISTS orders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    symbol TEXT, kind TEXT, trigger REAL, stop REAL, pivot REAL,
+    created TEXT, expires TEXT, status TEXT, status_date TEXT, reason TEXT,
+    signal_id INTEGER, trade_id INTEGER, setup_json TEXT, strategy_version TEXT
+);
+CREATE TABLE IF NOT EXISTS trades (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    symbol TEXT, strategy_version TEXT, params_hash TEXT, entry_type TEXT,
+    entry_date TEXT, entry_price REAL, qty_initial INTEGER, qty_open INTEGER,
+    initial_stop REAL, current_stop REAL, stop_reason TEXT, pivot REAL,
+    market_state TEXT, setup_json TEXT,
+    status TEXT,                          -- OPEN / CLOSED
+    exit_date TEXT, avg_exit_price REAL, exit_reason TEXT,
+    realized_pnl REAL DEFAULT 0, fees REAL DEFAULT 0, r_multiple REAL,
+    max_price REAL, min_price REAL, mfe_pct REAL, mae_pct REAL,
+    holding_days INTEGER, partials INTEGER DEFAULT 0, hold_until TEXT, last_update TEXT,
+    account TEXT DEFAULT 'MOCK'          -- MOCK / REAL
+);
+CREATE TABLE IF NOT EXISTS trade_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_date TEXT, trade_id INTEGER, order_id INTEGER, symbol TEXT,
+    event TEXT, price REAL, qty INTEGER, cash_delta REAL DEFAULT 0, fees REAL DEFAULT 0,
+    note TEXT
+);
+CREATE TABLE IF NOT EXISTS notifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at TEXT,
+    date_group TEXT,
+    title TEXT,
+    body TEXT,
+    category TEXT,
+    symbol TEXT,
+    is_read INTEGER DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS ai_reviews (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    review_date TEXT, symbol TEXT, grade TEXT,          -- A+ / A / B / C / PASS
+    verdict TEXT,                                        -- BUY_NOW / BUY_STOP / WAIT / HOLD / TRIM / SELL / PASS
+    entry REAL, stop REAL, target REAL, size_mult REAL,  -- size_mult: fraction of the standard 1%-risk size
+    conviction INTEGER, scores_json TEXT, thesis TEXT, risks TEXT, invalidation TEXT,
+    UNIQUE(review_date, symbol)
+);
+CREATE TABLE IF NOT EXISTS equity (
+    run_date TEXT PRIMARY KEY, cash REAL, positions_value REAL, equity REAL,
+    exposure_pct REAL, open_positions INTEGER, realized_pnl REAL, unrealized_pnl REAL,
+    bench_close REAL
+);
+CREATE TABLE IF NOT EXISTS shadow_trades (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    symbol TEXT,
+    setup_date TEXT,          -- Date first suggested on sam47
+    trigger_date TEXT,        -- Exact date High crossed pivot (or NULL if pending)
+    pivot REAL,               -- Entry trigger price
+    stop REAL,                -- Initial stop-loss
+    stop_pct REAL,            -- Risk % (e.g. 7.5%)
+    vcp_score INTEGER,        -- VCP quality score (0-100)
+    rs_rating REAL,           -- Relative strength rating
+    contractions TEXT,        -- e.g. "28% -> 12% -> 6%"
+    status TEXT,              -- 'PENDING', 'IN_BUY_ZONE', 'EXTENDED', 'STOPPED_OUT', 'TARGET_HIT'
+    status_note TEXT,         -- Human-readable explanation
+    current_price REAL,       -- Latest LTP
+    current_pnl_pct REAL,     -- (LTP - pivot) / pivot * 100
+    current_r REAL,           -- Current R-multiple return
+    peak_gain_pct REAL,       -- Max Favorable Excursion (MFE: highest high achieved)
+    max_drawdown_pct REAL,    -- Max Adverse Excursion (MAE: lowest low reached)
+    exit_date TEXT,           -- Date stopped out or closed
+    exit_reason TEXT,         -- 'STOP', 'TARGET_2R', 'EXPIRED_15D'
+    account_held TEXT,        -- 'REAL', 'MOCK', or 'NONE'
+    last_updated TEXT,
+    UNIQUE(symbol, setup_date)
+);
+CREATE TABLE IF NOT EXISTS real_monitor_state (
+    run_date TEXT,
+    symbol TEXT,
+    last_move_bucket INTEGER DEFAULT 0,
+    last_alert_types TEXT DEFAULT '',
+    last_price REAL,
+    updated_at TEXT,
+    PRIMARY KEY(run_date, symbol)
+);
+CREATE TABLE IF NOT EXISTS seen_news (
+    title_hash TEXT PRIMARY KEY,
+    symbol TEXT,
+    title TEXT,
+    link TEXT,
+    pub_date TEXT,
+    is_high_impact INTEGER DEFAULT 0,
+    first_seen TEXT
+);
+CREATE TABLE IF NOT EXISTS ad_hoc_checks (
+    symbol TEXT PRIMARY KEY,
+    checked_at TEXT,
+    payload_json TEXT
+);
+"""
+
+
+def connect(path: str | Path = DEFAULT_DB) -> sqlite3.Connection:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(path)
+    conn.row_factory = sqlite3.Row
+    conn.executescript(SCHEMA)
+    # Safe migrations: ensure 'account' and 'target_pct' columns exist on trades
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(trades)").fetchall()]
+    if "account" not in cols:
+        conn.execute("ALTER TABLE trades ADD COLUMN account TEXT DEFAULT 'MOCK'")
+    if "target_pct" not in cols:
+        conn.execute("ALTER TABLE trades ADD COLUMN target_pct REAL")
+    return conn
+
+
+def cash(conn, capital: float) -> float:
+    return capital + (conn.execute("SELECT COALESCE(SUM(cash_delta),0) FROM trade_events").fetchone()[0])
+
+
+def log_event(conn, run_date, symbol, event, price=None, qty=None, cash_delta=0.0, fees=0.0,
+              note="", trade_id=None, order_id=None):
+    conn.execute("INSERT INTO trade_events(run_date,trade_id,order_id,symbol,event,price,qty,cash_delta,fees,note)"
+                 " VALUES(?,?,?,?,?,?,?,?,?,?)",
+                 (run_date, trade_id, order_id, symbol, event, price, qty, cash_delta, fees, note))
+
+
+def open_trades(conn, account: str = "MOCK"):
+    return conn.execute("SELECT * FROM trades WHERE status='OPEN' AND COALESCE(account,'MOCK')=? ORDER BY entry_date",
+                        (account,)).fetchall()
+
+
+def open_orders(conn):
+    return conn.execute("SELECT * FROM orders WHERE status='OPEN' ORDER BY created").fetchall()
+
+
+def dumps(o) -> str:
+    return json.dumps(o, default=lambda x: x.item() if hasattr(x, "item") else str(x))
+
+
+# ------------------------------------------------------------------ setup identity / lifecycle
+ACTIONABLE = ("BUY", "BUY (weak vol)", "WAIT-TRIGGER")
+SAME_PIVOT_TOL = 0.01  # a setup = symbol + pivot; pivots within 1% are the same base
+
+
+def same_pivot(a, b) -> bool:
+    return bool(a and b) and abs(a / b - 1) <= SAME_PIVOT_TOL
+
+
+def setup_history(conn, symbol: str, pivot: float | None, upto: str) -> dict:
+    """When was THIS setup (same symbol + pivot) first suggested, and on how many run days."""
+    rows = conn.execute(f"SELECT run_date, pivot FROM signals WHERE symbol=? AND run_date<=? AND action IN "
+                        f"({','.join('?' * len(ACTIONABLE))}) ORDER BY run_date",
+                        (symbol, upto, *ACTIONABLE)).fetchall()
+    same = [r["run_date"] for r in rows if same_pivot(r["pivot"], pivot)]
+    return {"first_seen": same[0] if same else upto, "days_listed": len(set(same) | {upto})}  # incl. today once
+
+
+def symbol_status(conn, symbol: str, d: str, pivot: float | None = None) -> dict:
+    """Lifecycle of a symbol on date d:
+    ACTIVE TRADE (held) / PENDING ORDER / ALREADY TRADED (same pivot closed before) / NEW (first suggested today)
+    / REPEAT (suggested on earlier days, not taken)."""
+    t = conn.execute("SELECT entry_date, entry_price FROM trades WHERE symbol=? AND status='OPEN'", (symbol,)).fetchone()
+    if t:
+        return {"status": "ACTIVE TRADE", "since": t["entry_date"], "text": f"Active trade since {t['entry_date']}"}
+    o = conn.execute("SELECT created FROM orders WHERE symbol=? AND status='OPEN'", (symbol,)).fetchone()
+    if o:
+        return {"status": "PENDING ORDER", "since": o["created"], "text": f"Buy-stop order open since {o['created']}"}
+    for c in conn.execute("SELECT pivot, exit_date, exit_reason, r_multiple FROM trades WHERE symbol=? AND "
+                          "status='CLOSED' ORDER BY exit_date DESC", (symbol,)):
+        if same_pivot(c["pivot"], pivot):
+            return {"status": "ALREADY TRADED", "since": c["exit_date"],
+                    "text": f"This setup was already traded (exit {c['exit_date']}, {c['exit_reason']}, "
+                            f"{c['r_multiple']:+.2f}R) - needs a NEW base/pivot before buying again"}
+    h = setup_history(conn, symbol, pivot, d)
+    if h["first_seen"] >= d:
+        return {"status": "NEW", "since": d, "text": "New setup today"}
+    return {"status": "REPEAT", "since": h["first_seen"],
+            "text": f"Same setup suggested since {h['first_seen']} (day {h['days_listed']} on the list) - not new"}

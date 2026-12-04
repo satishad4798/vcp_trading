@@ -1,0 +1,9 @@
+yfinance
+pandas
+numpy
+requests
+beautifulsoup4
+tabulate
+mplfinance
+six
+markdown

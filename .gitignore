@@ -1,0 +1,39 @@
+# Python & Virtualenv
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+
+# Logs, Runtime DBs & Generated Reports (Personal Trading Data)
+logs/
+reports/
+paper.db
+data/paper/
+data/screener/
+data/broker/
+data/*.csv
+!data/holdings.example.csv
+
+# Android Build & Local Machine Configs
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+*.iml
+*.apk
+*.aab
+*.jks
+*.keystore
+google-services.json
+
+# macOS / IDE / Personal Local Files
+.DS_Store
+**/.DS_Store
+.claude/
+launchd/*.plist
+todo.md
+.env
+*.env
