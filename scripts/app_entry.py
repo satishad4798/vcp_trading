@@ -1359,20 +1359,29 @@ def export_ai_prompt(data_dir: str, symbols_csv: str = "") -> str:
         if real_lines else "Open Real Holdings: None"
     )
 
+    port = status.get("portfolio") or {}
+    market_state = port.get("market_state", "UNKNOWN")
+    bench_close = port.get("bench_close", 0.0)
     scope_label = f"selected stock(s): {', '.join(sorted(req_syms))}" if req_syms else "today's Actionable Plan shortlist"
-    prompt = f"""You are an expert Mark Minervini SEPA / Volatility Contraction Pattern (VCP) trader reviewing NSE stocks ({today}).
-Review {scope_label}. Also use web search if available to check upcoming quarterly results / earnings dates, recent NSE news, sector tailwinds, or red flags (pledge/SEBI/block deals).
+    prompt = f"""You are an expert Mark Minervini SEPA / Volatility Contraction Pattern (VCP) & CANSLIM institutional trader reviewing NSE stocks ({today}).
+Market Regime: {market_state} (Nifty 500 @ {bench_close}).
+Review {scope_label}. Use web search if available to check upcoming quarterly results/earnings dates, recent NSE news, YoY sales & EPS acceleration, FII/DII or mutual fund sponsorship, sector tailwinds, or red flags (promoter pledge, SEBI/auditor notice, block deals).
 
 Candidates:
 {stocks_text}
 
 {real_text}
 
-Rubric:
-1. Grade each candidate strictly: A+, A, B, C, or PASS.
-2. Verdict: BUY_NOW (breakout valid in buy zone), BUY_STOP (set buy-stop at pivot), WAIT (needs tighter right side), or PASS.
-3. Evaluate Trend Template 8/8, RS leadership, contraction tightening depth, volume dry-up (<0.6x ideal), stop risk (<=8%), plus earnings proximity & news catalysts.
-4. Keep commentary concise.
+Strict SEPA & Institutional Rubric:
+1. Pre-Mortem First: Before assigning a grade, identify the #1 way each breakout could fail in the next 5 trading days (overhead supply near 52W high, wide/loose base, weak volume, earnings gap risk) and put it in "risks".
+2. Hard Kill-Switches (Auto-PASS or Downgrade to C):
+   - Earnings results within 7 days (binary gap risk) unless strictly flagged as WAIT.
+   - Promoter pledge > 10%, SEBI/regulatory/auditor red flag, or price > 5% extended above pivot.
+   - Right-side VolDryUp > 1.0x (supply not exhausted).
+3. Strict A+ Gate (rare, 0-2 per week): Requires TT=8/8, RS>=80, final pullback <=10%, VolDryUp<=0.65x, strong earnings/sector tailwind, and >=2.5R room to resistance.
+4. Regime Discipline: If Market Regime is RECOVERING or WEAK, tighten grades by 1 tier and recommend 0.5x size or cash unless RS>=85 institutional leader.
+5. Verdict: BUY_NOW (valid breakout in buy zone), BUY_STOP (set buy-stop at pivot), WAIT (needs tighter right side), or PASS.
+6. Keep commentary concise.
 
 At the very end of your response, output ONE valid JSON block enclosed in ```json and ``` matching this schema:
 {{
@@ -1389,7 +1398,7 @@ At the very end of your response, output ONE valid JSON block enclosed in ```jso
       "target": 0.0,
       "catalyst": "1 concise line (<=120 chars) highlighting upcoming earnings date & recent news",
       "thesis": "Concise 1-2 sentence technical + fundamental thesis",
-      "risks": "Main risk"
+      "risks": "Pre-mortem #1 failure mode in next 5 days"
     }}
   ]
 }}
