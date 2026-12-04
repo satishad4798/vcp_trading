@@ -77,7 +77,7 @@ object NotificationHelper {
             )
         }
 
-        postDirect(context, notifId, title, body, tab, channelId, groupKey, summaryId, summaryTitle)
+        postDirect(context, notifId, title, body, tab, channelId, groupKey, summaryId, summaryTitle, symbol, category)
     }
 
     private data class Quad(
@@ -96,11 +96,17 @@ object NotificationHelper {
         channelId: String = VcpApp.CHANNEL_ALERTS,
         groupKey: String = GROUP_POSITIVE,
         summaryId: Int = SUMMARY_ID_POSITIVE,
-        summaryTitle: String = "📈 VCP Picks & Gains"
+        summaryTitle: String = "📈 VCP Picks & Gains",
+        symbol: String = "",
+        category: String = ""
     ) {
         val openIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra("open_tab", openTab)
+            putExtra("notif_title", title)
+            putExtra("notif_body", body)
+            putExtra("notif_symbol", symbol)
+            putExtra("notif_category", category)
         }
         val pendingIntent = PendingIntent.getActivity(
             context,

@@ -5,8 +5,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -19,8 +22,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.chaquo.python.Python
 import com.vcp.trading.VcpApp
+import com.vcp.trading.sync.DriveSyncManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -30,7 +36,8 @@ import org.json.JSONObject
 @Composable
 fun NotificationsSheet(
     onDismiss: () -> Unit,
-    onNotificationUpdated: () -> Unit
+    onNotificationUpdated: () -> Unit,
+    onOpenTab: ((Int) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val dataDir = remember { VcpApp.getDataDir(context) }
@@ -40,6 +47,7 @@ fun NotificationsSheet(
     var notificationsJson by remember { mutableStateOf<JSONObject?>(null) }
     var loading by remember { mutableStateOf(true) }
     var selectedFilter by remember { mutableStateOf("ALL") } // ALL, NEGATIVE, REAL_AI, POSITIVE
+    var readingNotif by remember { mutableStateOf<JSONObject?>(null) }
 
     fun loadNotifications() {
         scope.launch(Dispatchers.IO) {
@@ -64,6 +72,7 @@ fun NotificationsSheet(
                 val py = Python.getInstance()
                 val appEntry = py.getModule("app_entry")
                 appEntry.callAttr("mark_notification_read", dataDir.absolutePath, id)
+                DriveSyncManager.pushIfEnabledAsync(context, "notif_read")
                 withContext(Dispatchers.Main) {
                     loadNotifications()
                     onNotificationUpdated()
@@ -80,6 +89,7 @@ fun NotificationsSheet(
                 val py = Python.getInstance()
                 val appEntry = py.getModule("app_entry")
                 appEntry.callAttr("mark_all_notifications_read", dataDir.absolutePath)
+                DriveSyncManager.pushIfEnabledAsync(context, "notif_read_all")
                 withContext(Dispatchers.Main) {
                     loadNotifications()
                     onNotificationUpdated()
@@ -135,20 +145,28 @@ fun NotificationsSheet(
             }
 
             Spacer(modifier = Modifier.height(8.dp))
-            Row(
+            LazyRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                listOf(
-                    "ALL" to "All",
-                    "NEGATIVE" to "🚨 Negative",
-                    "REAL_AI" to "🤖 AI Review",
-                    "POSITIVE" to "📈 Picks & Up"
-                ).forEach { (key, label) ->
+                items(
+                    listOf(
+                        "ALL" to "All",
+                        "NEGATIVE" to "🚨 Negative",
+                        "REAL_AI" to "🤖 AI Review",
+                        "POSITIVE" to "📈 Picks & Up"
+                    ).size
+                ) { idx ->
+                    val (key, label) = listOf(
+                        "ALL" to "All",
+                        "NEGATIVE" to "🚨 Negative",
+                        "REAL_AI" to "🤖 AI Review",
+                        "POSITIVE" to "📈 Picks & Up"
+                    )[idx]
                     FilterChip(
                         selected = selectedFilter == key,
                         onClick = { selectedFilter = key },
-                        label = { Text(label, fontSize = 11.sp, maxLines = 1) }
+                        label = { Text(label, fontSize = 11.5.sp, maxLines = 1, softWrap = false) }
                     )
                 }
             }
@@ -217,6 +235,7 @@ fun NotificationsSheet(
                                         notif = notif,
                                         isDark = isDark,
                                         onClick = {
+                                            readingNotif = notif
                                             val notifId = notif.optInt("id", 0)
                                             if (notif.optInt("is_read", 0) == 0 && notifId > 0) {
                                                 markRead(notifId)
@@ -230,6 +249,33 @@ fun NotificationsSheet(
                 }
             }
         }
+    }
+
+    readingNotif?.let { n ->
+        val cat = n.optString("category", "SYSTEM")
+        val targetTab = when (cat) {
+            "SELL", "LOSS_MOVE", "GAIN_MOVE", "NEG_NEWS", "REAL_AI", "STOP_MOVE", "BREAKEVEN", "PARTIAL_SELL", "PRICE_MOVE" -> 1
+            "BUY", "TOP_PICKS" -> 0
+            else -> null
+        }
+        NotificationReaderDialog(
+            title = n.optString("title", "Notification"),
+            body = n.optString("body", ""),
+            category = cat,
+            symbol = n.optString("symbol", ""),
+            createdAt = n.optString("created_at", ""),
+            isDark = isDark,
+            onOpenTargetTab = if (onOpenTab != null && targetTab != null) {
+                {
+                    val t = targetTab
+                    readingNotif = null
+                    onDismiss()
+                    onOpenTab(t)
+                }
+            } else null,
+            targetTabLabel = if (targetTab == 1) "Go to Real Trades" else "Go to Plan",
+            onDismiss = { readingNotif = null }
+        )
     }
 }
 
@@ -338,6 +384,134 @@ fun NotificationItemCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.outline
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun NotificationReaderDialog(
+    title: String,
+    body: String,
+    category: String,
+    symbol: String,
+    createdAt: String,
+    isDark: Boolean,
+    onOpenTargetTab: (() -> Unit)? = null,
+    targetTabLabel: String = "Open Tab",
+    onDismiss: () -> Unit
+) {
+    val categoryColor = when (category) {
+        "BUY", "GAIN_MOVE" -> if (isDark) Color(0xFF00C087) else Color(0xFF2E7D32)
+        "SELL", "LOSS_MOVE", "NEG_NEWS" -> if (isDark) Color(0xFFEB5757) else Color(0xFFC62828)
+        "REAL_AI" -> MaterialTheme.colorScheme.primary
+        "STOP_MOVE", "BREAKEVEN" -> MaterialTheme.colorScheme.primary
+        "PARTIAL_SELL" -> Color(0xFFFAB219)
+        else -> MaterialTheme.colorScheme.secondary
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.93f)
+                .heightIn(max = 620.dp),
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(if (isDark) Color(0xFF1A1F24) else Color(0xFFF1F3F5))
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (category.isNotBlank()) {
+                            Badge(containerColor = categoryColor.copy(alpha = 0.2f)) {
+                                Text(
+                                    category,
+                                    color = categoryColor,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        if (symbol.isNotBlank() && symbol != "null") {
+                            Badge(containerColor = MaterialTheme.colorScheme.primaryContainer) {
+                                Text(
+                                    symbol,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Filled.Close, contentDescription = "Close")
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = title,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        lineHeight = 22.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (createdAt.isNotBlank()) {
+                        Text(
+                            text = createdAt,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                    Text(
+                        text = body.ifBlank { title },
+                        fontSize = 14.5.sp,
+                        lineHeight = 21.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (onOpenTargetTab != null) {
+                        OutlinedButton(onClick = onOpenTargetTab) {
+                            Text(targetTabLabel, fontSize = 12.5.sp)
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                    Button(onClick = onDismiss) {
+                        Text("Close", fontSize = 12.5.sp)
+                    }
                 }
             }
         }

@@ -36,6 +36,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.lifecycleScope
 import com.chaquo.python.Python
 import com.vcp.trading.bridge.VcpBridge
+import com.vcp.trading.ui.screens.NotificationReaderDialog
 import com.vcp.trading.ui.screens.NotificationsSheet
 import com.vcp.trading.ui.screens.OrdersScreen
 import com.vcp.trading.ui.screens.PortfolioScreen
@@ -53,6 +54,23 @@ class MainActivity : ComponentActivity() {
     private lateinit var bridge: VcpBridge
     private var refreshTrigger by mutableIntStateOf(0)
     private var requestedTab by mutableIntStateOf(-1)
+    private var pushedNotifPreview by mutableStateOf<JSONObject?>(null)
+
+    private fun handleIntentExtras(intent: Intent?) {
+        if (intent == null) return
+        val tab = intent.getIntExtra("open_tab", -1)
+        if (tab in 0..4) requestedTab = tab
+        val nTitle = intent.getStringExtra("notif_title").orEmpty()
+        val nBody = intent.getStringExtra("notif_body").orEmpty()
+        if (nTitle.isNotBlank() || nBody.isNotBlank()) {
+            pushedNotifPreview = JSONObject().apply {
+                put("title", nTitle.ifBlank { "VCP Alert" })
+                put("body", nBody)
+                put("symbol", intent.getStringExtra("notif_symbol").orEmpty())
+                put("category", intent.getStringExtra("notif_category").orEmpty())
+            }
+        }
+    }
 
     private val notifPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -70,8 +88,7 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        val initialTab = intent?.getIntExtra("open_tab", -1) ?: -1
-        if (initialTab in 0..3) requestedTab = initialTab
+        handleIntentExtras(intent)
 
         bridge = VcpBridge(this, lifecycleScope) {
             refreshTrigger++
@@ -97,6 +114,8 @@ class MainActivity : ComponentActivity() {
                     refreshTrigger = refreshTrigger,
                     requestedTab = requestedTab,
                     onRequestedTabHandled = { requestedTab = -1 },
+                    pushedNotifPreview = pushedNotifPreview,
+                    onDismissPushedNotif = { pushedNotifPreview = null },
                     onRefreshRequested = { refreshTrigger++ },
                     onThemeModeChanged = { themeMode = it }
                 )
@@ -106,8 +125,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        val tab = intent.getIntExtra("open_tab", -1)
-        if (tab in 0..4) requestedTab = tab
+        setIntent(intent)
+        handleIntentExtras(intent)
     }
 }
 
@@ -120,6 +139,8 @@ fun MainAppScaffold(
     refreshTrigger: Int,
     requestedTab: Int,
     onRequestedTabHandled: () -> Unit,
+    pushedNotifPreview: JSONObject?,
+    onDismissPushedNotif: () -> Unit,
     onRefreshRequested: () -> Unit,
     onThemeModeChanged: (String) -> Unit
 ) {
@@ -338,7 +359,25 @@ fun MainAppScaffold(
             if (showNotificationsSheet) {
                 NotificationsSheet(
                     onDismiss = { showNotificationsSheet = false },
-                    onNotificationUpdated = { onRefreshRequested() }
+                    onNotificationUpdated = { onRefreshRequested() },
+                    onOpenTab = { tab -> selectedTab = tab }
+                )
+            }
+
+            pushedNotifPreview?.let { pn ->
+                NotificationReaderDialog(
+                    title = pn.optString("title", "VCP Alert"),
+                    body = pn.optString("body", ""),
+                    category = pn.optString("category", ""),
+                    symbol = pn.optString("symbol", ""),
+                    createdAt = "Just now",
+                    isDark = darkTheme,
+                    onOpenTargetTab = {
+                        onDismissPushedNotif()
+                        showNotificationsSheet = true
+                    },
+                    targetTabLabel = "All Notifications",
+                    onDismiss = onDismissPushedNotif
                 )
             }
 

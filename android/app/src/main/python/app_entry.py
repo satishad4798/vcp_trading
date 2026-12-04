@@ -1062,8 +1062,13 @@ def get_status(data_dir: str) -> str:
                     )
                 })
 
-    # Count unread notifications
+    # Count unread notifications + fetch recent notifications for Mac & mobile mirror
     unread_count = conn.execute("SELECT COUNT(*) FROM notifications WHERE is_read=0").fetchone()[0]
+    notif_rows = conn.execute(
+        "SELECT id, created_at, date_group, title, body, category, symbol, is_read "
+        "FROM notifications ORDER BY created_at DESC, id DESC LIMIT 100"
+    ).fetchall()
+    notifications_list = [dict(nr) for nr in notif_rows]
 
     # Recent news for held REAL stocks (from seen_news)
     real_news = []
@@ -1115,6 +1120,7 @@ def get_status(data_dir: str) -> str:
         "last_run": dict(last_run) if last_run else None,
         "equity": dict(last_equity) if last_equity else None,
         "unread_notifications": unread_count,
+        "notifications": notifications_list,
         "portfolio": {
             "total_invested": mock_summary["total_invested"],
             "total_current": mock_summary["total_current"],

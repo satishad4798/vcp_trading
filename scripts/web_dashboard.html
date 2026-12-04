@@ -315,6 +315,7 @@
     </div>
     <div class="controls">
       <span class="sync-status" id="sync-status">Checking sync...</span>
+      <button id="notif-btn" onclick="openNotificationsModal()" title="Notification Logs">🔔 <span id="notif-badge" class="pill pill-red" style="display:none;margin-left:4px;">0</span></button>
       <button class="primary" id="sync-btn" onclick="forceSync()">↻ Sync Drive</button>
       <button onclick="toggleTheme()">🌓 Theme</button>
     </div>
@@ -434,6 +435,7 @@
 
     function updateHeader(isManual = false) {
       if (!DATA) return;
+      updateNotifBadge();
       const p = DATA.portfolio || {};
       const s = DATA.sync_info || {};
       document.getElementById('hdr-nifty').textContent = `NIFTY 500  ${fmtNum(p.bench_close || 0, 2)}`;
@@ -728,6 +730,157 @@
 
     function closeModal() {
       document.getElementById('modal-backdrop').classList.remove('open');
+    }
+
+    function _getReadNotifIds() {
+      try {
+        return new Set(JSON.parse(localStorage.getItem('vcp_read_notifs') || '[]'));
+      } catch {
+        return new Set();
+      }
+    }
+
+    function _markNotifReadLocal(id) {
+      if (!id) return;
+      const set = _getReadNotifIds();
+      set.add(Number(id));
+      localStorage.setItem('vcp_read_notifs', JSON.stringify([...set].slice(-300)));
+      updateNotifBadge();
+    }
+
+    function _markAllNotifsReadLocal() {
+      const list = DATA?.notifications || [];
+      const set = _getReadNotifIds();
+      list.forEach(n => set.add(Number(n.id)));
+      localStorage.setItem('vcp_read_notifs', JSON.stringify([...set].slice(-300)));
+      updateNotifBadge();
+      openNotificationsModal(_notifFilterState);
+    }
+
+    function _isNotifRead(n) {
+      return Boolean(Number(n.is_read || 0) === 1 || _getReadNotifIds().has(Number(n.id)));
+    }
+
+    function updateNotifBadge() {
+      const badge = document.getElementById('notif-badge');
+      if (!badge || !DATA) return;
+      const list = DATA.notifications || [];
+      const unread = list.length
+        ? list.filter(n => !_isNotifRead(n)).length
+        : Number(DATA.unread_notifications || 0);
+      if (unread > 0) {
+        badge.textContent = String(unread);
+        badge.style.display = 'inline-block';
+      } else {
+        badge.style.display = 'none';
+      }
+    }
+
+    let _notifFilterState = 'ALL';
+
+    function openNotificationsModal(filter = _notifFilterState) {
+      _notifFilterState = filter;
+      const list = DATA?.notifications || [];
+      const unread = list.filter(n => !_isNotifRead(n)).length;
+
+      document.getElementById('modal-title').innerHTML = `🔔 Notification Logs ${unread > 0 ? `<span class="pill pill-blue">${unread} new</span>` : ''}`;
+      document.getElementById('modal-actions').innerHTML = `
+        ${unread > 0 ? `<button onclick="_markAllNotifsReadLocal()">Mark all read</button>` : ''}
+        <button onclick="closeModal()">✕</button>
+      `;
+
+      const filtered = list.filter(n => {
+        const cat = n.category || '';
+        const t = n.title || '';
+        const isNeg = ['SELL', 'LOSS_MOVE', 'NEG_NEWS'].includes(cat) ||
+          (cat === 'PRICE_MOVE' && t.toLowerCase().includes('down')) ||
+          t.startsWith('🚨');
+        if (filter === 'NEGATIVE') return isNeg;
+        if (filter === 'REAL_AI') return cat === 'REAL_AI';
+        if (filter === 'POSITIVE') return !isNeg && cat !== 'REAL_AI';
+        return true;
+      });
+
+      const byDate = {};
+      filtered.forEach(n => {
+        const d = n.date_group || (n.created_at || '').slice(0, 10) || 'Recent';
+        if (!byDate[d]) byDate[d] = [];
+        byDate[d].push(n);
+      });
+      const dateKeys = Object.keys(byDate).sort().reverse();
+
+      const chipsHtml = `
+        <div class="chip-row" style="margin-bottom:14px;">
+          <div class="chip ${filter === 'ALL' ? 'active' : ''}" onclick="openNotificationsModal('ALL')">All (${list.length})</div>
+          <div class="chip ${filter === 'NEGATIVE' ? 'active' : ''}" onclick="openNotificationsModal('NEGATIVE')">🚨 Negative</div>
+          <div class="chip ${filter === 'REAL_AI' ? 'active' : ''}" onclick="openNotificationsModal('REAL_AI')">🤖 AI Review</div>
+          <div class="chip ${filter === 'POSITIVE' ? 'active' : ''}" onclick="openNotificationsModal('POSITIVE')">📈 Picks &amp; Up</div>
+        </div>
+      `;
+
+      const bodyHtml = dateKeys.length ? dateKeys.map(dk => `
+        <div style="margin-bottom:16px;">
+          <div style="display:inline-block;padding:4px 10px;border-radius:6px;background:var(--surface-alt);font-size:12px;font-weight:700;color:var(--muted);margin-bottom:8px;">${esc(dk)}</div>
+          ${byDate[dk].map(n => {
+            const read = _isNotifRead(n);
+            const cat = n.category || 'SYSTEM';
+            const catCls = ['BUY', 'GAIN_MOVE'].includes(cat) ? 'pill-green'
+              : (['SELL', 'LOSS_MOVE', 'NEG_NEWS'].includes(cat) ? 'pill-red'
+              : (cat === 'PARTIAL_SELL' ? 'pill-amber' : 'pill-blue'));
+            return `
+              <div class="row-item" onclick="openNotificationReaderModal(${Number(n.id)})" style="${!read ? 'border-color:var(--primary);' : ''}">
+                <div class="row-line">
+                  <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                    <span class="pill ${catCls}">${esc(cat)}</span>
+                    ${n.symbol ? `<span class="pill pill-blue">${esc(n.symbol)}</span>` : ''}
+                    ${!read ? `<span class="pill pill-red">NEW</span>` : ''}
+                  </div>
+                  <span class="muted">${esc(n.created_at || '')}</span>
+                </div>
+                <div style="font-weight:${!read ? '700' : '600'};font-size:14px;margin-bottom:4px;">${esc(n.title || '')}</div>
+                <div class="muted" style="font-size:12.5px;white-space:pre-line;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;">${esc(n.body || '')}</div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `).join('') : `<div class="empty">No notifications in this filter.</div>`;
+
+      document.getElementById('modal-body').innerHTML = chipsHtml + bodyHtml;
+      document.getElementById('modal-backdrop').classList.add('open');
+    }
+
+    function openNotificationReaderModal(notifId) {
+      const list = DATA?.notifications || [];
+      const n = list.find(x => Number(x.id) === Number(notifId));
+      if (!n) return;
+      _markNotifReadLocal(notifId);
+
+      const cat = n.category || 'SYSTEM';
+      const sym = n.symbol || '';
+      const targetPage = ['SELL', 'LOSS_MOVE', 'GAIN_MOVE', 'NEG_NEWS', 'REAL_AI', 'STOP_MOVE', 'BREAKEVEN', 'PARTIAL_SELL', 'PRICE_MOVE'].includes(cat)
+        ? 'real'
+        : (['BUY', 'TOP_PICKS'].includes(cat) ? 'actionable' : null);
+
+      document.getElementById('modal-title').innerHTML = `🔔 Notification Read View`;
+      document.getElementById('modal-actions').innerHTML = `
+        <button onclick="openNotificationsModal()">← All Logs</button>
+        ${sym ? `<button onclick="openDeepAiModal('${esc(sym)}')">✨ Deep AI</button>` : ''}
+        ${targetPage ? `<button class="primary" onclick="closeModal();setPage('${targetPage}')">${targetPage === 'real' ? 'Go to Real Trades' : 'Go to Plan'}</button>` : ''}
+        <button onclick="closeModal()">✕</button>
+      `;
+
+      document.getElementById('modal-body').innerHTML = `
+        <div class="card" style="padding:18px;">
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px;">
+            <span class="pill pill-blue">${esc(cat)}</span>
+            ${sym ? `<span class="pill pill-green">${esc(sym)}</span>` : ''}
+            ${n.created_at ? `<span class="muted">${esc(n.created_at)}</span>` : ''}
+          </div>
+          <div style="font-size:18px;font-weight:700;margin-bottom:12px;line-height:1.35;">${esc(n.title || '')}</div>
+          <div style="border-top:1px solid var(--border);padding-top:12px;font-size:14.5px;line-height:1.65;white-space:pre-line;">${esc(n.body || n.title || '')}</div>
+        </div>
+      `;
+      document.getElementById('modal-backdrop').classList.add('open');
     }
 
     function openDeepAiModal(sym) {
