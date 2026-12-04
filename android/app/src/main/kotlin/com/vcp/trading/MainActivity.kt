@@ -119,7 +119,8 @@ fun MainAppScaffold(
 ) {
     val context = LocalContext.current
     val dataDir = remember { VcpApp.getDataDir(context) }
-    var selectedTab by remember { mutableIntStateOf(if (requestedTab in 0..3) requestedTab else 0) }
+    // Default to Trade Plan (tab 1 -> Actionable Plan) on normal launch, matching Mac Webview
+    var selectedTab by remember { mutableIntStateOf(if (requestedTab in 0..3) requestedTab else 1) }
     var statusJson by remember { mutableStateOf<JSONObject?>(null) }
     var loading by remember { mutableStateOf(true) }
     var showNotificationsSheet by remember { mutableStateOf(false) }
