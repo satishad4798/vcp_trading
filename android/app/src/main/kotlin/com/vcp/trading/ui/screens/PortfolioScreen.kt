@@ -33,7 +33,10 @@ import androidx.compose.ui.unit.sp
 import com.chaquo.python.Python
 import com.vcp.trading.VcpApp
 import com.vcp.trading.bridge.VcpBridge
+import com.vcp.trading.service.KiteConnectService
 import com.vcp.trading.sync.DriveSyncManager
+import com.vcp.trading.ui.components.KiteOrderConfirmDialog
+import com.vcp.trading.ui.components.KiteOrderPrefill
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -65,6 +68,8 @@ fun PortfolioScreen(
     var partialSellingTrade by remember { mutableStateOf<JSONObject?>(null) }
     var copyToRealPrefill by remember { mutableStateOf<JSONObject?>(null) }
     var isRunningRealAi by remember { mutableStateOf(false) }
+    var isSyncingKite by remember { mutableStateOf(false) }
+    var kitePrefill by remember { mutableStateOf<KiteOrderPrefill?>(null) }
 
     // Real Trades Data
     val realPortfolio = statusJson?.optJSONObject("real_portfolio")
@@ -497,13 +502,42 @@ fun PortfolioScreen(
                             )
                         }
 
-                        if (realHoldings.length() > 0) {
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    if (!KiteConnectService.isSessionValidToday(context)) {
+                                        KiteConnectService.startOAuthLogin(context).onFailure { err ->
+                                            Toast.makeText(context, err.message ?: "Set Kite API Key in Settings", Toast.LENGTH_LONG).show()
+                                        }
+                                    } else if (!isSyncingKite) {
+                                        isSyncingKite = true
+                                        scope.launch {
+                                            val res = KiteConnectService.syncHoldingsToDb(context)
+                                            isSyncingKite = false
+                                            res.onSuccess { js ->
+                                                val addCnt = js.optJSONArray("added")?.length() ?: 0
+                                                val updCnt = js.optJSONArray("updated")?.length() ?: 0
+                                                val tot = js.optInt("total_kite", 0)
+                                                Toast.makeText(context, "Kite synced: $tot holdings (+$addCnt new, $updCnt updated)", Toast.LENGTH_LONG).show()
+                                                onRefresh()
+                                            }.onFailure { err ->
+                                                Toast.makeText(context, err.message ?: "Kite sync failed", Toast.LENGTH_LONG).show()
+                                            }
+                                        }
+                                    }
+                                },
+                                enabled = !isSyncingKite,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.height(32.dp)
                             ) {
+                                Text(if (isSyncingKite) "Syncing…" else "↻ Sync Kite", fontSize = 11.5.sp)
+                            }
+                            if (realHoldings.length() > 0) {
                                 Button(
                                     onClick = {
                                         if (!isRunningRealAi) {
@@ -512,21 +546,21 @@ fun PortfolioScreen(
                                         }
                                     },
                                     enabled = !isRunningRealAi,
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                    modifier = Modifier.height(32.dp)
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier.weight(1f).height(32.dp)
                                 ) {
                                     if (isRunningRealAi) {
                                         CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
                                         Spacer(modifier = Modifier.width(6.dp))
                                     }
-                                    Text(if (isRunningRealAi) "Analyzing..." else "✨ AI Review Holdings (2 PM Auto)", fontSize = 11.5.sp)
+                                    Text(if (isRunningRealAi) "Analyzing..." else "✨ AI Review", fontSize = 11.5.sp, maxLines = 1)
                                 }
                                 OutlinedButton(
                                     onClick = { bridge.exportRealPromptAndShare("") },
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                     modifier = Modifier.height(32.dp)
                                 ) {
-                                    Text("Share Prompt", fontSize = 11.5.sp)
+                                    Text("Prompt", fontSize = 11.5.sp)
                                 }
                             }
                         }
@@ -982,6 +1016,50 @@ fun PortfolioScreen(
                                 Text("Partial Sell", fontSize = 11.5.sp)
                             }
                         }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    val gttId = try {
+                                        JSONObject(h.optString("setup_json", "{}")).optInt("kite_gtt_id", 0)
+                                    } catch (_: Exception) { 0 }
+                                    kitePrefill = KiteOrderPrefill(
+                                        symbol = sym,
+                                        transactionType = "SELL",
+                                        qty = h.optInt("qty", 1),
+                                        price = ltp,
+                                        stopPrice = h.optDouble("stop", 0.0),
+                                        gttOnly = true,
+                                        existingGttId = gttId,
+                                        tradeId = tid
+                                    )
+                                    selectedHolding = null
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("🛡 Update GTT", fontSize = 11.5.sp)
+                            }
+                            Button(
+                                onClick = {
+                                    kitePrefill = KiteOrderPrefill(
+                                        symbol = sym,
+                                        transactionType = "SELL",
+                                        qty = h.optInt("qty", 1),
+                                        price = ltp,
+                                        stopPrice = h.optDouble("stop", 0.0),
+                                        orderType = "LIMIT",
+                                        tradeId = tid
+                                    )
+                                    selectedHolding = null
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Sell in Kite", fontSize = 11.5.sp)
+                            }
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(6.dp))
@@ -1007,6 +1085,17 @@ fun PortfolioScreen(
                     }
                 }
             }
+        )
+    }
+
+    kitePrefill?.let { pre ->
+        KiteOrderConfirmDialog(
+            prefill = pre,
+            onCompleted = {
+                kitePrefill = null
+                onRefresh()
+            },
+            onDismiss = { kitePrefill = null }
         )
     }
 

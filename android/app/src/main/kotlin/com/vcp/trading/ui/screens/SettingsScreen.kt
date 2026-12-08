@@ -26,11 +26,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import com.chaquo.python.Python
 import com.vcp.trading.VcpApp
+import com.vcp.trading.service.KiteConnectService
 import com.vcp.trading.service.NotificationHelper
 import com.vcp.trading.sync.DriveSyncManager
 import org.json.JSONObject
@@ -60,6 +62,11 @@ fun SettingsScreen(
     var realCapitalText by remember { mutableStateOf(prefs.getString("real_capital_str", "1000000") ?: "1000000") }
     var showResetConfirm by remember { mutableStateOf(false) }
     var isResetting by remember { mutableStateOf(false) }
+    var kiteApiKey by remember { mutableStateOf(KiteConnectService.getApiKey(context)) }
+    var kiteApiSecret by remember { mutableStateOf(KiteConnectService.getApiSecret(context)) }
+    var isSyncingKite by remember { mutableStateOf(false) }
+    var kiteSessionOk by remember { mutableStateOf(KiteConnectService.isSessionValidToday(context)) }
+    var kiteUserName by remember { mutableStateOf(KiteConnectService.getUserName(context)) }
 
     val dataDir = remember { VcpApp.getDataDir(context) }
     val dbFile = remember { File(dataDir, "data/paper/paper.db") }
@@ -84,8 +91,12 @@ fun SettingsScreen(
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0.dp),
         topBar = {
-            TopAppBar(title = { Text("Settings & Data") })
+            TopAppBar(
+                windowInsets = WindowInsets(0.dp),
+                title = { Text("Settings & Data") }
+            )
         }
     ) { padding ->
         Column(
@@ -438,6 +449,101 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text("Open Battery Settings")
+                    }
+                }
+            }
+
+            // Section 4.5: Zerodha Kite Connect
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.AccountBalanceWallet, contentDescription = null, tint = Color(0xFFFF5722))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Zerodha Kite Connect", fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        "Sync CNC holdings & GTT stops into Real Trades, and pre-fill Buy/Sell + SL GTT orders. Set Redirect URL in Kite Developer Console to: vcptrading://kite-callback",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    kiteSessionOk = KiteConnectService.isSessionValidToday(context)
+                    kiteUserName = KiteConnectService.getUserName(context)
+                    Text(
+                        if (kiteSessionOk) "✅ Connected today${if (kiteUserName.isNotBlank()) " ($kiteUserName)" else ""}"
+                        else "🔒 Session not active today (Kite tokens expire 6:00 AM IST)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (kiteSessionOk) Color(0xFF00C087) else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = kiteApiKey,
+                        onValueChange = { kiteApiKey = it },
+                        label = { Text("Kite API Key") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = kiteApiSecret,
+                        onValueChange = { kiteApiSecret = it },
+                        label = { Text("Kite API Secret") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                KiteConnectService.saveCredentials(context, kiteApiKey, kiteApiSecret)
+                                Toast.makeText(context, "Kite credentials saved!", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Save Keys")
+                        }
+                        Button(
+                            onClick = {
+                                KiteConnectService.saveCredentials(context, kiteApiKey, kiteApiSecret)
+                                KiteConnectService.startOAuthLogin(context).onFailure { err ->
+                                    Toast.makeText(context, err.message ?: "Error", Toast.LENGTH_LONG).show()
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(if (kiteSessionOk) "Re-Login Kite" else "Login to Kite")
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(
+                        enabled = !isSyncingKite,
+                        onClick = {
+                            isSyncingKite = true
+                            scope.launch {
+                                val res = KiteConnectService.syncHoldingsToDb(context)
+                                isSyncingKite = false
+                                res.onSuccess { js ->
+                                    val addCnt = js.optJSONArray("added")?.length() ?: 0
+                                    val updCnt = js.optJSONArray("updated")?.length() ?: 0
+                                    val tot = js.optInt("total_kite", 0)
+                                    Toast.makeText(
+                                        context,
+                                        "Synced $tot Kite holdings (+$addCnt new, $updCnt updated)",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }.onFailure { err ->
+                                    Toast.makeText(context, err.message ?: "Sync failed", Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (isSyncingKite) "Syncing Kite…" else "↻ Sync Holdings from Kite Now")
                     }
                 }
             }

@@ -1303,7 +1303,144 @@ def close_real_trade(data_dir: str, trade_id: int, exit_date: str, exit_price: f
     return json.dumps({"success": True})
 
 
-def analyze_single_stock(data_dir: str, symbol: str) -> str:
+def sync_kite_holdings(data_dir: str, holdings_json: str, gtts_json: str = "[]") -> str:
+    """Sync live Zerodha Kite CNC holdings & active SELL GTT stops into Real Trades (account='REAL')."""
+    root = setup_env(data_dir)
+    conn = db.connect(root / "data" / "paper" / "paper.db")
+    today = datetime.now(IST).strftime("%Y-%m-%d")
+
+    try:
+        raw_holdings = json.loads(holdings_json or "[]")
+        if isinstance(raw_holdings, dict):
+            raw_holdings = raw_holdings.get("data", [])
+    except Exception as e:
+        return json.dumps({"success": False, "error": f"Invalid holdings JSON: {e}"})
+
+    try:
+        raw_gtts = json.loads(gtts_json or "[]")
+        if isinstance(raw_gtts, dict):
+            raw_gtts = raw_gtts.get("data", [])
+    except Exception:
+        raw_gtts = []
+
+    # Map symbol -> active SELL GTT stop & id
+    gtt_map: dict[str, dict] = {}
+    for g in raw_gtts or []:
+        if str(g.get("status", "")).lower() != "active":
+            continue
+        cond = g.get("condition") or {}
+        sym = str(cond.get("tradingsymbol") or "").strip().upper()
+        if not sym:
+            continue
+        orders = g.get("orders") or []
+        if not any(str(o.get("transaction_type", "")).upper() == "SELL" for o in orders):
+            continue
+        trigs = [float(x) for x in (cond.get("trigger_values") or []) if x]
+        if not trigs:
+            continue
+        sl_trig = min(trigs)
+        gtt_map[sym] = {"gtt_id": g.get("id"), "stop": round(sl_trig, 2)}
+
+    kite_map: dict[str, dict] = {}
+    for h in raw_holdings or []:
+        sym = str(h.get("tradingsymbol") or "").strip().upper()
+        if not sym:
+            continue
+        qty = int(h.get("quantity") or 0) + int(h.get("t1_quantity") or 0)
+        if qty <= 0:
+            continue
+        avg = float(h.get("average_price") or h.get("last_price") or 0.0)
+        ltp = float(h.get("last_price") or avg)
+        if avg <= 0:
+            continue
+        kite_map[sym] = {"qty": qty, "avg": round(avg, 2), "ltp": round(ltp, 2)}
+
+    open_rows = conn.execute(
+        "SELECT * FROM trades WHERE account='REAL' AND status='OPEN'"
+    ).fetchall()
+    open_by_sym = {r["symbol"]: r for r in open_rows}
+
+    added, updated, closed = [], [], []
+
+    for sym, kd in kite_map.items():
+        ginfo = gtt_map.get(sym)
+        if sym in open_by_sym:
+            tr = open_by_sym[sym]
+            try:
+                setup = json.loads(tr["setup_json"] or "{}")
+                if not isinstance(setup, dict):
+                    setup = {}
+            except Exception:
+                setup = {}
+            setup["source"] = setup.get("source") or "KITE"
+            if ginfo:
+                setup["kite_gtt_id"] = ginfo["gtt_id"]
+                setup["kite_gtt_stop"] = ginfo["stop"]
+
+            new_qty = kd["qty"]
+            new_avg = kd["avg"] if tr["entry_type"] == "KITE_SYNC" else float(tr["entry_price"])
+            new_stop = float(tr["current_stop"] or 0.0)
+            if ginfo and ginfo["stop"] > 0 and ginfo["stop"] < kd["ltp"]:
+                new_stop = ginfo["stop"]
+
+            if (new_qty != int(tr["qty_open"] or 0)
+                    or abs(new_avg - float(tr["entry_price"] or 0.0)) > 0.01
+                    or abs(new_stop - float(tr["current_stop"] or 0.0)) > 0.01
+                    or ginfo):
+                conn.execute(
+                    "UPDATE trades SET qty_open=?, entry_price=?, current_stop=?, setup_json=?, last_update=? WHERE id=?",
+                    (new_qty, new_avg, new_stop, json.dumps(setup), today, tr["id"]),
+                )
+                updated.append(sym)
+        else:
+            init_stop = ginfo["stop"] if (ginfo and 0 < ginfo["stop"] < kd["avg"] * 1.05) else round(kd["avg"] * 0.92, 2)
+            setup = {"source": "KITE", "synced_at": today}
+            if ginfo:
+                setup["kite_gtt_id"] = ginfo["gtt_id"]
+                setup["kite_gtt_stop"] = ginfo["stop"]
+            cur = conn.execute(
+                "INSERT INTO trades(symbol,strategy_version,params_hash,entry_type,entry_date,entry_price,qty_initial,"
+                "qty_open,initial_stop,current_stop,stop_reason,pivot,market_state,setup_json,status,realized_pnl,fees,"
+                "max_price,min_price,mfe_pct,mae_pct,holding_days,last_update,account) VALUES"
+                "(?,'v2','real','KITE_SYNC',?,?,?,?,?,?,'KITE_GTT_OR_8PCT',?,'STRONG',?,'OPEN',0,0,?,?,0,0,0,?,'REAL')",
+                (sym, today, kd["avg"], kd["qty"], kd["qty"], init_stop, init_stop, init_stop,
+                 json.dumps(setup), kd["ltp"], kd["ltp"], today),
+            )
+            db.log_event(conn, today, sym, "ENTRY", kd["avg"], kd["qty"],
+                         note=f"Synced from Kite: {kd['qty']}@{kd['avg']}", trade_id=cur.lastrowid)
+            added.append(sym)
+
+    for sym, tr in open_by_sym.items():
+        if sym not in kite_map and tr["entry_type"] == "KITE_SYNC":
+            conn.execute(
+                "UPDATE trades SET status='CLOSED', exit_date=?, exit_reason='KITE_SOLD', qty_open=0, last_update=? WHERE id=?",
+                (today, today, tr["id"]),
+            )
+            db.log_event(conn, today, sym, "EXIT", float(tr["max_price"] or tr["entry_price"]), tr["qty_open"],
+                         note="Closed by Kite Holdings sync (qty=0 in Kite)", trade_id=tr["id"])
+            closed.append(sym)
+
+    if added or closed:
+        summary_parts = []
+        if added:
+            summary_parts.append(f"Added: {', '.join(added)}")
+        if closed:
+            summary_parts.append(f"Closed: {', '.join(closed)}")
+        conn.execute(
+            "INSERT INTO notifications(created_at, date_group, title, body, category, symbol, is_read) VALUES(?,?,?,?,?,?,0)",
+            (datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S"), today, "Kite Holdings Synced",
+             " • ".join(summary_parts), "BUY", added[0] if added else (closed[0] if closed else "")),
+        )
+
+    conn.commit()
+    conn.close()
+    return json.dumps({
+        "success": True,
+        "added": added,
+        "updated": updated,
+        "closed": closed,
+        "total_kite": len(kite_map),
+    })
     """Run live Minervini VCP & Trend Template check on ANY NSE ticker (outside sam47 screener too)."""
     root = setup_env(data_dir)
     sym = symbol.strip().upper().replace(".NS", "").replace(".BO", "")

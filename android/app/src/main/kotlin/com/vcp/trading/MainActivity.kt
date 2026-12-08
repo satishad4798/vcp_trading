@@ -36,6 +36,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.lifecycleScope
 import com.chaquo.python.Python
 import com.vcp.trading.bridge.VcpBridge
+import com.vcp.trading.service.KiteConnectService
 import com.vcp.trading.ui.screens.NotificationReaderDialog
 import com.vcp.trading.ui.screens.NotificationsSheet
 import com.vcp.trading.ui.screens.OrdersScreen
@@ -58,6 +59,33 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIntentExtras(intent: Intent?) {
         if (intent == null) return
+        val data = intent.data
+        if (data != null && data.scheme == "vcptrading" && data.host == "kite-callback") {
+            val reqToken = data.getQueryParameter("request_token").orEmpty()
+            val status = data.getQueryParameter("status").orEmpty()
+            if (reqToken.isNotBlank() && status != "cancelled") {
+                lifecycleScope.launch {
+                    val res = KiteConnectService.exchangeSessionToken(this@MainActivity, reqToken)
+                    res.onSuccess { userName ->
+                        android.widget.Toast.makeText(
+                            this@MainActivity,
+                            "Kite Connected (${userName.ifBlank { "Active today" }})!",
+                            android.widget.Toast.LENGTH_LONG
+                        ).show()
+                        refreshTrigger++
+                    }.onFailure { err ->
+                        android.widget.Toast.makeText(
+                            this@MainActivity,
+                            "Kite login failed: ${err.message}",
+                            android.widget.Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            } else {
+                android.widget.Toast.makeText(this, "Kite login cancelled.", android.widget.Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
         val tab = intent.getIntExtra("open_tab", -1)
         if (tab in 0..4) requestedTab = tab
         val nTitle = intent.getStringExtra("notif_title").orEmpty()

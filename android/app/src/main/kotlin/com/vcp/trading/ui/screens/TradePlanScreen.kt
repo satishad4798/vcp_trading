@@ -37,6 +37,8 @@ import com.chaquo.python.Python
 import com.vcp.trading.VcpApp
 import com.vcp.trading.bridge.VcpBridge
 import com.vcp.trading.sync.DriveSyncManager
+import com.vcp.trading.ui.components.KiteOrderConfirmDialog
+import com.vcp.trading.ui.components.KiteOrderPrefill
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -64,6 +66,7 @@ fun TradePlanScreen(
     var showSingleStockDialog by remember { mutableStateOf(false) }
     var viewingDeepAiFor by remember { mutableStateOf<Pair<String, JSONObject?>?>(null) }
     var isRunningDeepAiFor by remember { mutableStateOf<String?>(null) }
+    var kitePrefill by remember { mutableStateOf<KiteOrderPrefill?>(null) }
 
     val deepAiReviewsMap = statusJson?.optJSONObject("deep_ai_reviews")
 
@@ -401,6 +404,23 @@ fun TradePlanScreen(
                             },
                             onLogRealTrade = {
                                 loggingTrade = signal
+                            },
+                            onOpenKiteOrder = {
+                                val sym = signal.optString("symbol")
+                                val close = signal.optDouble("close", signal.optDouble("pivot", 0.0))
+                                val stop = signal.optDouble("stop", 0.0)
+                                val qty = signal.optInt("suggested_qty", 1)
+                                val act = signal.optString("action", "BUY")
+                                val target = signal.optDouble("ai_target", 0.0).let { if (it.isNaN()) 0.0 else it }
+                                kitePrefill = KiteOrderPrefill(
+                                    symbol = sym,
+                                    transactionType = "BUY",
+                                    qty = qty,
+                                    price = if (act == "WAIT-TRIGGER") signal.optDouble("pivot", close) else close,
+                                    stopPrice = stop,
+                                    targetPrice = target,
+                                    orderType = if (act == "WAIT-TRIGGER") "SL-M" else "LIMIT"
+                                )
                             }
                         )
                     }
@@ -803,6 +823,17 @@ fun TradePlanScreen(
             }
         }
     }
+
+    kitePrefill?.let { pre ->
+        KiteOrderConfirmDialog(
+            prefill = pre,
+            onCompleted = {
+                kitePrefill = null
+                onRefresh()
+            },
+            onDismiss = { kitePrefill = null }
+        )
+    }
 }
 
 @Composable
@@ -815,7 +846,8 @@ fun RankedSignalCard(
     onOpenLiveChart: () -> Unit,
     onOpenTradingView: (String) -> Unit,
     onDeepAiAnalyzeSingle: () -> Unit,
-    onLogRealTrade: () -> Unit
+    onLogRealTrade: () -> Unit,
+    onOpenKiteOrder: () -> Unit = {}
 ) {
     var showCautions by remember { mutableStateOf(false) }
 
@@ -1210,14 +1242,23 @@ fun RankedSignalCard(
                         )
                     }
 
-                    OutlinedButton(
-                        onClick = onLogRealTrade,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                        modifier = Modifier.height(28.dp)
-                    ) {
-                        Icon(Icons.Filled.BookmarkAdd, contentDescription = null, modifier = Modifier.size(12.dp))
-                        Spacer(modifier = Modifier.width(3.dp))
-                        Text("Log Real", fontSize = 11.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedButton(
+                            onClick = onOpenKiteOrder,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            modifier = Modifier.height(28.dp)
+                        ) {
+                            Text("🚀 Kite", fontSize = 11.sp)
+                        }
+                        OutlinedButton(
+                            onClick = onLogRealTrade,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            modifier = Modifier.height(28.dp)
+                        ) {
+                            Icon(Icons.Filled.BookmarkAdd, contentDescription = null, modifier = Modifier.size(12.dp))
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text("Log Real", fontSize = 11.sp)
+                        }
                     }
                 }
             }
