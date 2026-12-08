@@ -62,8 +62,13 @@ fun KiteOrderConfirmDialog(
     var orderType by remember { mutableStateOf(prefill.orderType) }
     var qtyText by remember { mutableStateOf(prefill.qty.coerceAtLeast(1).toString()) }
     var priceText by remember { mutableStateOf(if (prefill.price > 0) String.format("%.2f", prefill.price) else "") }
-    var stopText by remember { mutableStateOf(if (prefill.stopPrice > 0) String.format("%.2f", prefill.stopPrice) else "") }
-    var targetText by remember { mutableStateOf(if (prefill.targetPrice > 0) String.format("%.2f", prefill.targetPrice) else "") }
+    var stopText by remember { mutableStateOf(if (prefill.stopPrice > 0) String.format(java.util.Locale.US, "%.2f", prefill.stopPrice) else "") }
+    var stopLimitText by remember {
+        val lim = if (prefill.stopPrice > 0) kotlin.math.round((prefill.stopPrice * 0.995) * 10.0) / 10.0 else 0.0
+        mutableStateOf(if (lim > 0) String.format(java.util.Locale.US, "%.2f", lim) else "")
+    }
+    var limitEditedManually by remember { mutableStateOf(false) }
+    var targetText by remember { mutableStateOf(if (prefill.targetPrice > 0) String.format(java.util.Locale.US, "%.2f", prefill.targetPrice) else "") }
     var includeGtt by remember { mutableStateOf(prefill.stopPrice > 0 || prefill.gttOnly) }
 
     var isSubmitting by remember { mutableStateOf(false) }
@@ -188,23 +193,42 @@ fun KiteOrderConfirmDialog(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(
                                 value = stopText,
-                                onValueChange = { stopText = it },
-                                label = { Text("GTT Stop Trigger (₹)") },
+                                onValueChange = { txt ->
+                                    stopText = txt
+                                    if (!limitEditedManually) {
+                                        val v = txt.toDoubleOrNull()
+                                        if (v != null && v > 0) {
+                                            val snapped = kotlin.math.round((v * 0.995) * 10.0) / 10.0
+                                            stopLimitText = String.format(java.util.Locale.US, "%.2f", snapped)
+                                        }
+                                    }
+                                },
+                                label = { Text("GTT Trigger (₹)") },
                                 singleLine = true,
                                 modifier = Modifier.weight(1f)
                             )
-                            if (!prefill.gttOnly) {
-                                OutlinedTextField(
-                                    value = targetText,
-                                    onValueChange = { targetText = it },
-                                    label = { Text("Target OCO (opt)") },
-                                    singleLine = true,
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
+                            OutlinedTextField(
+                                value = stopLimitText,
+                                onValueChange = {
+                                    stopLimitText = it
+                                    limitEditedManually = true
+                                },
+                                label = { Text("GTT Limit Price (₹)") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        if (!prefill.gttOnly) {
+                            OutlinedTextField(
+                                value = targetText,
+                                onValueChange = { targetText = it },
+                                label = { Text("Target OCO (optional, ₹)") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
                         }
                         Text(
-                            "VCP Trailing Rule: Move SL to breakeven at +10%, sell 1/3 at +20%, trail rest on 21-EMA (confirm updates via GTT).",
+                            "Portfolio card uses GTT Limit Price as Stop-Loss. Default Limit is -0.5% below Trigger (0.10 tick).",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -237,6 +261,9 @@ fun KiteOrderConfirmDialog(
                             val qty = qtyText.toIntOrNull()?.coerceAtLeast(1) ?: 1
                             val price = priceText.toDoubleOrNull() ?: prefill.price
                             val stop = stopText.toDoubleOrNull() ?: prefill.stopPrice
+                            val stopLimit = stopLimitText.toDoubleOrNull() ?: 0.0
+                            val effectiveLimit = if (stopLimit > 0.0) kotlin.math.round(stopLimit * 10.0) / 10.0
+                            else kotlin.math.round((stop * 0.995) * 10.0) / 10.0
                             val target = targetText.toDoubleOrNull() ?: 0.0
                             isSubmitting = true
                             statusError = null
@@ -248,20 +275,20 @@ fun KiteOrderConfirmDialog(
                                         return@launch
                                     }
                                     val gttRes = if (prefill.existingGttId > 0) {
-                                        KiteConnectService.modifyGttStop(context, prefill.existingGttId, prefill.symbol, qty, stop, price)
+                                        KiteConnectService.modifyGttStop(context, prefill.existingGttId, prefill.symbol, qty, stop, price, effectiveLimit)
                                     } else {
-                                        KiteConnectService.placeGttStop(context, prefill.symbol, qty, stop, price, target)
+                                        KiteConnectService.placeGttStop(context, prefill.symbol, qty, stop, price, target, effectiveLimit)
                                     }
                                     gttRes.onSuccess { gttId ->
                                         if (prefill.tradeId > 0) {
                                             withContext(Dispatchers.IO) {
                                                 Python.getInstance().getModule("app_entry")
-                                                    .callAttr("update_real_trade", dataDir.absolutePath, prefill.tradeId, stop, null)
+                                                    .callAttr("update_real_trade", dataDir.absolutePath, prefill.tradeId, effectiveLimit, null)
                                                 DriveSyncManager.pushIfEnabledAsync(context, "kite_gtt_update")
                                             }
                                         }
                                         isSubmitting = false
-                                        Toast.makeText(context, "Kite GTT #$gttId active @ ₹$stop!", Toast.LENGTH_LONG).show()
+                                        Toast.makeText(context, "Kite GTT #$gttId active (Trig ₹$stop, Limit ₹$effectiveLimit)!", Toast.LENGTH_LONG).show()
                                         onCompleted()
                                     }.onFailure { err ->
                                         isSubmitting = false
@@ -280,15 +307,15 @@ fun KiteOrderConfirmDialog(
                                     ordRes.onSuccess { orderId ->
                                         var extraMsg = "Kite Order #$orderId placed!"
                                         if (includeGtt && txType == "BUY" && stop > 0) {
-                                            val gttRes = KiteConnectService.placeGttStop(context, prefill.symbol, qty, stop, price, target)
-                                            gttRes.onSuccess { gid -> extraMsg += " + GTT SL #$gid @ ₹$stop" }
+                                            val gttRes = KiteConnectService.placeGttStop(context, prefill.symbol, qty, stop, price, target, effectiveLimit)
+                                            gttRes.onSuccess { gid -> extraMsg += " + GTT SL #$gid @ ₹$effectiveLimit" }
                                                 .onFailure { gErr -> extraMsg += " (GTT note: ${gErr.message})" }
                                         }
                                         if (txType == "BUY") {
                                             withContext(Dispatchers.IO) {
                                                 val today = java.time.ZonedDateTime.now(java.time.ZoneId.of("Asia/Kolkata")).toLocalDate().toString()
                                                 Python.getInstance().getModule("app_entry")
-                                                    .callAttr("add_real_trade", dataDir.absolutePath, prefill.symbol, today, price, qty, stop, "{\"source\":\"KITE_ORDER\",\"order_id\":\"$orderId\"}", null)
+                                                    .callAttr("add_real_trade", dataDir.absolutePath, prefill.symbol, today, price, qty, effectiveLimit, "{\"source\":\"KITE_ORDER\",\"order_id\":\"$orderId\"}", null)
                                                 DriveSyncManager.pushIfEnabledAsync(context, "kite_order")
                                             }
                                         }

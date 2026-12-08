@@ -1501,13 +1501,16 @@ def sync_kite_holdings(data_dir: str, holdings_json: str, gtts_json: str = "[]")
         if not sym:
             continue
         orders = g.get("orders") or []
-        if not any(str(o.get("transaction_type", "")).upper() == "SELL" for o in orders):
+        sell_orders = [o for o in orders if str(o.get("transaction_type", "")).upper() == "SELL"]
+        if not sell_orders:
             continue
         trigs = [float(x) for x in (cond.get("trigger_values") or []) if x]
         if not trigs:
             continue
         sl_trig = min(trigs)
-        gtt_map[sym] = {"gtt_id": g.get("id"), "stop": round(sl_trig, 2)}
+        sell_prices = [float(o.get("price") or 0.0) for o in sell_orders if float(o.get("price") or 0.0) > 0]
+        sl_limit = min(sell_prices) if sell_prices else sl_trig
+        gtt_map[sym] = {"gtt_id": g.get("id"), "stop": round(sl_limit, 2), "trigger": round(sl_trig, 2)}
 
     kite_map: dict[str, dict] = {}
     for h in raw_holdings or []:

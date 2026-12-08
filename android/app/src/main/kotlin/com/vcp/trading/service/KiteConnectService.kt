@@ -448,7 +448,8 @@ object KiteConnectService {
         qty: Int,
         stopTrigger: Double,
         lastPrice: Double,
-        targetPrice: Double = 0.0
+        targetPrice: Double = 0.0,
+        stopLimit: Double = 0.0
     ): Result<Int> = withContext(Dispatchers.IO) {
         try {
             if (!isSessionValidToday(context)) {
@@ -458,7 +459,7 @@ object KiteConnectService {
             val accessToken = getAccessToken(context)
             val sym = symbol.trim().uppercase()
             val trig = roundToTick(stopTrigger)
-            val slLimit = roundToTick((trig * 0.995).coerceAtLeast(0.10))
+            val slLimit = roundToTick(if (stopLimit > 0.0) stopLimit else (trig * 0.995).coerceAtLeast(0.10))
             val targ = roundToTick(targetPrice)
             val ltp = roundToTick(lastPrice)
 
@@ -520,7 +521,8 @@ object KiteConnectService {
         symbol: String,
         qty: Int,
         newStopTrigger: Double,
-        lastPrice: Double
+        lastPrice: Double,
+        stopLimit: Double = 0.0
     ): Result<Int> = withContext(Dispatchers.IO) {
         try {
             if (!isSessionValidToday(context)) {
@@ -530,7 +532,7 @@ object KiteConnectService {
             val accessToken = getAccessToken(context)
             val sym = symbol.trim().uppercase()
             val trig = roundToTick(newStopTrigger)
-            val slLimit = roundToTick((trig * 0.995).coerceAtLeast(0.10))
+            val slLimit = roundToTick(if (stopLimit > 0.0) stopLimit else (trig * 0.995).coerceAtLeast(0.10))
             val ltp = roundToTick(lastPrice)
 
             val condition = JSONObject().apply {
