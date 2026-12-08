@@ -397,6 +397,12 @@ object KiteConnectService {
         }
     }
 
+    private fun roundToTick(price: Double, tick: Double = 0.10): Double {
+        if (price <= 0.0 || price.isNaN() || price.isInfinite()) return 0.0
+        val snapped = kotlin.math.round(price / tick) * tick
+        return String.format(java.util.Locale.US, "%.2f", snapped.coerceAtLeast(tick)).toDouble()
+    }
+
     suspend fun placeRegularOrder(
         context: Context,
         symbol: String,
@@ -422,10 +428,10 @@ object KiteConnectService {
                 "validity" to "DAY"
             )
             if (orderType.uppercase() in listOf("LIMIT", "SL") && price > 0) {
-                params["price"] = String.format("%.2f", price)
+                params["price"] = String.format(java.util.Locale.US, "%.2f", roundToTick(price))
             }
             if (orderType.uppercase() in listOf("SL", "SL-M") && triggerPrice > 0) {
-                params["trigger_price"] = String.format("%.2f", triggerPrice)
+                params["trigger_price"] = String.format(java.util.Locale.US, "%.2f", roundToTick(triggerPrice))
             }
             val res = requestKite("POST", "/orders/regular", apiKey, accessToken, params)
             val orderId = res.optJSONObject("data")?.optString("order_id").orEmpty()
@@ -451,18 +457,21 @@ object KiteConnectService {
             val apiKey = getApiKey(context)
             val accessToken = getAccessToken(context)
             val sym = symbol.trim().uppercase()
-            val slLimit = (stopTrigger * 0.995).coerceAtLeast(0.05)
+            val trig = roundToTick(stopTrigger)
+            val slLimit = roundToTick((trig * 0.995).coerceAtLeast(0.10))
+            val targ = roundToTick(targetPrice)
+            val ltp = roundToTick(lastPrice)
 
-            val isOco = targetPrice > lastPrice && targetPrice > stopTrigger
+            val isOco = targ > ltp && targ > trig
             val triggerType = if (isOco) "two-leg" else "single"
             val condition = JSONObject().apply {
                 put("exchange", "NSE")
                 put("tradingsymbol", sym)
                 put("trigger_values", JSONArray().apply {
-                    put(String.format("%.2f", stopTrigger).toDouble())
-                    if (isOco) put(String.format("%.2f", targetPrice).toDouble())
+                    put(trig)
+                    if (isOco) put(targ)
                 })
-                put("last_price", String.format("%.2f", lastPrice).toDouble())
+                put("last_price", ltp)
             }
             val orders = JSONArray().apply {
                 put(JSONObject().apply {
@@ -472,7 +481,7 @@ object KiteConnectService {
                     put("quantity", qty)
                     put("order_type", "LIMIT")
                     put("product", "CNC")
-                    put("price", String.format("%.2f", slLimit).toDouble())
+                    put("price", slLimit)
                 })
                 if (isOco) {
                     put(JSONObject().apply {
@@ -482,7 +491,7 @@ object KiteConnectService {
                         put("quantity", qty)
                         put("order_type", "LIMIT")
                         put("product", "CNC")
-                        put("price", String.format("%.2f", targetPrice).toDouble())
+                        put("price", targ)
                     })
                 }
             }
@@ -520,13 +529,15 @@ object KiteConnectService {
             val apiKey = getApiKey(context)
             val accessToken = getAccessToken(context)
             val sym = symbol.trim().uppercase()
-            val slLimit = (newStopTrigger * 0.995).coerceAtLeast(0.05)
+            val trig = roundToTick(newStopTrigger)
+            val slLimit = roundToTick((trig * 0.995).coerceAtLeast(0.10))
+            val ltp = roundToTick(lastPrice)
 
             val condition = JSONObject().apply {
                 put("exchange", "NSE")
                 put("tradingsymbol", sym)
-                put("trigger_values", JSONArray().put(String.format("%.2f", newStopTrigger).toDouble()))
-                put("last_price", String.format("%.2f", lastPrice).toDouble())
+                put("trigger_values", JSONArray().put(trig))
+                put("last_price", ltp)
             }
             val orders = JSONArray().apply {
                 put(JSONObject().apply {
@@ -536,7 +547,7 @@ object KiteConnectService {
                     put("quantity", qty)
                     put("order_type", "LIMIT")
                     put("product", "CNC")
-                    put("price", String.format("%.2f", slLimit).toDouble())
+                    put("price", slLimit)
                 })
             }
             val res = requestKite(
