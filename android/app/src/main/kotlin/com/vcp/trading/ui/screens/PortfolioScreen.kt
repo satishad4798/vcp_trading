@@ -35,6 +35,7 @@ import com.vcp.trading.VcpApp
 import com.vcp.trading.bridge.VcpBridge
 import com.vcp.trading.service.KiteConnectService
 import com.vcp.trading.sync.DriveSyncManager
+import com.vcp.trading.ui.components.KiteLoginDialog
 import com.vcp.trading.ui.components.KiteOrderConfirmDialog
 import com.vcp.trading.ui.components.KiteOrderPrefill
 import kotlinx.coroutines.Dispatchers
@@ -70,6 +71,7 @@ fun PortfolioScreen(
     var isRunningRealAi by remember { mutableStateOf(false) }
     var isSyncingKite by remember { mutableStateOf(false) }
     var kitePrefill by remember { mutableStateOf<KiteOrderPrefill?>(null) }
+    var showKiteLoginDialog by remember { mutableStateOf(false) }
 
     // Real Trades Data
     val realPortfolio = statusJson?.optJSONObject("real_portfolio")
@@ -511,8 +513,10 @@ fun PortfolioScreen(
                             OutlinedButton(
                                 onClick = {
                                     if (!KiteConnectService.isSessionValidToday(context) && !KiteConnectService.hasAutoLoginCredentials(context)) {
-                                        KiteConnectService.startOAuthLogin(context).onFailure { err ->
-                                            Toast.makeText(context, err.message ?: "Set Kite API Key in Settings", Toast.LENGTH_LONG).show()
+                                        if (KiteConnectService.getApiKey(context).isBlank()) {
+                                            Toast.makeText(context, "Set Kite API Key in Settings first.", Toast.LENGTH_LONG).show()
+                                        } else {
+                                            showKiteLoginDialog = true
                                         }
                                     } else if (!isSyncingKite) {
                                         isSyncingKite = true
@@ -1096,6 +1100,31 @@ fun PortfolioScreen(
                 onRefresh()
             },
             onDismiss = { kitePrefill = null }
+        )
+    }
+
+    if (showKiteLoginDialog) {
+        KiteLoginDialog(
+            onSuccess = {
+                showKiteLoginDialog = false
+                if (!isSyncingKite) {
+                    isSyncingKite = true
+                    scope.launch {
+                        val res = KiteConnectService.syncHoldingsToDb(context)
+                        isSyncingKite = false
+                        res.onSuccess { js ->
+                            val addCnt = js.optJSONArray("added")?.length() ?: 0
+                            val updCnt = js.optJSONArray("updated")?.length() ?: 0
+                            val tot = js.optInt("total_kite", 0)
+                            Toast.makeText(context, "Kite synced: $tot holdings (+$addCnt new, $updCnt updated)", Toast.LENGTH_LONG).show()
+                            onRefresh()
+                        }.onFailure { err ->
+                            Toast.makeText(context, err.message ?: "Kite sync failed", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+            },
+            onDismiss = { showKiteLoginDialog = false }
         )
     }
 

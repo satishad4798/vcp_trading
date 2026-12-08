@@ -35,6 +35,7 @@ import com.vcp.trading.VcpApp
 import com.vcp.trading.service.KiteConnectService
 import com.vcp.trading.service.NotificationHelper
 import com.vcp.trading.sync.DriveSyncManager
+import com.vcp.trading.ui.components.KiteLoginDialog
 import org.json.JSONObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -68,6 +69,7 @@ fun SettingsScreen(
     var kitePassword by remember { mutableStateOf(KiteConnectService.getPassword(context)) }
     var kiteTotpSecret by remember { mutableStateOf(KiteConnectService.getTotpSecret(context)) }
     var showAutoLoginFields by remember { mutableStateOf(KiteConnectService.hasAutoLoginCredentials(context)) }
+    var showKiteLoginDialog by remember { mutableStateOf(false) }
     var isSyncingKite by remember { mutableStateOf(false) }
     var kiteSessionOk by remember { mutableStateOf(KiteConnectService.isSessionValidToday(context)) }
     var kiteUserName by remember { mutableStateOf(KiteConnectService.getUserName(context)) }
@@ -467,7 +469,7 @@ fun SettingsScreen(
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        "Sync CNC holdings & GTT stops into Real Trades, and pre-fill Buy/Sell + SL GTT orders. Set Redirect URL in Kite Developer Console to: vcptrading://kite-callback",
+                        "Sync CNC holdings & GTT stops into Real Trades. Set any https:// Redirect URL in Kite Developer Console (e.g. https://127.0.0.1/kite-callback).",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -555,8 +557,10 @@ fun SettingsScreen(
                             onClick = {
                                 KiteConnectService.saveCredentials(context, kiteApiKey, kiteApiSecret)
                                 KiteConnectService.saveAutoLoginCredentials(context, kiteUserId, kitePassword, kiteTotpSecret)
-                                KiteConnectService.startOAuthLogin(context).onFailure { err ->
-                                    Toast.makeText(context, err.message ?: "Error", Toast.LENGTH_LONG).show()
+                                if (kiteApiKey.isBlank()) {
+                                    Toast.makeText(context, "Enter your Kite API Key first.", Toast.LENGTH_LONG).show()
+                                } else {
+                                    showKiteLoginDialog = true
                                 }
                             },
                             modifier = Modifier.weight(1f)
@@ -664,6 +668,17 @@ fun SettingsScreen(
                     Text("Cancel")
                 }
             }
+        )
+    }
+
+    if (showKiteLoginDialog) {
+        KiteLoginDialog(
+            onSuccess = {
+                kiteSessionOk = KiteConnectService.isSessionValidToday(context)
+                kiteUserName = KiteConnectService.getUserName(context)
+                showKiteLoginDialog = false
+            },
+            onDismiss = { showKiteLoginDialog = false }
         )
     }
 }
