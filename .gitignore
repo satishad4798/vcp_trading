@@ -8,6 +8,8 @@ __pycache__/
 # Logs, Runtime DBs & Generated Reports (Personal Trading Data)
 logs/
 reports/
+*.db
+*.sqlite*
 paper.db
 data/paper/
 data/screener/
@@ -27,6 +29,8 @@ android/.idea/
 *.aab
 *.jks
 *.keystore
+*.pem
+*.p12
 google-services.json
 
 # macOS / IDE / Personal Local Files
