@@ -727,9 +727,16 @@ def _compute_strategy_analytics(
     best_sh = max(triggered, key=lambda x: float(x.get("current_pnl_pct") or 0.0), default=None)
     worst_sh = min(triggered, key=lambda x: float(x.get("current_pnl_pct") or 0.0), default=None)
 
+    s_closed = [x for x in s_items if x.get("status") == "STOPPED_OUT"]
+    s_open_triggered = [x for x in s_items if x.get("status") not in ("PENDING", "STOPPED_OUT")]
+    s_realized_pnl = round(sum(float(x.get("pnl_amount") or 0.0) for x in s_closed), 2)
+    s_open_unrealized_pnl = round(sum(float(x.get("pnl_amount") or 0.0) for x in s_open_triggered), 2)
+    s_net_total_pnl = round(s_realized_pnl + s_open_unrealized_pnl, 2)
+
     shadow_stats = {
         "total_setups": len(s_items),
         "triggered_count": len(triggered),
+        "closed_count": len(s_closed),
         "pending_count": len(s_items) - len(triggered),
         "win_count": len(s_wins),
         "loss_count": len(s_losses),
@@ -737,6 +744,9 @@ def _compute_strategy_analytics(
         "avg_return_pct": round(sum(s_rets) / len(s_rets), 2) if s_rets else 0.0,
         "expectancy_r": round(sum(s_rs) / len(s_rs), 2) if s_rs else 0.0,
         "profit_factor": round(s_gross_win / s_gross_loss, 2) if s_gross_loss > 0 else (99.0 if s_gross_win > 0 else 0.0),
+        "realized_pnl": s_realized_pnl,
+        "open_unrealized_pnl": s_open_unrealized_pnl,
+        "net_total_pnl": s_net_total_pnl,
         "by_vcp_score": [{"vcp_score": k, **_bucket_stats(by_vcp[k])} for k in sorted(by_vcp.keys(), reverse=True)],
         "by_regime": [{"regime": k, **_bucket_stats(by_reg[k])} for k in ["STRONG", "RECOVERING", "WEAK", "UNKNOWN"] if k in by_reg],
         "best_setup": {

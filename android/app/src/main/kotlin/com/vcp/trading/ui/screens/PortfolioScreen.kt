@@ -343,9 +343,15 @@ fun PortfolioScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
+                                    val sClosedRealized = closedShadowList.sumOf { it.optDouble("pnl_amount", 0.0) }
+                                    val sNetTotal = shadowPnl + sClosedRealized
                                     Column {
-                                        Text("Automated Strategy P&L", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        Text("Standard ₹1L / setup · ${openShadowList.size} active", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                        Text("Open Shadow P&L", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(
+                                            "Realized (${closedShadowList.size} closed): ${if (sClosedRealized >= 0) "+" else ""}₹${fmtIn(sClosedRealized, 0)} · Net: ${if (sNetTotal >= 0) "+" else ""}₹${fmtIn(sNetTotal, 0)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (sNetTotal >= 0) greenColor else redColor
+                                        )
                                     }
                                     val pnlPrefix = if (shadowPnl >= 0) "+" else ""
                                     val pnlTextColor = if (shadowPnl >= 0) greenColor else redColor
@@ -789,8 +795,16 @@ fun PortfolioScreen(
                     item {
                         Card(modifier = Modifier.fillMaxWidth()) {
                             Column(modifier = Modifier.padding(16.dp)) {
+                                val sRealized = sStats?.optDouble("realized_pnl", 0.0) ?: 0.0
+                                val sOpenUnrealized = sStats?.optDouble("open_unrealized_pnl", shadowPnl) ?: shadowPnl
+                                val sNetTotal = sStats?.optDouble("net_total_pnl", sRealized + sOpenUnrealized) ?: (sRealized + sOpenUnrealized)
+                                val sClosedCnt = sStats?.optInt("closed_count", closedShadowList.size) ?: closedShadowList.size
                                 Text("📊 VCP Strategy Edge (Shadow)", fontWeight = FontWeight.Bold, fontSize = 15.5.sp)
                                 Spacer(modifier = Modifier.height(10.dp))
+                                DetailRow("Shadow Realized P&L ($sClosedCnt closed)", "${if (sRealized >= 0) "+" else ""}₹${fmtIn(sRealized)}")
+                                DetailRow("Shadow Open Unrealized P&L", "${if (sOpenUnrealized >= 0) "+" else ""}₹${fmtIn(sOpenUnrealized)}")
+                                DetailRow("Shadow Net Total P&L", "${if (sNetTotal >= 0) "+" else ""}₹${fmtIn(sNetTotal)}")
+                                HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
                                 DetailRow("Win Rate (Triggered)", "${sStats?.optDouble("win_rate", winRate) ?: winRate}% (${sStats?.optInt("win_count", 0) ?: 0}W / ${sStats?.optInt("loss_count", 0) ?: 0}L)")
                                 DetailRow("Avg Yield / Setup", "${if (avgReturn >= 0) "+" else ""}${sStats?.optDouble("avg_return_pct", avgReturn) ?: avgReturn}%")
                                 DetailRow("Expectancy / Profit Factor", "${sStats?.optDouble("expectancy_r", 0.0) ?: 0.0}R · PF ${sStats?.optDouble("profit_factor", 0.0) ?: 0.0}")

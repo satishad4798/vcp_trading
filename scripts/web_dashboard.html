@@ -1160,11 +1160,14 @@
           : STATE.pfFilter === 'CLOSED' ? closed
           : STATE.pfFilter === 'ALL' ? shadowItems : openShadow;
 
+        const sClosedRealized = closed.reduce((a, b) => a + (b.pnl_amount || 0), 0);
+        const sNetTotal = sPnl + sClosedRealized;
         bodyHtml = `
           <div class="summary-card">
             <div><div class="metric-label">Shadow Invested (Open)</div><div class="metric-val">₹${fmtInt(sInv)}</div></div>
             <div><div class="metric-label">Current Value</div><div class="metric-val">₹${fmtInt(sCur)}</div></div>
-            <div><div class="metric-label">Automated Strategy P&amp;L (${openShadow.length} active)</div><div class="metric-val ${cls(sPnl)}">${sign(sPnl)}₹${fmtInt(sPnl)} (${sign(sPct)}${fmtNum(sPct)}%)</div></div>
+            <div><div class="metric-label">Open Shadow P&amp;L (${openShadow.length} active)</div><div class="metric-val ${cls(sPnl)}">${sign(sPnl)}₹${fmtInt(sPnl)} (${sign(sPct)}${fmtNum(sPct)}%)</div></div>
+            <div><div class="metric-label">Realized (Closed ${closed.length}) / Net Total</div><div class="metric-val ${cls(sNetTotal)}">${sign(sClosedRealized)}₹${fmtInt(sClosedRealized)} / Net ${sign(sNetTotal)}₹${fmtInt(sNetTotal)}</div></div>
           </div>
           <div class="chip-row" style="margin-bottom:12px;">
             <div class="chip ${STATE.pfFilter === 'OPEN' ? 'active' : ''}" onclick="STATE.pfFilter='OPEN';render()">Open (${openShadow.length})</div>
@@ -1302,6 +1305,9 @@
           <div class="card" style="margin-bottom:14px;">
             <div style="font-weight:700;font-size:15px;margin-bottom:8px;">📊 VCP Strategy Edge (Shadow)</div>
             <div class="summary-card" style="margin-bottom:0;border:none;padding:0;background:transparent;">
+              <div><div class="metric-label">Shadow Realized (${sStats.closed_count ?? closed.length} closed)</div><div class="metric-val ${cls(sStats.realized_pnl)}">${sign(sStats.realized_pnl)}₹${fmtNum(sStats.realized_pnl)}</div></div>
+              <div><div class="metric-label">Shadow Open Unrealized</div><div class="metric-val ${cls(sStats.open_unrealized_pnl)}">${sign(sStats.open_unrealized_pnl)}₹${fmtNum(sStats.open_unrealized_pnl)}</div></div>
+              <div><div class="metric-label">Shadow Net Total P&amp;L</div><div class="metric-val ${cls(sStats.net_total_pnl)}">${sign(sStats.net_total_pnl)}₹${fmtNum(sStats.net_total_pnl)}</div></div>
               <div><div class="metric-label">Win Rate (Triggered)</div><div class="metric-val">${sStats.win_rate ?? (summary.win_rate || 0)}% (${sStats.win_count || 0}W/${sStats.loss_count || 0}L)</div></div>
               <div><div class="metric-label">Avg Yield / Setup</div><div class="metric-val ${cls(sStats.avg_return_pct ?? summary.avg_return)}">${sign(sStats.avg_return_pct ?? summary.avg_return)}${sStats.avg_return_pct ?? (summary.avg_return || 0)}%</div></div>
               <div><div class="metric-label">Expectancy / PF</div><div class="metric-val">${sStats.expectancy_r || 0}R · PF ${sStats.profit_factor || 0}</div></div>
