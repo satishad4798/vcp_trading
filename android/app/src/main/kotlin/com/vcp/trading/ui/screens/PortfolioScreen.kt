@@ -74,6 +74,13 @@ fun PortfolioScreen(
     var isSyncingKite by remember { mutableStateOf(false) }
     var kitePrefill by remember { mutableStateOf<KiteOrderPrefill?>(null) }
     var showKiteLoginDialog by remember { mutableStateOf(false) }
+    val vcpPrefs = remember { context.getSharedPreferences("vcp_prefs", android.content.Context.MODE_PRIVATE) }
+    var dismissedAlerts by remember {
+        mutableStateOf(vcpPrefs.getStringSet("dismissed_real_alerts", emptySet())?.toSet() ?: emptySet())
+    }
+    var confirmingDismissAlert by remember { mutableStateOf<Triple<String, Int, Int>?>(null) }
+    var dismissMathInput by remember { mutableStateOf("") }
+    var dismissMathError by remember { mutableStateOf<String?>(null) }
 
     // Real Trades Data
     val realPortfolio = statusJson?.optJSONObject("real_portfolio")
@@ -637,7 +644,14 @@ fun PortfolioScreen(
                     }
 
                     // Exit / Trim Alerts & Capital Rotation Swap Advisor
-                    if (realAlerts.length() > 0 || swapSuggestions.length() > 0) {
+                    val scanDateKey = statusJson?.optJSONObject("portfolio")?.optString("run_date", "") ?: ""
+                    val visibleRealAlerts = (0 until realAlerts.length())
+                        .map { realAlerts.getJSONObject(it) }
+                        .filter { al ->
+                            val k = "$scanDateKey:${al.optString("symbol")}:${al.optString("type")}:${al.optString("message").hashCode()}"
+                            k !in dismissedAlerts
+                        }
+                    if (visibleRealAlerts.isNotEmpty() || swapSuggestions.length() > 0) {
                         item {
                             Card(
                                 modifier = Modifier
@@ -649,11 +663,34 @@ fun PortfolioScreen(
                                 )
                             ) {
                                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    if (realAlerts.length() > 0) {
+                                    if (visibleRealAlerts.isNotEmpty()) {
                                         Text("⚡ Action Required on Holdings", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFEB5757))
-                                        for (i in 0 until realAlerts.length()) {
-                                            val al = realAlerts.getJSONObject(i)
-                                            Text("• ${al.optString("symbol")}: ${al.optString("message")}", fontSize = 11.5.sp)
+                                        visibleRealAlerts.forEach { al ->
+                                            val k = "$scanDateKey:${al.optString("symbol")}:${al.optString("type")}:${al.optString("message").hashCode()}"
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.Top
+                                            ) {
+                                                Text(
+                                                    "• ${al.optString("symbol")}: ${al.optString("message")}",
+                                                    fontSize = 11.5.sp,
+                                                    modifier = Modifier.weight(1f).padding(end = 6.dp)
+                                                )
+                                                TextButton(
+                                                    onClick = {
+                                                        val a = (2..9).random()
+                                                        val b = (2..9).random()
+                                                        dismissMathInput = ""
+                                                        dismissMathError = null
+                                                        confirmingDismissAlert = Triple(k, a, b)
+                                                    },
+                                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                                                    modifier = Modifier.height(22.dp)
+                                                ) {
+                                                    Text("✕", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                }
+                                            }
                                         }
                                     }
                                     if (swapSuggestions.length() > 0) {
@@ -1293,6 +1330,51 @@ fun PortfolioScreen(
                             Text("Dismiss")
                         }
                     }
+                }
+            }
+        )
+    }
+
+    confirmingDismissAlert?.let { (alertKey, a, b) ->
+        AlertDialog(
+            onDismissRequest = { confirmingDismissAlert = null },
+            title = { Text("Confirm Dismiss Alert", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Solve this quick sum to confirm dismissing (prevents misclicks):")
+                    Text("What is $a + $b ?", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = MaterialTheme.colorScheme.primary)
+                    OutlinedTextField(
+                        value = dismissMathInput,
+                        onValueChange = {
+                            dismissMathInput = it
+                            dismissMathError = null
+                        },
+                        label = { Text("Enter sum") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (dismissMathError != null) {
+                        Text(dismissMathError!!, color = Color(0xFFEB5757), fontSize = 12.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    if (dismissMathInput.trim().toIntOrNull() == a + b) {
+                        val updated = dismissedAlerts + alertKey
+                        dismissedAlerts = updated
+                        vcpPrefs.edit().putStringSet("dismissed_real_alerts", updated).apply()
+                        confirmingDismissAlert = null
+                    } else {
+                        dismissMathError = "Incorrect sum — try again."
+                    }
+                }) {
+                    Text("Confirm Dismiss")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmingDismissAlert = null }) {
+                    Text("Cancel")
                 }
             }
         )

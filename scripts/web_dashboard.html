@@ -1217,7 +1217,10 @@
           }).join('')}
         `;
       } else if (pfMode === 'real') {
-        const alerts = DATA.real_alerts || [];
+        const dismissedSet = new Set(JSON.parse(localStorage.getItem('vcp_dismissed_alerts') || '[]'));
+        const scanKey = DATA.portfolio?.run_date || '';
+        const alertKey = (a) => `${scanKey}:${a.symbol || ''}:${a.type || ''}:${a.message || ''}`;
+        const alerts = (DATA.real_alerts || []).filter(a => !dismissedSet.has(alertKey(a)));
         const swaps = DATA.swap_suggestions || [];
         const news = DATA.real_news || [];
         const aiBrief = DATA.ai_brief || null;
@@ -1228,7 +1231,10 @@
           </div>` : '';
         const advisorHtml = (alerts.length || swaps.length) ? `
           <div class="card" style="margin-bottom:14px;border-color:var(--amber);">
-            ${alerts.length ? `<div style="font-weight:700;color:var(--red);font-size:13px;">⚡ Action Required on Holdings</div>${alerts.map(a => `<div style="font-size:12.5px;">• <b>${esc(a.symbol)}</b>: ${esc(a.message)}</div>`).join('')}` : ''}
+            ${alerts.length ? `<div style="font-weight:700;color:var(--red);font-size:13px;">⚡ Action Required on Holdings</div>${alerts.map(a => {
+              const k = alertKey(a);
+              return `<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;font-size:12.5px;margin-top:4px;"><span>• <b>${esc(a.symbol)}</b>: ${esc(a.message)}</span><button onclick='dismissRealAlertWithMath(${JSON.stringify(k)})' style="padding:1px 6px;font-size:11px;">✕</button></div>`;
+            }).join('')}` : ''}
             ${swaps.length ? `<div style="font-weight:700;color:var(--amber);font-size:13px;margin-top:6px;">⚖️ Capital Swap Suggestions</div>${swaps.map(sw => `<div style="font-size:12.5px;">• ${esc(sw.reason)}</div>`).join('')}` : ''}
           </div>` : '';
         const newsHtml = news.length ? `
@@ -1415,6 +1421,21 @@
         </div>
         ${bodyHtml}
       `;
+    }
+
+    function dismissRealAlertWithMath(key) {
+      const a = 2 + Math.floor(Math.random() * 8);
+      const b = 2 + Math.floor(Math.random() * 8);
+      const ans = window.prompt(`Confirm dismiss alert — what is ${a} + ${b}?`);
+      if (ans === null) return;
+      if (Number(ans.trim()) !== a + b) {
+        alert('Incorrect sum — alert not dismissed.');
+        return;
+      }
+      const list = JSON.parse(localStorage.getItem('vcp_dismissed_alerts') || '[]');
+      if (!list.includes(key)) list.push(key);
+      localStorage.setItem('vcp_dismissed_alerts', JSON.stringify(list.slice(-100)));
+      render();
     }
 
     function render() {

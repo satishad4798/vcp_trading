@@ -838,6 +838,25 @@ def get_status(data_dir: str) -> str:
             sym_vcp = sig_info.get("vcp_score") or 0
             sym_act = sig_info.get("action") or ""
             target_pct = t["target_pct"] if "target_pct" in t.keys() and t["target_pct"] is not None else None
+            try:
+                setup_d = json.loads(t["setup_json"] or "{}") if t["setup_json"] else {}
+                if not isinstance(setup_d, dict):
+                    setup_d = {}
+            except Exception:
+                setup_d = {}
+            cached_ema21 = float(setup_d.get("ema21") or 0.0)
+            cached_swing_low = float(setup_d.get("swing_low") or 0.0)
+            peak_px = max(float(t["max_price"] or 0.0), ltp, entry)
+            ai_t_row = conn.execute(
+                "SELECT target FROM deep_ai_reviews WHERE symbol=? ORDER BY review_date DESC LIMIT 1",
+                (sym,),
+            ).fetchone()
+            ai_target_px = float(ai_t_row["target"] or 0.0) if ai_t_row else 0.0
+
+            tech_trail = max(cached_ema21, cached_swing_low * 0.99) if (pnl_pct >= 10.0 and (cached_ema21 > 0 or cached_swing_low > 0)) else 0.0
+            peak_floor = round(peak_px * 0.92, 2) if pnl_pct >= 15.0 else 0.0
+            step5_floor = round(entry * 0.97, 2) if (pnl_pct >= 5.0 and stop_val and stop_val < entry * 0.97) else 0.0
+            best_trail = round(min(ltp * 0.98, max(tech_trail, peak_floor, step5_floor)), 2) if ltp > 0 else 0.0
 
             advice = ""
             advice_type = "HOLD"
@@ -850,11 +869,18 @@ def get_status(data_dir: str) -> str:
             elif target_pct is not None and float(target_pct) > 0 and pnl_pct >= float(target_pct):
                 advice = f"TARGET HIT: Up {pnl_pct:+.1f}% (target +{float(target_pct):.1f}%). Book profit or raise stop."
                 advice_type = "TRIM"
-            elif pnl_pct >= 20.0:
+            elif ai_target_px > entry and ltp >= ai_target_px:
+                advice = f"AI TARGET HIT: LTP ₹{ltp:,.2f} reached AI target ₹{ai_target_px:,.0f}. Book partial or trail stop."
+                advice_type = "TRIM"
+            elif pnl_pct >= 20.0 and (not stop_val or stop_val < entry):
                 advice = f"TRIM 50%: Up {pnl_pct:+.1f}% (+2R target hit). Raise stop to breakeven ₹{entry:,.2f}."
                 advice_type = "TRIM"
             elif pnl_pct >= 10.0 and stop_val and stop_val < entry:
                 advice = f"RAISE STOP: Up {pnl_pct:+.1f}% — trail stop to breakeven ₹{entry:,.2f}."
+                advice_type = "STOP_MOVE"
+            elif stop_val and pnl_pct >= 5.0 and best_trail >= stop_val * 1.05:
+                sl_gain_pct = (best_trail / stop_val - 1.0) * 100.0
+                advice = f"TRAIL PROFIT: Up {pnl_pct:+.1f}% — raise stop ₹{stop_val:,.2f} → ₹{best_trail:,.2f} (+{sl_gain_pct:.1f}% above current SL)."
                 advice_type = "STOP_MOVE"
 
             items.append({
@@ -1921,6 +1947,19 @@ def export_real_ai_prompt(data_dir: str, symbols_csv: str = "") -> str:
             days_held = int(r["holding_days"] or 0)
 
         vol_line = _compute_stock_volume_ma_context(df, ltp)
+        if df is not None and len(df) >= 20:
+            try:
+                cl_s = df["Close"].astype(float)
+                lo_s = df["Low"].astype(float)
+                ema21_c = round(float(cl_s.ewm(span=21, adjust=False).mean().iloc[-1]), 2)
+                swing_c = round(float(lo_s.tail(15).min()), 2)
+                sd = json.loads(r["setup_json"] or "{}") if r["setup_json"] else {}
+                if isinstance(sd, dict):
+                    sd["ema21"] = ema21_c
+                    sd["swing_low"] = swing_c
+                    conn.execute("UPDATE trades SET setup_json=? WHERE id=?", (json.dumps(sd), r["id"]))
+            except Exception:
+                pass
 
         news_rows = conn.execute(
             "SELECT title, pub_date FROM seen_news WHERE symbol=? ORDER BY first_seen DESC LIMIT 3",
@@ -1936,6 +1975,7 @@ def export_real_ai_prompt(data_dir: str, symbols_csv: str = "") -> str:
             + f"\n  Price & Volume Action: {vol_line}\n  Recent News: {news_str}"
         )
 
+    conn.commit()
     conn.close()
     holdings_text = "\n".join(holding_blocks)
     return f"""You are an expert Mark Minervini SEPA / Swing Trading Portfolio Manager reviewing active REAL-MONEY NSE holdings on {today}.
