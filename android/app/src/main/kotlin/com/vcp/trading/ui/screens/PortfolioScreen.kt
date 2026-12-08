@@ -270,11 +270,12 @@ fun PortfolioScreen(
         },
         floatingActionButton = {
             if (mode == "real") {
-                ExtendedFloatingActionButton(
+                FloatingActionButton(
                     onClick = { showAddRealDialog = true },
-                    icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-                    text = { Text("Add Real Trade") }
-                )
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = "Add Real Trade")
+                }
             }
         }
     ) { padding ->
@@ -285,137 +286,139 @@ fun PortfolioScreen(
         ) {
             if (mode == "shadow" && selectedTab == 0) {
                 // SHADOW BOOK TAB (Automated Strategy Engine - ₹1 Lakh / setup)
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (isDark) Color(0xFF1E2225) else Color(0xFFF1F3F5)
-                    )
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize()
                 ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column {
-                                Text(
-                                    "Shadow Invested (Open)",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    "₹${String.format("%,.0f", shadowInvested)}",
-                                    fontSize = 17.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text(
-                                    "Current Value",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    "₹${String.format("%,.0f", shadowCurrent)}",
-                                    fontSize = 17.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(10.dp))
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column {
-                                Text("Automated Strategy P&L", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text("Standard ₹1L / setup · ${openShadowList.size} active", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                            }
-                            val pnlPrefix = if (shadowPnl >= 0) "+" else ""
-                            val pnlTextColor = if (shadowPnl >= 0) greenColor else redColor
-                            Text(
-                                "$pnlPrefix₹${String.format("%,.0f", shadowPnl)}  $pnlPrefix${String.format("%.2f", shadowPnlPct)}%",
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = pnlTextColor
+                    item {
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (isDark) Color(0xFF1E2225) else Color(0xFFF1F3F5)
                             )
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column {
+                                        Text(
+                                            "Shadow Invested (Open)",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            "₹${String.format("%,.0f", shadowInvested)}",
+                                            fontSize = 17.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text(
+                                            "Current Value",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            "₹${String.format("%,.0f", shadowCurrent)}",
+                                            fontSize = 17.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(10.dp))
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                                Spacer(modifier = Modifier.height(8.dp))
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column {
+                                        Text("Automated Strategy P&L", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text("Standard ₹1L / setup · ${openShadowList.size} active", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                    }
+                                    val pnlPrefix = if (shadowPnl >= 0) "+" else ""
+                                    val pnlTextColor = if (shadowPnl >= 0) greenColor else redColor
+                                    Text(
+                                        "$pnlPrefix₹${String.format("%,.0f", shadowPnl)}  $pnlPrefix${String.format("%.2f", shadowPnlPct)}%",
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = pnlTextColor
+                                    )
+                                }
+                            }
                         }
                     }
-                }
 
-                // Shadow Book Filter Chips
-                LazyRow(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
                     item {
-                        FilterChip(
-                            selected = shadowFilter == "OPEN",
-                            onClick = { shadowFilter = "OPEN" },
-                            label = { Text("Open (${openShadowList.size})", fontSize = 12.sp) }
-                        )
+                        // Shadow Book Filter Chips
+                        LazyRow(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            item {
+                                FilterChip(
+                                    selected = shadowFilter == "OPEN",
+                                    onClick = { shadowFilter = "OPEN" },
+                                    label = { Text("Open (${openShadowList.size})", fontSize = 12.sp) }
+                                )
+                            }
+                            item {
+                                FilterChip(
+                                    selected = shadowFilter == "BUY_ZONE",
+                                    onClick = { shadowFilter = "BUY_ZONE" },
+                                    label = { Text("In Buy Zone (${inBuyZoneShadowList.size})", fontSize = 12.sp) }
+                                )
+                            }
+                            item {
+                                FilterChip(
+                                    selected = shadowFilter == "WINNING",
+                                    onClick = { shadowFilter = "WINNING" },
+                                    label = { Text("Winning (${winningShadowList.size})", fontSize = 12.sp) }
+                                )
+                            }
+                            item {
+                                FilterChip(
+                                    selected = shadowFilter == "CLOSED",
+                                    onClick = { shadowFilter = "CLOSED" },
+                                    label = { Text("Closed (${closedShadowList.size})", fontSize = 12.sp) }
+                                )
+                            }
+                            item {
+                                FilterChip(
+                                    selected = shadowFilter == "ALL",
+                                    onClick = { shadowFilter = "ALL" },
+                                    label = { Text("All (${shadowList.size})", fontSize = 12.sp) }
+                                )
+                            }
+                        }
                     }
-                    item {
-                        FilterChip(
-                            selected = shadowFilter == "BUY_ZONE",
-                            onClick = { shadowFilter = "BUY_ZONE" },
-                            label = { Text("In Buy Zone (${inBuyZoneShadowList.size})", fontSize = 12.sp) }
-                        )
-                    }
-                    item {
-                        FilterChip(
-                            selected = shadowFilter == "WINNING",
-                            onClick = { shadowFilter = "WINNING" },
-                            label = { Text("Winning (${winningShadowList.size})", fontSize = 12.sp) }
-                        )
-                    }
-                    item {
-                        FilterChip(
-                            selected = shadowFilter == "CLOSED",
-                            onClick = { shadowFilter = "CLOSED" },
-                            label = { Text("Closed (${closedShadowList.size})", fontSize = 12.sp) }
-                        )
-                    }
-                    item {
-                        FilterChip(
-                            selected = shadowFilter == "ALL",
-                            onClick = { shadowFilter = "ALL" },
-                            label = { Text("All (${shadowList.size})", fontSize = 12.sp) }
-                        )
-                    }
-                }
 
-                // Shadow Holdings List
-                if (displayedShadowList.isEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                            .padding(24.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            "No setups found under '$shadowFilter' filter.",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                    ) {
+                    if (displayedShadowList.isEmpty()) {
+                        item {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(24.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    "No setups found under '$shadowFilter' filter.",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    } else {
                         items(displayedShadowList) { item ->
                             val sym = item.optString("symbol")
                             ShadowHoldingItemRow(
@@ -435,231 +438,237 @@ fun PortfolioScreen(
 
             } else if (mode == "real") {
                 // REAL TRADES TAB (User's actual broker money)
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (isDark) Color(0xFF1E2225) else Color(0xFFF1F3F5)
-                    )
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = 76.dp)
                 ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column {
-                                Text(
-                                    "Real Invested",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    "₹${String.format("%,.2f", realInvested)}",
-                                    fontSize = 17.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text(
-                                    "Current Value",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    "₹${String.format("%,.2f", realCurrent)}",
-                                    fontSize = 17.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(10.dp))
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column {
-                                Text("Realized / Open P&L", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(
-                                    "Cap ₹${String.format("%,.0f", realCapital)} · ${String.format("%.0f", realDeployedPct)}% deployed · Free ₹${String.format("%,.0f", realAvailCash)}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (realDeployedPct >= 85.0) Color(0xFFFAB219) else MaterialTheme.colorScheme.primary
-                                )
-                            }
-                            val pnlPrefix = if (realPnl >= 0) "+" else ""
-                            val pnlTextColor = if (realPnl >= 0) greenColor else redColor
-                            Text(
-                                "$pnlPrefix₹${String.format("%,.2f", realPnl)}  $pnlPrefix${String.format("%.2f", realPnlPct)}%",
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = pnlTextColor
+                    item {
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (isDark) Color(0xFF1E2225) else Color(0xFFF1F3F5)
                             )
-                        }
-
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            OutlinedButton(
-                                onClick = {
-                                    if (!KiteConnectService.isSessionValidToday(context) && !KiteConnectService.hasAutoLoginCredentials(context)) {
-                                        if (KiteConnectService.getApiKey(context).isBlank()) {
-                                            Toast.makeText(context, "Set Kite API Key in Settings first.", Toast.LENGTH_LONG).show()
-                                        } else {
-                                            showKiteLoginDialog = true
+                            Column(modifier = Modifier.padding(14.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column {
+                                        Text(
+                                            "Real Invested",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            "₹${String.format("%,.2f", realInvested)}",
+                                            fontSize = 17.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text(
+                                            "Current Value",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            "₹${String.format("%,.2f", realCurrent)}",
+                                            fontSize = 17.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(10.dp))
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                                Spacer(modifier = Modifier.height(8.dp))
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column {
+                                        Text("Realized / Open P&L", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(
+                                            "Cap ₹${String.format("%,.0f", realCapital)} · ${String.format("%.0f", realDeployedPct)}% deployed · Free ₹${String.format("%,.0f", realAvailCash)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (realDeployedPct >= 85.0) Color(0xFFFAB219) else MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                    val pnlPrefix = if (realPnl >= 0) "+" else ""
+                                    val pnlTextColor = if (realPnl >= 0) greenColor else redColor
+                                    Text(
+                                        "$pnlPrefix₹${String.format("%,.2f", realPnl)}  $pnlPrefix${String.format("%.2f", realPnlPct)}%",
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = pnlTextColor
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            if (!KiteConnectService.isSessionValidToday(context) && !KiteConnectService.hasAutoLoginCredentials(context)) {
+                                                if (KiteConnectService.getApiKey(context).isBlank()) {
+                                                    Toast.makeText(context, "Set Kite API Key in Settings first.", Toast.LENGTH_LONG).show()
+                                                } else {
+                                                    showKiteLoginDialog = true
+                                                }
+                                            } else if (!isSyncingKite) {
+                                                isSyncingKite = true
+                                                scope.launch {
+                                                    val res = KiteConnectService.syncHoldingsToDb(context)
+                                                    isSyncingKite = false
+                                                    res.onSuccess { js ->
+                                                        val addCnt = js.optJSONArray("added")?.length() ?: 0
+                                                        val updCnt = js.optJSONArray("updated")?.length() ?: 0
+                                                        val tot = js.optInt("total_kite", 0)
+                                                        Toast.makeText(context, "Kite synced: $tot holdings (+$addCnt new, $updCnt updated)", Toast.LENGTH_LONG).show()
+                                                        onRefresh()
+                                                    }.onFailure { err ->
+                                                        Toast.makeText(context, err.message ?: "Kite sync failed", Toast.LENGTH_LONG).show()
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        enabled = !isSyncingKite,
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        modifier = Modifier.height(32.dp)
+                                    ) {
+                                        Text(if (isSyncingKite) "Syncing…" else "↻ Sync Kite", fontSize = 11.5.sp)
+                                    }
+                                    if (realHoldings.length() > 0) {
+                                        Button(
+                                            onClick = {
+                                                if (!isRunningRealAi) {
+                                                    isRunningRealAi = true
+                                                    bridge.realHoldingsAiReview("") { isRunningRealAi = false }
+                                                }
+                                            },
+                                            enabled = !isRunningRealAi,
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                            modifier = Modifier.weight(1f).height(32.dp)
+                                        ) {
+                                            if (isRunningRealAi) {
+                                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                            }
+                                            Text(if (isRunningRealAi) "Analyzing..." else "✨ AI Review", fontSize = 11.5.sp, maxLines = 1)
                                         }
-                                    } else if (!isSyncingKite) {
-                                        isSyncingKite = true
-                                        scope.launch {
-                                            val res = KiteConnectService.syncHoldingsToDb(context)
-                                            isSyncingKite = false
-                                            res.onSuccess { js ->
-                                                val addCnt = js.optJSONArray("added")?.length() ?: 0
-                                                val updCnt = js.optJSONArray("updated")?.length() ?: 0
-                                                val tot = js.optInt("total_kite", 0)
-                                                Toast.makeText(context, "Kite synced: $tot holdings (+$addCnt new, $updCnt updated)", Toast.LENGTH_LONG).show()
-                                                onRefresh()
-                                            }.onFailure { err ->
-                                                Toast.makeText(context, err.message ?: "Kite sync failed", Toast.LENGTH_LONG).show()
+                                        OutlinedButton(
+                                            onClick = { bridge.exportRealPromptAndShare("") },
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                            modifier = Modifier.height(32.dp)
+                                        ) {
+                                            Text("Prompt", fontSize = 11.5.sp)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Exit / Trim Alerts & Capital Rotation Swap Advisor
+                    if (realAlerts.length() > 0 || swapSuggestions.length() > 0) {
+                        item {
+                            Card(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 4.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = if (isDark) Color(0xFF282012) else Color(0xFFFFF8E1)
+                                )
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    if (realAlerts.length() > 0) {
+                                        Text("⚡ Action Required on Holdings", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFEB5757))
+                                        for (i in 0 until realAlerts.length()) {
+                                            val al = realAlerts.getJSONObject(i)
+                                            Text("• ${al.optString("symbol")}: ${al.optString("message")}", fontSize = 11.5.sp)
+                                        }
+                                    }
+                                    if (swapSuggestions.length() > 0) {
+                                        Text("⚖️ Capital Swap Suggestions", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFAB219))
+                                        for (i in 0 until swapSuggestions.length()) {
+                                            val sw = swapSuggestions.getJSONObject(i)
+                                            val closeSym = sw.optString("close_symbol")
+                                            val closeTid = sw.optInt("close_trade_id", 0)
+                                            Text(sw.optString("reason", ""), fontSize = 11.5.sp)
+                                            val matchHolding = (0 until realHoldings.length())
+                                                .map { realHoldings.getJSONObject(it) }
+                                                .firstOrNull { it.optInt("id", -1) == closeTid }
+                                            if (matchHolding != null) {
+                                                OutlinedButton(
+                                                    onClick = { closingTrade = matchHolding },
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                                    modifier = Modifier.height(28.dp)
+                                                ) {
+                                                    Text("Close $closeSym", fontSize = 11.sp, color = redColor)
+                                                }
                                             }
                                         }
                                     }
-                                },
-                                enabled = !isSyncingKite,
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                modifier = Modifier.height(32.dp)
+                                }
+                            }
+                        }
+                    }
+
+                    // Today's Holding News Feed
+                    if (realNews.length() > 0) {
+                        item {
+                            Card(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 4.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = if (isDark) Color(0xFF17202A) else Color(0xFFEAF2F8)
+                                )
                             ) {
-                                Text(if (isSyncingKite) "Syncing…" else "↻ Sync Kite", fontSize = 11.5.sp)
-                            }
-                            if (realHoldings.length() > 0) {
-                                Button(
-                                    onClick = {
-                                        if (!isRunningRealAi) {
-                                            isRunningRealAi = true
-                                            bridge.realHoldingsAiReview("") { isRunningRealAi = false }
-                                        }
-                                    },
-                                    enabled = !isRunningRealAi,
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                    modifier = Modifier.weight(1f).height(32.dp)
-                                ) {
-                                    if (isRunningRealAi) {
-                                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                    }
-                                    Text(if (isRunningRealAi) "Analyzing..." else "✨ AI Review", fontSize = 11.5.sp, maxLines = 1)
-                                }
-                                OutlinedButton(
-                                    onClick = { bridge.exportRealPromptAndShare("") },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                    modifier = Modifier.height(32.dp)
-                                ) {
-                                    Text("Prompt", fontSize = 11.5.sp)
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Exit / Trim Alerts & Capital Rotation Swap Advisor
-                if (realAlerts.length() > 0 || swapSuggestions.length() > 0) {
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 4.dp),
-                        shape = RoundedCornerShape(10.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = if (isDark) Color(0xFF282012) else Color(0xFFFFF8E1)
-                        )
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            if (realAlerts.length() > 0) {
-                                Text("⚡ Action Required on Holdings", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFEB5757))
-                                for (i in 0 until realAlerts.length()) {
-                                    val al = realAlerts.getJSONObject(i)
-                                    Text("• ${al.optString("symbol")}: ${al.optString("message")}", fontSize = 11.5.sp)
-                                }
-                            }
-                            if (swapSuggestions.length() > 0) {
-                                Text("⚖️ Capital Swap Suggestions", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFAB219))
-                                for (i in 0 until swapSuggestions.length()) {
-                                    val sw = swapSuggestions.getJSONObject(i)
-                                    val closeSym = sw.optString("close_symbol")
-                                    val closeTid = sw.optInt("close_trade_id", 0)
-                                    Text(sw.optString("reason", ""), fontSize = 11.5.sp)
-                                    val matchHolding = (0 until realHoldings.length())
-                                        .map { realHoldings.getJSONObject(it) }
-                                        .firstOrNull { it.optInt("id", -1) == closeTid }
-                                    if (matchHolding != null) {
-                                        OutlinedButton(
-                                            onClick = { closingTrade = matchHolding },
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                                            modifier = Modifier.height(28.dp)
-                                        ) {
-                                            Text("Close $closeSym", fontSize = 11.sp, color = redColor)
-                                        }
+                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text("📰 Breaking News on Holdings (Today)", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                    for (i in 0 until minOf(4, realNews.length())) {
+                                        val nw = realNews.getJSONObject(i)
+                                        val hi = nw.optInt("is_high_impact", 0) == 1
+                                        Text(
+                                            "${if (hi) "🚨 " else "• "}${nw.optString("symbol")}: ${nw.optString("title").substringBeforeLast(" - ")} (${nw.optString("pub_date")})",
+                                            fontSize = 11.sp
+                                        )
                                     }
                                 }
                             }
                         }
                     }
-                }
 
-                // Today's Holding News Feed
-                if (realNews.length() > 0) {
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 4.dp),
-                        shape = RoundedCornerShape(10.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = if (isDark) Color(0xFF17202A) else Color(0xFFEAF2F8)
-                        )
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("📰 Breaking News on Holdings (Today)", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                            for (i in 0 until minOf(4, realNews.length())) {
-                                val nw = realNews.getJSONObject(i)
-                                val hi = nw.optInt("is_high_impact", 0) == 1
+                    if (realHoldings.length() == 0) {
+                        item {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(24.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
                                 Text(
-                                    "${if (hi) "🚨 " else "• "}${nw.optString("symbol")}: ${nw.optString("title").substringBeforeLast(" - ")} (${nw.optString("pub_date")})",
-                                    fontSize = 11.sp
+                                    "No real trades logged yet.\nTap '+' below or '↻ Sync Kite' above to import holdings.",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
                                 )
                             }
                         }
-                    }
-                }
-
-                if (realHoldings.length() == 0) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                            .padding(24.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            "No real trades logged yet.\nTap '+ Add Real Trade' below or tap any setup in Trade Plan or Shadow Book to log.",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                        )
-                    }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                    ) {
+                    } else {
                         items((0 until realHoldings.length()).map { realHoldings.getJSONObject(it) }) { item ->
                             HoldingItemRow(item = item, isDark = isDark) {
                                 selectedHolding = item
