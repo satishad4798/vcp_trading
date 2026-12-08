@@ -324,8 +324,9 @@ fun TradePlanScreen(
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    if (mode == "actionable" && (aiMarketBrief.isNotBlank() || aiPortfolioAdvice.isNotBlank())) {
+                    if (mode == "actionable" && aiMarketBrief.isNotBlank()) {
                         item {
+                            val isStaleBrief = aiBriefDate.isNotBlank() && runDate.isNotBlank() && aiBriefDate != runDate
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(10.dp),
@@ -335,26 +336,16 @@ fun TradePlanScreen(
                             ) {
                                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(
-                                        "✨ AI Earnings & Market Brief${if (aiBriefDate.isNotBlank()) " ($aiBriefDate)" else ""}",
+                                        "✨ AI Earnings & Market Brief${if (aiBriefDate.isNotBlank()) " ($aiBriefDate${if (isStaleBrief) " · tap Gemini AI to refresh" else ""})" else ""}",
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.primary
                                     )
-                                    if (aiMarketBrief.isNotBlank()) {
-                                        Text(
-                                            aiMarketBrief,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                    }
-                                    if (aiPortfolioAdvice.isNotBlank()) {
-                                        Text(
-                                            "💼 Holdings Advice: $aiPortfolioAdvice",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            fontWeight = FontWeight.Medium,
-                                            color = if (isDark) Color(0xFF00C087) else Color(0xFF2E7D32)
-                                        )
-                                    }
+                                    Text(
+                                        aiMarketBrief,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
                                 }
                             }
                         }

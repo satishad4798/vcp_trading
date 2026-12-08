@@ -324,8 +324,8 @@ fun MainAppScaffold(
                 NavigationBarItem(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
-                    icon = { Icon(Icons.Filled.AccountBalanceWallet, contentDescription = "Real") },
-                    label = { Text("Real", maxLines = 1, softWrap = false, fontSize = 11.sp) }
+                    icon = { Icon(Icons.Filled.AccountBalanceWallet, contentDescription = "Portfolio") },
+                    label = { Text("Portfolio", maxLines = 1, softWrap = false, fontSize = 11.sp) }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 2,

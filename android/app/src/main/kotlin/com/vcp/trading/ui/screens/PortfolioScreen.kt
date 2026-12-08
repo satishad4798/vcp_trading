@@ -502,7 +502,11 @@ fun PortfolioScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Column {
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(end = 8.dp)
+                                    ) {
                                         Text("Realized / Open P&L", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         Text(
                                             "Cap ₹${fmtIn(realCapital, 0)} · ${String.format("%.0f", realDeployedPct)}% deployed · Free ₹${fmtIn(realAvailCash, 0)}",
@@ -512,12 +516,24 @@ fun PortfolioScreen(
                                     }
                                     val pnlPrefix = if (realPnl >= 0) "+" else ""
                                     val pnlTextColor = if (realPnl >= 0) greenColor else redColor
-                                    Text(
-                                        "$pnlPrefix₹${fmtIn(realPnl)}  $pnlPrefix${String.format("%.2f", realPnlPct)}%",
-                                        fontSize = 16.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = pnlTextColor
-                                    )
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text(
+                                            "$pnlPrefix₹${fmtIn(realPnl)}",
+                                            fontSize = 15.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            color = pnlTextColor
+                                        )
+                                        Text(
+                                            "$pnlPrefix${String.format("%.2f", realPnlPct)}%",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            color = pnlTextColor
+                                        )
+                                    }
                                 }
 
                                 Spacer(modifier = Modifier.height(10.dp))
@@ -583,6 +599,38 @@ fun PortfolioScreen(
                                             Text("Prompt", fontSize = 11.5.sp)
                                         }
                                     }
+                                }
+                            }
+                        }
+                    }
+
+                    // AI Holdings Advice + Exit / Trim Alerts & Capital Rotation Swap Advisor
+                    val aiBriefObj = statusJson?.optJSONObject("ai_brief")
+                    val aiPortfolioAdvice = aiBriefObj?.optString("portfolio_advice", "")?.takeIf { it != "null" && it.isNotBlank() } ?: ""
+                    val aiBriefDate = aiBriefObj?.optString("review_date", "")?.takeIf { it != "null" } ?: ""
+                    if (aiPortfolioAdvice.isNotBlank()) {
+                        item {
+                            Card(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 4.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = if (isDark) Color(0xFF141E2B) else Color(0xFFEAF2FD)
+                                )
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        "💼 AI Holdings Advice${if (aiBriefDate.isNotBlank()) " ($aiBriefDate)" else ""}",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isDark) Color(0xFF00C087) else Color(0xFF2E7D32)
+                                    )
+                                    Text(
+                                        aiPortfolioAdvice,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
                                 }
                             }
                         }

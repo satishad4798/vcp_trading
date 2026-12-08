@@ -323,7 +323,7 @@
 
   <nav class="main-nav">
     <button class="nav-btn active" data-page="actionable" onclick="setPage('actionable')">Actionable Plan</button>
-    <button class="nav-btn" data-page="real" onclick="setPage('real')">Real Trades</button>
+    <button class="nav-btn" data-page="real" onclick="setPage('real')">Portfolio</button>
     <button class="nav-btn" data-page="shadow" onclick="setPage('shadow')">Shadow Book</button>
     <button class="nav-btn" data-page="watchlist" onclick="setPage('watchlist')">Watchlist</button>
     <button class="nav-btn" data-page="orders" onclick="setPage('orders')">Orders &amp; History</button>
@@ -1030,11 +1030,12 @@
       else if (STATE.tpSort === 'STOP') list.sort((a, b) => (a.stop_pct || 99) - (b.stop_pct || 99));
       else list.sort((a, b) => (b.rank_score || 0) - (a.rank_score || 0));
 
-      const aiBriefBanner = (mode === 'actionable' && aiBrief && (aiBrief.market_brief || aiBrief.portfolio_advice)) ? `
+      const runDate = DATA.portfolio?.run_date || '';
+      const isStaleBrief = Boolean(aiBrief?.review_date && runDate && aiBrief.review_date !== runDate);
+      const aiBriefBanner = (mode === 'actionable' && aiBrief && aiBrief.market_brief) ? `
         <div class="card" style="margin-bottom:14px;border-color:var(--primary);">
-          <div style="font-weight:700;color:var(--primary);font-size:13px;">✨ AI Earnings &amp; Market Brief${aiBrief.review_date ? ` (${esc(aiBrief.review_date)})` : ''}</div>
-          ${aiBrief.market_brief ? `<div style="font-size:12.5px;white-space:pre-line;">${esc(aiBrief.market_brief)}</div>` : ''}
-          ${aiBrief.portfolio_advice ? `<div style="font-size:12.5px;color:var(--green);font-weight:600;white-space:pre-line;">💼 Holdings Advice: ${esc(aiBrief.portfolio_advice)}</div>` : ''}
+          <div style="font-weight:700;color:var(--primary);font-size:13px;">✨ AI Earnings &amp; Market Brief${aiBrief.review_date ? ` (${esc(aiBrief.review_date)}${isStaleBrief ? ' · tap Gemini AI on mobile to refresh' : ''})` : ''}</div>
+          <div style="font-size:12.5px;white-space:pre-line;">${esc(aiBrief.market_brief)}</div>
         </div>` : '';
 
       const swapBanner = (mode === 'actionable' && swaps.length) ? `
@@ -1219,6 +1220,12 @@
         const alerts = DATA.real_alerts || [];
         const swaps = DATA.swap_suggestions || [];
         const news = DATA.real_news || [];
+        const aiBrief = DATA.ai_brief || null;
+        const adviceHtml = (aiBrief && aiBrief.portfolio_advice) ? `
+          <div class="card" style="margin-bottom:14px;border-color:var(--primary);">
+            <div style="font-weight:700;color:var(--green);font-size:13px;">💼 AI Holdings Advice${aiBrief.review_date ? ` (${esc(aiBrief.review_date)})` : ''}</div>
+            <div style="font-size:12.5px;white-space:pre-line;">${esc(aiBrief.portfolio_advice)}</div>
+          </div>` : '';
         const advisorHtml = (alerts.length || swaps.length) ? `
           <div class="card" style="margin-bottom:14px;border-color:var(--amber);">
             ${alerts.length ? `<div style="font-weight:700;color:var(--red);font-size:13px;">⚡ Action Required on Holdings</div>${alerts.map(a => `<div style="font-size:12.5px;">• <b>${esc(a.symbol)}</b>: ${esc(a.message)}</div>`).join('')}` : ''}
@@ -1235,6 +1242,7 @@
             <div><div class="metric-label">Current Value (Free ₹${fmtInt(realPort.available_cash || 0)})</div><div class="metric-val">₹${fmtNum(realPort.total_current)}</div></div>
             <div><div class="metric-label">Real P&amp;L</div><div class="metric-val ${cls(realPort.total_pnl)}">${sign(realPort.total_pnl)}₹${fmtNum(realPort.total_pnl)} (${sign(realPort.total_pnl_pct)}${fmtNum(realPort.total_pnl_pct)}%)</div></div>
           </div>
+          ${adviceHtml}
           ${advisorHtml}
           ${newsHtml}
           ${realHoldings.length ? realHoldings.map(h => `
