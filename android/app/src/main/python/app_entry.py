@@ -624,6 +624,136 @@ def compute_shadow_tracker(conn, lookback_days: int = 60, data_root: Path | None
         return {"summary": {"error": str(e)}, "items": []}
 
 
+def _compute_strategy_analytics(
+    conn,
+    real_summary: dict,
+    executed_trades: list[dict],
+    tracker_data: dict,
+    latest_by_sym: dict,
+) -> dict:
+    """Compute post-close Real performance & VCP Strategy edge breakdowns (by VCP score & regime)."""
+    closed_real = [t for t in executed_trades if (t.get("account") or "MOCK") == "REAL"]
+    partial_row = conn.execute(
+        "SELECT COALESCE(SUM(realized_pnl), 0.0) FROM trades WHERE account='REAL' AND status='OPEN'"
+    ).fetchone()
+    partial_realized = float(partial_row[0] or 0.0) if partial_row else 0.0
+    closed_realized = sum(float(t.get("realized_pnl") or 0.0) for t in closed_real)
+    total_realized = round(closed_realized + partial_realized, 2)
+    open_unrealized = round(float(real_summary.get("total_pnl") or 0.0), 2)
+    net_total_pnl = round(total_realized + open_unrealized, 2)
+
+    r_wins = [t for t in closed_real if float(t.get("realized_pnl") or 0.0) > 0]
+    r_losses = [t for t in closed_real if float(t.get("realized_pnl") or 0.0) <= 0]
+    gross_win = sum(float(t.get("realized_pnl") or 0.0) for t in r_wins)
+    gross_loss = abs(sum(float(t.get("realized_pnl") or 0.0) for t in r_losses))
+    r_vals = [float(t["r_multiple"]) for t in closed_real if t.get("r_multiple") is not None]
+    r_days = [int(t["holding_days"]) for t in closed_real if t.get("holding_days") is not None]
+
+    best_real = max(closed_real, key=lambda x: float(x.get("realized_pnl") or 0.0), default=None)
+    worst_real = min(closed_real, key=lambda x: float(x.get("realized_pnl") or 0.0), default=None)
+
+    real_stats = {
+        "closed_count": len(closed_real),
+        "win_count": len(r_wins),
+        "loss_count": len(r_losses),
+        "win_rate": round(len(r_wins) / len(closed_real) * 100.0, 1) if closed_real else 0.0,
+        "realized_pnl": total_realized,
+        "partial_realized_pnl": round(partial_realized, 2),
+        "open_unrealized_pnl": open_unrealized,
+        "net_total_pnl": net_total_pnl,
+        "avg_win": round(gross_win / len(r_wins), 2) if r_wins else 0.0,
+        "avg_loss": round(-gross_loss / len(r_losses), 2) if r_losses else 0.0,
+        "profit_factor": round(gross_win / gross_loss, 2) if gross_loss > 0 else (99.0 if gross_win > 0 else 0.0),
+        "avg_r": round(sum(r_vals) / len(r_vals), 2) if r_vals else 0.0,
+        "avg_hold_days": round(sum(r_days) / len(r_days), 1) if r_days else 0.0,
+        "best_trade": {
+            "symbol": best_real["symbol"],
+            "pnl": round(float(best_real.get("realized_pnl") or 0.0), 2),
+            "r": best_real.get("r_multiple"),
+        } if best_real else None,
+        "worst_trade": {
+            "symbol": worst_real["symbol"],
+            "pnl": round(float(worst_real.get("realized_pnl") or 0.0), 2),
+            "r": worst_real.get("r_multiple"),
+        } if worst_real else None,
+        "closed_trades": [
+            {
+                "id": t["id"],
+                "symbol": t["symbol"],
+                "entry_date": t["entry_date"],
+                "exit_date": t["exit_date"],
+                "entry_price": t["entry_price"],
+                "exit_price": t["avg_exit_price"],
+                "realized_pnl": t["realized_pnl"],
+                "r_multiple": t["r_multiple"],
+                "holding_days": t["holding_days"],
+                "exit_reason": t["exit_reason"],
+            }
+            for t in closed_real[:30]
+        ],
+    }
+
+    # Shadow VCP Strategy Analytics
+    s_items = tracker_data.get("items", [])
+    triggered = [x for x in s_items if x.get("status") != "PENDING"]
+    s_wins = [x for x in triggered if float(x.get("current_pnl_pct") or 0.0) > 0]
+    s_losses = [x for x in triggered if float(x.get("current_pnl_pct") or 0.0) <= 0]
+    s_gross_win = sum(float(x.get("pnl_amount") or 0.0) for x in s_wins)
+    s_gross_loss = abs(sum(float(x.get("pnl_amount") or 0.0) for x in s_losses))
+    s_rs = [float(x.get("current_r") or 0.0) for x in triggered]
+    s_rets = [float(x.get("current_pnl_pct") or 0.0) for x in triggered]
+
+    by_vcp: dict[int, list[dict]] = {}
+    by_reg: dict[str, list[dict]] = {}
+    for x in triggered:
+        vscore = int(x.get("vcp_score") or latest_by_sym.get(x["symbol"], {}).get("vcp_score") or 0)
+        if vscore > 0:
+            by_vcp.setdefault(vscore, []).append(x)
+        reg = str(x.get("market_state") or latest_by_sym.get(x["symbol"], {}).get("market_state") or "UNKNOWN").upper()
+        by_reg.setdefault(reg, []).append(x)
+
+    def _bucket_stats(rows: list[dict]) -> dict:
+        w = sum(1 for r in rows if float(r.get("current_pnl_pct") or 0.0) > 0)
+        avg_ret = sum(float(r.get("current_pnl_pct") or 0.0) for r in rows) / len(rows) if rows else 0.0
+        avg_rb = sum(float(r.get("current_r") or 0.0) for r in rows) / len(rows) if rows else 0.0
+        return {
+            "count": len(rows),
+            "wins": w,
+            "win_rate": round(w / len(rows) * 100.0, 1) if rows else 0.0,
+            "avg_return_pct": round(avg_ret, 2),
+            "avg_r": round(avg_rb, 2),
+        }
+
+    best_sh = max(triggered, key=lambda x: float(x.get("current_pnl_pct") or 0.0), default=None)
+    worst_sh = min(triggered, key=lambda x: float(x.get("current_pnl_pct") or 0.0), default=None)
+
+    shadow_stats = {
+        "total_setups": len(s_items),
+        "triggered_count": len(triggered),
+        "pending_count": len(s_items) - len(triggered),
+        "win_count": len(s_wins),
+        "loss_count": len(s_losses),
+        "win_rate": round(len(s_wins) / len(triggered) * 100.0, 1) if triggered else 0.0,
+        "avg_return_pct": round(sum(s_rets) / len(s_rets), 2) if s_rets else 0.0,
+        "expectancy_r": round(sum(s_rs) / len(s_rs), 2) if s_rs else 0.0,
+        "profit_factor": round(s_gross_win / s_gross_loss, 2) if s_gross_loss > 0 else (99.0 if s_gross_win > 0 else 0.0),
+        "by_vcp_score": [{"vcp_score": k, **_bucket_stats(by_vcp[k])} for k in sorted(by_vcp.keys(), reverse=True)],
+        "by_regime": [{"regime": k, **_bucket_stats(by_reg[k])} for k in ["STRONG", "RECOVERING", "WEAK", "UNKNOWN"] if k in by_reg],
+        "best_setup": {
+            "symbol": best_sh["symbol"],
+            "pnl_pct": round(float(best_sh.get("current_pnl_pct") or 0.0), 2),
+            "r": round(float(best_sh.get("current_r") or 0.0), 2),
+        } if best_sh else None,
+        "worst_setup": {
+            "symbol": worst_sh["symbol"],
+            "pnl_pct": round(float(worst_sh.get("current_pnl_pct") or 0.0), 2),
+            "r": round(float(worst_sh.get("current_r") or 0.0), 2),
+        } if worst_sh else None,
+    }
+
+    return {"real": real_stats, "shadow": shadow_stats}
+
+
 def get_status(data_dir: str) -> str:
     """Return high-level summary of paper account (equity, open trades, holdings, orders, signals)."""
     root = setup_env(data_dir)
@@ -1113,6 +1243,7 @@ def get_status(data_dir: str) -> str:
         s["deep_ai"] = deep_ai_map.get(s["symbol"])
     for item in tracker_data.get("items", []):
         item["deep_ai"] = deep_ai_map.get(item["symbol"])
+    strategy_analytics = _compute_strategy_analytics(conn, real_summary, executed_trades, tracker_data, latest_by_sym)
     conn.close()
 
     return json.dumps({
@@ -1121,6 +1252,7 @@ def get_status(data_dir: str) -> str:
         "equity": dict(last_equity) if last_equity else None,
         "unread_notifications": unread_count,
         "notifications": notifications_list,
+        "strategy_analytics": strategy_analytics,
         "portfolio": {
             "total_invested": mock_summary["total_invested"],
             "total_current": mock_summary["total_current"],

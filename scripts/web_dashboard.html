@@ -1265,15 +1265,57 @@
             </div>`).join('') : `<div class="empty">No open Real Trades synced from Mobile. Log trades directly in the Android app.</div>`}
         `;
       } else {
+        const analytics = DATA.strategy_analytics || {};
+        const rStats = analytics.real || {};
+        const sStats = analytics.shadow || {};
+        const closedReal = rStats.closed_trades || [];
+        const byVcp = sStats.by_vcp_score || [];
+        const byReg = sStats.by_regime || [];
         bodyHtml = `
-          <div class="summary-card">
-            <div><div class="metric-label">Win Rate (60-day)</div><div class="metric-val">${summary.win_rate || 0}%</div></div>
-            <div><div class="metric-label">Avg Yield / Setup</div><div class="metric-val ${cls(summary.avg_return)}">${sign(summary.avg_return)}${summary.avg_return || 0}%</div></div>
-            <div><div class="metric-label">Total Setups Tracked</div><div class="metric-val">${shadowItems.length}</div></div>
-            <div><div class="metric-label">In Safe Buy Zone</div><div class="metric-val green">${buyZone.length}</div></div>
-            <div><div class="metric-label">Paper Cash Available</div><div class="metric-val">₹${fmtNum(mockPort.cash)}</div></div>
-            <div><div class="metric-label">Exposure Ratio</div><div class="metric-val">${mockPort.exposure_pct || 0}%</div></div>
+          <div class="card" style="margin-bottom:14px;">
+            <div style="font-weight:700;font-size:15px;margin-bottom:8px;">💼 Real Trades Performance (Post-Close)</div>
+            <div class="summary-card" style="margin-bottom:0;border:none;padding:0;background:transparent;">
+              <div><div class="metric-label">Total Realized P&amp;L</div><div class="metric-val ${cls(rStats.realized_pnl)}">${sign(rStats.realized_pnl)}₹${fmtNum(rStats.realized_pnl)}</div></div>
+              <div><div class="metric-label">Open Unrealized P&amp;L</div><div class="metric-val ${cls(rStats.open_unrealized_pnl)}">${sign(rStats.open_unrealized_pnl)}₹${fmtNum(rStats.open_unrealized_pnl)}</div></div>
+              <div><div class="metric-label">Net Total P&amp;L</div><div class="metric-val ${cls(rStats.net_total_pnl)}">${sign(rStats.net_total_pnl)}₹${fmtNum(rStats.net_total_pnl)}</div></div>
+              <div><div class="metric-label">Closed Trades</div><div class="metric-val">${rStats.closed_count || 0} (${rStats.win_count || 0}W / ${rStats.loss_count || 0}L)</div></div>
+              <div><div class="metric-label">Real Win Rate / PF</div><div class="metric-val">${rStats.win_rate || 0}% · PF ${rStats.profit_factor >= 99 ? '∞' : (rStats.profit_factor || 0)}</div></div>
+              <div><div class="metric-label">Avg R / Hold Days</div><div class="metric-val">${sign(rStats.avg_r)}${rStats.avg_r || 0}R · ${rStats.avg_hold_days || 0}d</div></div>
+            </div>
           </div>
+          ${closedReal.length ? `
+          <div class="card" style="margin-bottom:14px;">
+            <div style="font-weight:700;font-size:15px;margin-bottom:8px;">📜 Closed Real Trades (${closedReal.length})</div>
+            ${closedReal.map(ct => `
+              <div class="row-line" style="border-top:1px solid var(--border);padding:8px 0;">
+                <div>
+                  <b>${esc(ct.symbol)}</b> <span class="pill pill-blue">${esc(ct.exit_reason || 'CLOSED')}</span>
+                  <div class="muted">${esc(ct.entry_date)} → ${esc(ct.exit_date)} · ₹${fmtNum(ct.entry_price, 1)} → ₹${fmtNum(ct.exit_price, 1)}</div>
+                </div>
+                <div style="text-align:right;font-weight:700;" class="${cls(ct.realized_pnl)}">
+                  ${sign(ct.realized_pnl)}₹${fmtInt(ct.realized_pnl)}
+                  ${ct.r_multiple != null ? `<div class="muted">(${sign(ct.r_multiple)}${ct.r_multiple}R)</div>` : ''}
+                </div>
+              </div>
+            `).join('')}
+          </div>` : ''}
+          <div class="card" style="margin-bottom:14px;">
+            <div style="font-weight:700;font-size:15px;margin-bottom:8px;">📊 VCP Strategy Edge (Shadow)</div>
+            <div class="summary-card" style="margin-bottom:0;border:none;padding:0;background:transparent;">
+              <div><div class="metric-label">Win Rate (Triggered)</div><div class="metric-val">${sStats.win_rate ?? (summary.win_rate || 0)}% (${sStats.win_count || 0}W/${sStats.loss_count || 0}L)</div></div>
+              <div><div class="metric-label">Avg Yield / Setup</div><div class="metric-val ${cls(sStats.avg_return_pct ?? summary.avg_return)}">${sign(sStats.avg_return_pct ?? summary.avg_return)}${sStats.avg_return_pct ?? (summary.avg_return || 0)}%</div></div>
+              <div><div class="metric-label">Expectancy / PF</div><div class="metric-val">${sStats.expectancy_r || 0}R · PF ${sStats.profit_factor || 0}</div></div>
+              <div><div class="metric-label">Triggered / Pending</div><div class="metric-val">${sStats.triggered_count || 0} / ${sStats.pending_count || 0}</div></div>
+              <div><div class="metric-label">Paper Cash Available</div><div class="metric-val">₹${fmtNum(mockPort.cash)}</div></div>
+              <div><div class="metric-label">Exposure / Nifty 500</div><div class="metric-val">${mockPort.exposure_pct || 0}% · ${mockPort.bench_close || 0}</div></div>
+            </div>
+          </div>
+          ${(byVcp.length || byReg.length) ? `
+          <div class="card">
+            <div style="font-weight:700;font-size:15px;margin-bottom:8px;">🎯 Edge by VCP Score &amp; Regime</div>
+            ${byVcp.map(v => `<div class="row-line" style="padding:4px 0;"><span>VCP ${v.vcp_score}/5 (${v.count})</span><span class="${cls(v.avg_return_pct)}"><b>${v.win_rate}% win</b> · ${sign(v.avg_return_pct)}${v.avg_return_pct}%</span></div>`).join('')}
+            ${byReg.map(r => `<div class="row-line" style="padding:4px 0;"><span>${esc(r.regime)} (${r.count})</span><span class="${cls(r.avg_return_pct)}"><b>${r.win_rate}% win</b> · ${sign(r.avg_return_pct)}${r.avg_return_pct}%</span></div>`).join('')}
+          </div>` : ''}
         `;
       }
 

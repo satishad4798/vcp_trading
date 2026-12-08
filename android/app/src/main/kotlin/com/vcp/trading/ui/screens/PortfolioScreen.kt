@@ -682,32 +682,165 @@ fun PortfolioScreen(
                 }
 
             } else {
-                // Capital & Strategy Stats Tab
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
+                // Capital & Strategy Stats Tab (Real Post-Close + VCP Edge Breakdown)
+                val analytics = statusJson?.optJSONObject("strategy_analytics")
+                val rStats = analytics?.optJSONObject("real")
+                val sStats = analytics?.optJSONObject("shadow")
+                val closedRealArr = rStats?.optJSONArray("closed_trades") ?: JSONArray()
+                val byVcpArr = sStats?.optJSONArray("by_vcp_score") ?: JSONArray()
+                val byRegArr = sStats?.optJSONArray("by_regime") ?: JSONArray()
+
+                val realizedPnl = rStats?.optDouble("realized_pnl", 0.0) ?: 0.0
+                val openUnrealizedPnl = rStats?.optDouble("open_unrealized_pnl", realPnl) ?: realPnl
+                val netTotalPnl = rStats?.optDouble("net_total_pnl", realizedPnl + openUnrealizedPnl) ?: (realizedPnl + openUnrealizedPnl)
+                val rClosedCount = rStats?.optInt("closed_count", 0) ?: 0
+                val rWinCount = rStats?.optInt("win_count", 0) ?: 0
+                val rLossCount = rStats?.optInt("loss_count", 0) ?: 0
+                val rWinRate = rStats?.optDouble("win_rate", 0.0) ?: 0.0
+                val rPf = rStats?.optDouble("profit_factor", 0.0) ?: 0.0
+                val rAvgWin = rStats?.optDouble("avg_win", 0.0) ?: 0.0
+                val rAvgLoss = rStats?.optDouble("avg_loss", 0.0) ?: 0.0
+                val rAvgR = rStats?.optDouble("avg_r", 0.0) ?: 0.0
+                val rAvgDays = rStats?.optDouble("avg_hold_days", 0.0) ?: 0.0
+
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(14.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Text("Strategy & Benchmark Analytics", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                            Spacer(modifier = Modifier.height(10.dp))
-                            DetailRow("Win Rate (60-day)", "${winRate}%")
-                            DetailRow("Avg Yield / Setup", "${if (avgReturn >= 0) "+" else ""}${avgReturn}%")
-                            DetailRow("Total Setups Tracked", "${shadowList.size}")
-                            DetailRow("Setups in Safe Buy Zone", "${inBuyZoneShadowList.size}")
-                            DetailRow("Benchmark (Nifty 500)", "${mockPortfolio?.optDouble("bench_close", 0.0) ?: 0.0}")
+                    item {
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                Text("💼 Real Trades Performance (Post-Close)", fontWeight = FontWeight.Bold, fontSize = 15.5.sp)
+                                Spacer(modifier = Modifier.height(10.dp))
+                                DetailRow("Total Realized P&L (Closed + Partial)", "${if (realizedPnl >= 0) "+" else ""}₹${String.format("%,.2f", realizedPnl)}")
+                                DetailRow("Open Unrealized P&L", "${if (openUnrealizedPnl >= 0) "+" else ""}₹${String.format("%,.2f", openUnrealizedPnl)}")
+                                DetailRow("Net Total P&L", "${if (netTotalPnl >= 0) "+" else ""}₹${String.format("%,.2f", netTotalPnl)}")
+                                HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                                DetailRow("Closed Trades", "$rClosedCount (${rWinCount}W / ${rLossCount}L)")
+                                DetailRow("Real Win Rate", "${rWinRate}%")
+                                DetailRow("Profit Factor", if (rPf >= 99.0) "∞" else "$rPf")
+                                DetailRow("Avg Win / Avg Loss", "+₹${String.format("%,.0f", rAvgWin)} / ₹${String.format("%,.0f", rAvgLoss)}")
+                                DetailRow("Avg R-Multiple / Hold Days", "${if (rAvgR >= 0) "+" else ""}${rAvgR}R · ${rAvgDays}d")
+                                rStats?.optJSONObject("best_trade")?.let { bt ->
+                                    DetailRow("Best Closed Trade", "${bt.optString("symbol")} (+₹${String.format("%,.0f", bt.optDouble("pnl", 0.0))})")
+                                }
+                                rStats?.optJSONObject("worst_trade")?.let { wt ->
+                                    DetailRow("Worst Closed Trade", "${wt.optString("symbol")} (₹${String.format("%,.0f", wt.optDouble("pnl", 0.0))})")
+                                }
+                            }
                         }
                     }
 
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Text("Portfolio Liquidity", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                            Spacer(modifier = Modifier.height(10.dp))
-                            DetailRow("Available Paper Cash", "₹${String.format("%,.2f", cash)}")
-                            DetailRow("Real Trades Open", "${realHoldings.length()}")
-                            DetailRow("Exposure Ratio", "${exposurePct}%")
+                    if (closedRealArr.length() > 0) {
+                        item {
+                            Card(modifier = Modifier.fillMaxWidth()) {
+                                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text("📜 Closed Real Trades (${closedRealArr.length()})", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                    for (i in 0 until closedRealArr.length()) {
+                                        val ct = closedRealArr.getJSONObject(i)
+                                        val cpnl = ct.optDouble("realized_pnl", 0.0)
+                                        val cCol = if (cpnl >= 0) greenColor else redColor
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    "${ct.optString("symbol")} (${ct.optString("exit_reason", "CLOSED")})",
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    fontSize = 13.sp
+                                                )
+                                                Text(
+                                                    "${ct.optString("entry_date")} → ${ct.optString("exit_date")} · ₹${String.format("%,.1f", ct.optDouble("entry_price", 0.0))} → ₹${String.format("%,.1f", ct.optDouble("exit_price", 0.0))}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            Column(horizontalAlignment = Alignment.End) {
+                                                Text(
+                                                    "${if (cpnl >= 0) "+" else ""}₹${String.format("%,.0f", cpnl)}",
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 13.sp,
+                                                    color = cCol
+                                                )
+                                                if (!ct.isNull("r_multiple")) {
+                                                    val cr = ct.optDouble("r_multiple", 0.0)
+                                                    Text(
+                                                        "${if (cr >= 0) "+" else ""}${cr}R",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = cCol
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        if (i < closedRealArr.length() - 1) {
+                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    item {
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                Text("📊 VCP Strategy Edge (Shadow)", fontWeight = FontWeight.Bold, fontSize = 15.5.sp)
+                                Spacer(modifier = Modifier.height(10.dp))
+                                DetailRow("Win Rate (Triggered)", "${sStats?.optDouble("win_rate", winRate) ?: winRate}% (${sStats?.optInt("win_count", 0) ?: 0}W / ${sStats?.optInt("loss_count", 0) ?: 0}L)")
+                                DetailRow("Avg Yield / Setup", "${if (avgReturn >= 0) "+" else ""}${sStats?.optDouble("avg_return_pct", avgReturn) ?: avgReturn}%")
+                                DetailRow("Expectancy / Profit Factor", "${sStats?.optDouble("expectancy_r", 0.0) ?: 0.0}R · PF ${sStats?.optDouble("profit_factor", 0.0) ?: 0.0}")
+                                DetailRow("Triggered / Pending", "${sStats?.optInt("triggered_count", 0) ?: 0} triggered · ${sStats?.optInt("pending_count", 0) ?: 0} pending")
+                                DetailRow("Setups in Safe Buy Zone", "${inBuyZoneShadowList.size}")
+                                sStats?.optJSONObject("best_setup")?.let { bs ->
+                                    DetailRow("Best Setup", "${bs.optString("symbol")} (+${bs.optDouble("pnl_pct", 0.0)}%, +${bs.optDouble("r", 0.0)}R)")
+                                }
+                                sStats?.optJSONObject("worst_setup")?.let { ws ->
+                                    DetailRow("Worst Setup", "${ws.optString("symbol")} (${ws.optDouble("pnl_pct", 0.0)}%, ${ws.optDouble("r", 0.0)}R)")
+                                }
+                            }
+                        }
+                    }
+
+                    if (byVcpArr.length() > 0 || byRegArr.length() > 0) {
+                        item {
+                            Card(modifier = Modifier.fillMaxWidth()) {
+                                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text("🎯 Edge by VCP Score & Regime", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                    for (i in 0 until byVcpArr.length()) {
+                                        val row = byVcpArr.getJSONObject(i)
+                                        DetailRow(
+                                            "VCP ${row.optInt("vcp_score")}/5 (${row.optInt("count")})",
+                                            "${row.optDouble("win_rate")}% win · ${if (row.optDouble("avg_return_pct") >= 0) "+" else ""}${row.optDouble("avg_return_pct")}%"
+                                        )
+                                    }
+                                    if (byVcpArr.length() > 0 && byRegArr.length() > 0) {
+                                        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                                    }
+                                    for (i in 0 until byRegArr.length()) {
+                                        val row = byRegArr.getJSONObject(i)
+                                        DetailRow(
+                                            "${row.optString("regime")} (${row.optInt("count")})",
+                                            "${row.optDouble("win_rate")}% win · ${if (row.optDouble("avg_return_pct") >= 0) "+" else ""}${row.optDouble("avg_return_pct")}%"
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    item {
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                Text("Portfolio Liquidity & Benchmark", fontWeight = FontWeight.Bold, fontSize = 15.5.sp)
+                                Spacer(modifier = Modifier.height(10.dp))
+                                DetailRow("Available Paper Cash", "₹${String.format("%,.2f", cash)}")
+                                DetailRow("Real Trades Open", "${realHoldings.length()}")
+                                DetailRow("Exposure Ratio", "${exposurePct}%")
+                                DetailRow("Benchmark (Nifty 500)", "${mockPortfolio?.optDouble("bench_close", 0.0) ?: 0.0}")
+                            }
                         }
                     }
                 }
