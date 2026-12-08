@@ -1,5 +1,7 @@
 package com.vcp.trading.ui.screens
 
+import com.vcp.trading.ui.fmtIn
+
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.graphics.BitmapFactory
@@ -136,7 +138,7 @@ fun InteractiveChartDialog(
                         if (pivot > 0.0 || ltp > 0.0) {
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                "LTP: ₹${String.format("%,.2f", ltp)} · Pivot: ₹${String.format("%,.2f", pivot)} · Stop: ₹${String.format("%,.1f", stop)}",
+                                "LTP: ₹${fmtIn(ltp)} · Pivot: ₹${fmtIn(pivot)} · Stop: ₹${fmtIn(stop, 1)}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

@@ -1,5 +1,7 @@
 package com.vcp.trading.ui.screens
 
+import com.vcp.trading.ui.fmtIn
+
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -269,7 +271,7 @@ fun SettingsScreen(
                                 Python.getInstance().getModule("app_entry")
                                     .callAttr("set_real_capital", dataDir.absolutePath, cap)
                                 withContext(Dispatchers.Main) {
-                                    Toast.makeText(context, "Real capital set to ₹${String.format("%,.0f", cap)}", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, "Real capital set to ₹${fmtIn(cap, 0)}", Toast.LENGTH_SHORT).show()
                                 }
                             }
                         },

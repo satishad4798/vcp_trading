@@ -1,5 +1,7 @@
 package com.vcp.trading
 
+import com.vcp.trading.ui.fmtIn
+
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -242,7 +244,7 @@ fun MainAppScaffold(
                         )
                         Spacer(modifier = Modifier.width(5.dp))
                         Text(
-                            if (benchClose > 0) String.format("%,.2f", benchClose) else "23,949.35",
+                            if (benchClose > 0) fmtIn(benchClose) else "23,949.35",
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.Bold
                         )

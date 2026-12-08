@@ -1,5 +1,7 @@
 package com.vcp.trading.ui.screens
 
+import com.vcp.trading.ui.fmtIn
+
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -587,11 +589,11 @@ fun TradePlanScreen(
                             Text("VCP $sVcp/5 · RS ${sRs.toInt()} · TT $sTt", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
                         }
                         Text(
-                            "Close ₹${String.format("%,.2f", sClose)} · Pivot ₹${String.format("%,.2f", sPivot)} · Stop ₹${String.format("%,.1f", sStop)} ($sStopPct%)",
+                            "Close ₹${fmtIn(sClose)} · Pivot ₹${fmtIn(sPivot)} · Stop ₹${fmtIn(sStop, 1)} ($sStopPct%)",
                             style = MaterialTheme.typography.bodySmall
                         )
                         Text(
-                            "1% Risk Size: ${st.optInt("suggested_qty")} sh (Alloc ₹${String.format("%,.0f", st.optDouble("suggested_alloc"))})",
+                            "1% Risk Size: ${st.optInt("suggested_qty")} sh (Alloc ₹${fmtIn(st.optDouble("suggested_alloc"), 0)})",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -732,7 +734,7 @@ fun TradePlanScreen(
                                 }
                                 if (dTarget > 0) {
                                     Text(
-                                        "Target ₹${String.format("%,.0f", dTarget)}",
+                                        "Target ₹${fmtIn(dTarget, 0)}",
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 13.sp,
                                         color = if (isDark) Color(0xFF00C087) else Color(0xFF2E7D32)
@@ -1083,7 +1085,7 @@ fun RankedSignalCard(
                                 color = if (isNoisePullback || trackerStatus == "IN_BUY_ZONE") (if (isDark) Color(0xFF00C087) else Color(0xFF2E7D32)) else if (trackerStatus == "EXTENDED") (if (isDark) Color(0xFFFAB219) else Color(0xFFF57F17)) else MaterialTheme.colorScheme.primary
                             )
                             Text(
-                                "First Trigger: $firstTriggerDate @ ₹${String.format("%,.2f", pivot)}",
+                                "First Trigger: $firstTriggerDate @ ₹${fmtIn(pivot)}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1116,16 +1118,16 @@ fun RankedSignalCard(
             ) {
                 Column {
                     Text("LTP / Close", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("₹${String.format("%,.2f", close)}", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    Text("₹${fmtIn(close)}", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                 }
                 Column {
                     Text("Pivot", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("₹${String.format("%,.2f", pivot)}", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    Text("₹${fmtIn(pivot)}", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                 }
                 Column(horizontalAlignment = Alignment.End) {
                     Text("Stop Loss", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(
-                        "₹${String.format("%,.1f", stop)} (${String.format("%.1f", stopPct)}%)",
+                        "₹${fmtIn(stop, 1)} (${String.format("%.1f", stopPct)}%)",
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 14.sp,
                         color = if (isDark) Color(0xFFEB5757) else Color(0xFFC62828)
@@ -1236,7 +1238,7 @@ fun RankedSignalCard(
                             color = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            "Buy $suggestedQty shares @ ₹${String.format("%,.1f", close)} (Alloc ₹${String.format("%,.0f", suggestedAlloc)})",
+                            "Buy $suggestedQty shares @ ₹${fmtIn(close, 1)} (Alloc ₹${fmtIn(suggestedAlloc, 0)})",
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1307,7 +1309,7 @@ fun RankedSignalCard(
                     if (aiTarget > close && close > stop && stop > 0) {
                         val rr = (aiTarget - close) / (close - stop)
                         Text(
-                            "Target ₹${String.format("%,.0f", aiTarget)} (${String.format("%.1f", rr)}R)",
+                            "Target ₹${fmtIn(aiTarget, 0)} (${String.format("%.1f", rr)}R)",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = if (isDark) Color(0xFF00C087) else Color(0xFF2E7D32)

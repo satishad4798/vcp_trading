@@ -1,5 +1,7 @@
 package com.vcp.trading.ui.screens
 
+import com.vcp.trading.ui.fmtIn
+
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.clickable
@@ -334,11 +336,11 @@ fun OpenOrderItemCard(
             ) {
                 Column {
                     Text("Trigger Price", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("₹${String.format("%,.2f", trigger)}", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    Text("₹${fmtIn(trigger)}", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                 }
                 Column(horizontalAlignment = Alignment.End) {
                     Text("Stop Loss", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("₹${String.format("%,.2f", stop)}", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    Text("₹${fmtIn(stop)}", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                 }
             }
 
@@ -441,7 +443,7 @@ fun LifecycleHistoryCard(
 
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                "P&L: $prefix₹${String.format("%,.0f", pnlAmount)} (Standard ₹1 Lakh Size)",
+                "P&L: $prefix₹${fmtIn(pnlAmount, 0)} (Standard ₹1 Lakh Size)",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

@@ -1,5 +1,7 @@
 package com.vcp.trading.ui.screens
 
+import com.vcp.trading.ui.fmtIn
+
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -312,7 +314,7 @@ fun PortfolioScreen(
                                         )
                                         Spacer(modifier = Modifier.height(2.dp))
                                         Text(
-                                            "₹${String.format("%,.0f", shadowInvested)}",
+                                            "₹${fmtIn(shadowInvested, 0)}",
                                             fontSize = 17.sp,
                                             fontWeight = FontWeight.Bold
                                         )
@@ -325,7 +327,7 @@ fun PortfolioScreen(
                                         )
                                         Spacer(modifier = Modifier.height(2.dp))
                                         Text(
-                                            "₹${String.format("%,.0f", shadowCurrent)}",
+                                            "₹${fmtIn(shadowCurrent, 0)}",
                                             fontSize = 17.sp,
                                             fontWeight = FontWeight.Bold
                                         )
@@ -348,7 +350,7 @@ fun PortfolioScreen(
                                     val pnlPrefix = if (shadowPnl >= 0) "+" else ""
                                     val pnlTextColor = if (shadowPnl >= 0) greenColor else redColor
                                     Text(
-                                        "$pnlPrefix₹${String.format("%,.0f", shadowPnl)}  $pnlPrefix${String.format("%.2f", shadowPnlPct)}%",
+                                        "$pnlPrefix₹${fmtIn(shadowPnl, 0)}  $pnlPrefix${String.format("%.2f", shadowPnlPct)}%",
                                         fontSize = 16.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = pnlTextColor
@@ -465,7 +467,7 @@ fun PortfolioScreen(
                                         )
                                         Spacer(modifier = Modifier.height(2.dp))
                                         Text(
-                                            "₹${String.format("%,.2f", realInvested)}",
+                                            "₹${fmtIn(realInvested)}",
                                             fontSize = 17.sp,
                                             fontWeight = FontWeight.Bold
                                         )
@@ -478,7 +480,7 @@ fun PortfolioScreen(
                                         )
                                         Spacer(modifier = Modifier.height(2.dp))
                                         Text(
-                                            "₹${String.format("%,.2f", realCurrent)}",
+                                            "₹${fmtIn(realCurrent)}",
                                             fontSize = 17.sp,
                                             fontWeight = FontWeight.Bold
                                         )
@@ -497,7 +499,7 @@ fun PortfolioScreen(
                                     Column {
                                         Text("Realized / Open P&L", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         Text(
-                                            "Cap ₹${String.format("%,.0f", realCapital)} · ${String.format("%.0f", realDeployedPct)}% deployed · Free ₹${String.format("%,.0f", realAvailCash)}",
+                                            "Cap ₹${fmtIn(realCapital, 0)} · ${String.format("%.0f", realDeployedPct)}% deployed · Free ₹${fmtIn(realAvailCash, 0)}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = if (realDeployedPct >= 85.0) Color(0xFFFAB219) else MaterialTheme.colorScheme.primary
                                         )
@@ -505,7 +507,7 @@ fun PortfolioScreen(
                                     val pnlPrefix = if (realPnl >= 0) "+" else ""
                                     val pnlTextColor = if (realPnl >= 0) greenColor else redColor
                                     Text(
-                                        "$pnlPrefix₹${String.format("%,.2f", realPnl)}  $pnlPrefix${String.format("%.2f", realPnlPct)}%",
+                                        "$pnlPrefix₹${fmtIn(realPnl)}  $pnlPrefix${String.format("%.2f", realPnlPct)}%",
                                         fontSize = 16.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = pnlTextColor
@@ -713,20 +715,20 @@ fun PortfolioScreen(
                             Column(modifier = Modifier.padding(16.dp)) {
                                 Text("💼 Real Trades Performance (Post-Close)", fontWeight = FontWeight.Bold, fontSize = 15.5.sp)
                                 Spacer(modifier = Modifier.height(10.dp))
-                                DetailRow("Total Realized P&L (Closed + Partial)", "${if (realizedPnl >= 0) "+" else ""}₹${String.format("%,.2f", realizedPnl)}")
-                                DetailRow("Open Unrealized P&L", "${if (openUnrealizedPnl >= 0) "+" else ""}₹${String.format("%,.2f", openUnrealizedPnl)}")
-                                DetailRow("Net Total P&L", "${if (netTotalPnl >= 0) "+" else ""}₹${String.format("%,.2f", netTotalPnl)}")
+                                DetailRow("Total Realized P&L (Closed + Partial)", "${if (realizedPnl >= 0) "+" else ""}₹${fmtIn(realizedPnl)}")
+                                DetailRow("Open Unrealized P&L", "${if (openUnrealizedPnl >= 0) "+" else ""}₹${fmtIn(openUnrealizedPnl)}")
+                                DetailRow("Net Total P&L", "${if (netTotalPnl >= 0) "+" else ""}₹${fmtIn(netTotalPnl)}")
                                 HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
                                 DetailRow("Closed Trades", "$rClosedCount (${rWinCount}W / ${rLossCount}L)")
                                 DetailRow("Real Win Rate", "${rWinRate}%")
                                 DetailRow("Profit Factor", if (rPf >= 99.0) "∞" else "$rPf")
-                                DetailRow("Avg Win / Avg Loss", "+₹${String.format("%,.0f", rAvgWin)} / ₹${String.format("%,.0f", rAvgLoss)}")
+                                DetailRow("Avg Win / Avg Loss", "+₹${fmtIn(rAvgWin, 0)} / ₹${fmtIn(rAvgLoss, 0)}")
                                 DetailRow("Avg R-Multiple / Hold Days", "${if (rAvgR >= 0) "+" else ""}${rAvgR}R · ${rAvgDays}d")
                                 rStats?.optJSONObject("best_trade")?.let { bt ->
-                                    DetailRow("Best Closed Trade", "${bt.optString("symbol")} (+₹${String.format("%,.0f", bt.optDouble("pnl", 0.0))})")
+                                    DetailRow("Best Closed Trade", "${bt.optString("symbol")} (+₹${fmtIn(bt.optDouble("pnl", 0.0), 0)})")
                                 }
                                 rStats?.optJSONObject("worst_trade")?.let { wt ->
-                                    DetailRow("Worst Closed Trade", "${wt.optString("symbol")} (₹${String.format("%,.0f", wt.optDouble("pnl", 0.0))})")
+                                    DetailRow("Worst Closed Trade", "${wt.optString("symbol")} (₹${fmtIn(wt.optDouble("pnl", 0.0), 0)})")
                                 }
                             }
                         }
@@ -753,14 +755,14 @@ fun PortfolioScreen(
                                                     fontSize = 13.sp
                                                 )
                                                 Text(
-                                                    "${ct.optString("entry_date")} → ${ct.optString("exit_date")} · ₹${String.format("%,.1f", ct.optDouble("entry_price", 0.0))} → ₹${String.format("%,.1f", ct.optDouble("exit_price", 0.0))}",
+                                                    "${ct.optString("entry_date")} → ${ct.optString("exit_date")} · ₹${fmtIn(ct.optDouble("entry_price", 0.0), 1)} → ₹${fmtIn(ct.optDouble("exit_price", 0.0), 1)}",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
                                             }
                                             Column(horizontalAlignment = Alignment.End) {
                                                 Text(
-                                                    "${if (cpnl >= 0) "+" else ""}₹${String.format("%,.0f", cpnl)}",
+                                                    "${if (cpnl >= 0) "+" else ""}₹${fmtIn(cpnl, 0)}",
                                                     fontWeight = FontWeight.Bold,
                                                     fontSize = 13.sp,
                                                     color = cCol
@@ -836,7 +838,7 @@ fun PortfolioScreen(
                             Column(modifier = Modifier.padding(16.dp)) {
                                 Text("Portfolio Liquidity & Benchmark", fontWeight = FontWeight.Bold, fontSize = 15.5.sp)
                                 Spacer(modifier = Modifier.height(10.dp))
-                                DetailRow("Available Paper Cash", "₹${String.format("%,.2f", cash)}")
+                                DetailRow("Available Paper Cash", "₹${fmtIn(cash)}")
                                 DetailRow("Real Trades Open", "${realHoldings.length()}")
                                 DetailRow("Exposure Ratio", "${exposurePct}%")
                                 DetailRow("Benchmark (Nifty 500)", "${mockPortfolio?.optDouble("bench_close", 0.0) ?: 0.0}")
@@ -926,11 +928,11 @@ fun PortfolioScreen(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     DetailRow("Standard Position", "₹1,00,000 ($qty shares)")
-                    DetailRow("Trigger / Pivot", "₹${String.format("%,.2f", pivot)}")
-                    DetailRow("LTP", "₹${String.format("%,.2f", ltp)}")
-                    DetailRow("P&L Amount", "$pnlPrefix₹${String.format("%,.0f", pnlAmount)}")
+                    DetailRow("Trigger / Pivot", "₹${fmtIn(pivot)}")
+                    DetailRow("LTP", "₹${fmtIn(ltp)}")
+                    DetailRow("P&L Amount", "$pnlPrefix₹${fmtIn(pnlAmount, 0)}")
                     DetailRow("Yield / Return", "$pnlPrefix${String.format("%.2f", currentPnlPct)}% ($pnlPrefix${String.format("%.2f", currentR)}R)")
-                    DetailRow("Stop Loss", "₹${String.format("%,.2f", stop)} (-${stopPct}%)")
+                    DetailRow("Stop Loss", "₹${fmtIn(stop)} (-${stopPct}%)")
                     DetailRow("Trigger Date", triggerDate)
 
                     // Optional Dossier Chart Thumbnail
@@ -1014,7 +1016,7 @@ fun PortfolioScreen(
                             }
                             if (tpQty > 0) {
                                 Text(
-                                    "1% Risk Sizing: Buy $tpQty sh (Alloc ₹${String.format("%,.0f", tpAlloc)})",
+                                    "1% Risk Sizing: Buy $tpQty sh (Alloc ₹${fmtIn(tpAlloc, 0)})",
                                     fontSize = 11.sp,
                                     color = MaterialTheme.colorScheme.primary
                                 )
@@ -1111,9 +1113,9 @@ fun PortfolioScreen(
                     DetailRow("Quantity", "${h.optInt("qty")}")
                     DetailRow("Avg Price", "₹${h.optDouble("avg")}")
                     DetailRow("LTP", "₹$ltp")
-                    DetailRow("Invested", "₹${String.format("%,.2f", h.optDouble("invested"))}")
-                    DetailRow("Current Value", "₹${String.format("%,.2f", h.optInt("qty") * ltp)}")
-                    DetailRow("P&L", "₹${String.format("%,.2f", h.optDouble("pnl"))} (${h.optDouble("pnl_pct")}%)")
+                    DetailRow("Invested", "₹${fmtIn(h.optDouble("invested"))}")
+                    DetailRow("Current Value", "₹${fmtIn(h.optInt("qty") * ltp)}")
+                    DetailRow("P&L", "₹${fmtIn(h.optDouble("pnl"))} (${h.optDouble("pnl_pct")}%)")
                     DetailRow("Current Stop", "₹${h.optDouble("stop")}")
                     if (!h.isNull("target_pct")) {
                         DetailRow("Custom Target", "+${h.optDouble("target_pct")}%")
@@ -1379,7 +1381,7 @@ fun PortfolioScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "Entry: ₹${String.format("%,.2f", h.optDouble("avg"))} · LTP: ₹${String.format("%,.2f", h.optDouble("ltp"))}",
+                        "Entry: ₹${fmtIn(h.optDouble("avg"))} · LTP: ₹${fmtIn(h.optDouble("ltp"))}",
                         style = MaterialTheme.typography.bodySmall
                     )
                     OutlinedTextField(
@@ -1589,7 +1591,7 @@ fun ShadowHoldingItemRow(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                "Qty. $qty  •  Trigger ₹${String.format("%,.2f", pivot)}",
+                "Qty. $qty  •  Trigger ₹${fmtIn(pivot)}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -1652,7 +1654,7 @@ fun ShadowHoldingItemRow(
                 }
             }
             Text(
-                "$prefix₹${String.format("%,.0f", pnlAmount)} ($prefix${String.format("%.2f", pnlPct)}% · $prefix${String.format("%.2f", currentR)}R)",
+                "$prefix₹${fmtIn(pnlAmount, 0)} ($prefix${String.format("%.2f", pnlPct)}% · $prefix${String.format("%.2f", currentR)}R)",
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
                 color = pnlColor
@@ -1668,12 +1670,12 @@ fun ShadowHoldingItemRow(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                "Cost ₹${String.format("%,.0f", invested)}",
+                "Cost ₹${fmtIn(invested, 0)}",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Text(
-                "Stop ₹${String.format("%,.1f", stop)}  (LTP ₹${String.format("%,.2f", ltp)})",
+                "Stop ₹${fmtIn(stop, 1)}  (LTP ₹${fmtIn(ltp)})",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -1726,7 +1728,7 @@ fun ShadowHoldingItemRow(
                 }
                 if (tpQty > 0) {
                     Text(
-                        "1% Risk Sizing: Buy $tpQty sh @ ₹${String.format("%,.1f", ltp)} (Alloc ₹${String.format("%,.0f", tpAlloc)})",
+                        "1% Risk Sizing: Buy $tpQty sh @ ₹${fmtIn(ltp, 1)} (Alloc ₹${fmtIn(tpAlloc, 0)})",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.primary
@@ -1798,7 +1800,7 @@ fun HoldingItemRow(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "Qty. $qty  •  Avg. ${String.format("%,.2f", avg)}  •  ${days}d",
+                    "Qty. $qty  •  Avg. ${fmtIn(avg)}  •  ${days}d",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1831,7 +1833,7 @@ fun HoldingItemRow(
                 color = MaterialTheme.colorScheme.onSurface
             )
             Text(
-                "$prefix₹${String.format("%,.2f", pnl)}",
+                "$prefix₹${fmtIn(pnl)}",
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Bold,
                 color = pnlColor
@@ -1845,12 +1847,12 @@ fun HoldingItemRow(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                "Invested ${String.format("%,.2f", invested)}",
+                "Invested ${fmtIn(invested)}",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Text(
-                "Stop ₹${String.format("%,.1f", stop)}  (LTP ₹${String.format("%,.2f", ltp)})",
+                "Stop ₹${fmtIn(stop, 1)}  (LTP ₹${fmtIn(ltp)})",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
