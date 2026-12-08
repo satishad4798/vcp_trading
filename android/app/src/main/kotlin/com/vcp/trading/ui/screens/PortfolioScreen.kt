@@ -510,7 +510,7 @@ fun PortfolioScreen(
                         ) {
                             OutlinedButton(
                                 onClick = {
-                                    if (!KiteConnectService.isSessionValidToday(context)) {
+                                    if (!KiteConnectService.isSessionValidToday(context) && !KiteConnectService.hasAutoLoginCredentials(context)) {
                                         KiteConnectService.startOAuthLogin(context).onFailure { err ->
                                             Toast.makeText(context, err.message ?: "Set Kite API Key in Settings", Toast.LENGTH_LONG).show()
                                         }

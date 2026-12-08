@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.util.Log
+import androidx.browser.customtabs.CustomTabsIntent
 import com.chaquo.python.Python
 import com.vcp.trading.VcpApp
 import com.vcp.trading.sync.DriveSyncManager
@@ -15,9 +16,12 @@ import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.time.ZoneId
 import java.time.ZonedDateTime
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 
 object KiteConnectService {
     private const val TAG = "KiteConnectService"
@@ -27,6 +31,9 @@ object KiteConnectService {
     const val KEY_ACCESS_TOKEN = "kite_access_token"
     const val KEY_USER_NAME = "kite_user_name"
     const val KEY_TOKEN_DATE = "kite_token_date"
+    const val KEY_USER_ID = "kite_user_id"
+    const val KEY_PASSWORD = "kite_password"
+    const val KEY_TOTP_SECRET = "kite_totp_secret"
     private val IST = ZoneId.of("Asia/Kolkata")
 
     private fun tradingSessionDateIst(): String {
@@ -47,6 +54,22 @@ object KiteConnectService {
     fun getUserName(context: Context): String =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_USER_NAME, "")?.trim() ?: ""
 
+    fun getUserId(context: Context): String =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_USER_ID, "")?.trim() ?: ""
+
+    fun getPassword(context: Context): String =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_PASSWORD, "") ?: ""
+
+    fun getTotpSecret(context: Context): String =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_TOTP_SECRET, "")?.trim() ?: ""
+
+    fun hasAutoLoginCredentials(context: Context): Boolean =
+        getApiKey(context).isNotBlank() &&
+            getApiSecret(context).isNotBlank() &&
+            getUserId(context).isNotBlank() &&
+            getPassword(context).isNotBlank() &&
+            getTotpSecret(context).isNotBlank()
+
     fun isSessionValidToday(context: Context): Boolean {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val tok = prefs.getString(KEY_ACCESS_TOKEN, "").orEmpty()
@@ -58,6 +81,14 @@ object KiteConnectService {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString(KEY_API_KEY, apiKey.trim())
             .putString(KEY_API_SECRET, apiSecret.trim())
+            .apply()
+    }
+
+    fun saveAutoLoginCredentials(context: Context, userId: String, password: String, totpSecret: String) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_USER_ID, userId.trim().uppercase())
+            .putString(KEY_PASSWORD, password)
+            .putString(KEY_TOTP_SECRET, totpSecret.replace(" ", "").trim().uppercase())
             .apply()
     }
 
@@ -74,12 +105,164 @@ object KiteConnectService {
         if (apiKey.isBlank()) {
             return Result.failure(IllegalArgumentException("Enter your Kite API Key in Settings first."))
         }
-        val url = "https://kite.zerodha.com/connect/login?v=3&api_key=" + URLEncoder.encode(apiKey, "UTF-8")
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        val uri = Uri.parse("https://kite.zerodha.com/connect/login?v=3&api_key=" + URLEncoder.encode(apiKey, "UTF-8"))
+        try {
+            val customTabs = CustomTabsIntent.Builder().setShowTitle(true).build()
+            customTabs.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            customTabs.launchUrl(context, uri)
+        } catch (_: Exception) {
+            val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            }
+            context.startActivity(intent)
         }
-        context.startActivity(intent)
         return Result.success(Unit)
+    }
+
+    private fun decodeBase32(input: String): ByteArray {
+        val clean = input.uppercase().replace("=", "").replace(" ", "")
+        val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+        val out = ArrayList<Byte>()
+        var buffer = 0
+        var bitsLeft = 0
+        for (c in clean) {
+            val idx = alphabet.indexOf(c)
+            if (idx < 0) continue
+            buffer = (buffer shl 5) or idx
+            bitsLeft += 5
+            if (bitsLeft >= 8) {
+                out.add(((buffer shr (bitsLeft - 8)) and 0xFF).toByte())
+                bitsLeft -= 8
+            }
+        }
+        return out.toByteArray()
+    }
+
+    private fun generateTotp(base32Secret: String): String {
+        val key = decodeBase32(base32Secret)
+        val counter = System.currentTimeMillis() / 1000L / 30L
+        val msg = ByteBuffer.allocate(8).putLong(counter).array()
+        val mac = Mac.getInstance("HmacSHA1").apply {
+            init(SecretKeySpec(key, "HmacSHA1"))
+        }
+        val hash = mac.doFinal(msg)
+        val offset = hash[hash.size - 1].toInt() and 0x0F
+        val binary = ((hash[offset].toInt() and 0x7F) shl 24) or
+            ((hash[offset + 1].toInt() and 0xFF) shl 16) or
+            ((hash[offset + 2].toInt() and 0xFF) shl 8) or
+            (hash[offset + 3].toInt() and 0xFF)
+        val otp = binary % 1_000_000
+        return "%06d".format(otp)
+    }
+
+    suspend fun autoLoginIfConfigured(context: Context): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val apiKey = getApiKey(context)
+            val userId = getUserId(context)
+            val password = getPassword(context)
+            val totpSecret = getTotpSecret(context)
+            if (apiKey.isBlank() || userId.isBlank() || password.isBlank() || totpSecret.isBlank()) {
+                return@withContext Result.failure(IllegalStateException("Auto-login credentials not configured."))
+            }
+
+            val cookies = mutableMapOf<String, String>()
+            fun captureCookies(conn: HttpURLConnection) {
+                val hdrs = conn.headerFields["Set-Cookie"] ?: conn.headerFields["set-cookie"] ?: return
+                for (h in hdrs) {
+                    val kv = h.substringBefore(";").trim()
+                    val eq = kv.indexOf('=')
+                    if (eq > 0) cookies[kv.substring(0, eq)] = kv.substring(eq + 1)
+                }
+            }
+            fun cookieHeader(): String = cookies.entries.joinToString("; ") { "${it.key}=${it.value}" }
+
+            // 1. Login with user_id + password
+            val loginConn = (URL("https://kite.zerodha.com/api/login").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 20_000
+                readTimeout = 20_000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+                setRequestProperty("User-Agent", "Mozilla/5.0")
+            }
+            OutputStreamWriter(loginConn.outputStream, Charsets.UTF_8).use {
+                it.write(formEncode(mapOf("user_id" to userId, "password" to password)))
+                it.flush()
+            }
+            captureCookies(loginConn)
+            val loginRaw = (if (loginConn.responseCode in 200..299) loginConn.inputStream else loginConn.errorStream)
+                ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            val loginJson = JSONObject(loginRaw)
+            if (loginJson.optString("status") != "success") {
+                return@withContext Result.failure(Exception(loginJson.optString("message", "Kite login failed")))
+            }
+            val requestId = loginJson.optJSONObject("data")?.optString("request_id").orEmpty()
+
+            // 2. Submit 2FA TOTP
+            val totpCode = generateTotp(totpSecret)
+            val twofaConn = (URL("https://kite.zerodha.com/api/twofa").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 20_000
+                readTimeout = 20_000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+                setRequestProperty("Cookie", cookieHeader())
+                setRequestProperty("User-Agent", "Mozilla/5.0")
+            }
+            OutputStreamWriter(twofaConn.outputStream, Charsets.UTF_8).use {
+                it.write(
+                    formEncode(
+                        mapOf(
+                            "user_id" to userId,
+                            "request_id" to requestId,
+                            "twofa_value" to totpCode,
+                            "twofa_type" to "totp",
+                            "skip_session" to ""
+                        )
+                    )
+                )
+                it.flush()
+            }
+            captureCookies(twofaConn)
+            val twofaRaw = (if (twofaConn.responseCode in 200..299) twofaConn.inputStream else twofaConn.errorStream)
+                ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            val twofaJson = JSONObject(twofaRaw)
+            if (twofaJson.optString("status") != "success") {
+                return@withContext Result.failure(Exception(twofaJson.optString("message", "Kite TOTP 2FA failed")))
+            }
+
+            // 3. Hit OAuth authorize URL and follow redirects until request_token appears
+            var nextUrl = "https://kite.zerodha.com/connect/login?v=3&api_key=" + URLEncoder.encode(apiKey, "UTF-8")
+            var reqToken = ""
+            for (hop in 0 until 6) {
+                val c = (URL(nextUrl).openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = false
+                    connectTimeout = 20_000
+                    readTimeout = 20_000
+                    setRequestProperty("Cookie", cookieHeader())
+                    setRequestProperty("User-Agent", "Mozilla/5.0")
+                }
+                val code = c.responseCode
+                captureCookies(c)
+                val loc = c.getHeaderField("Location").orEmpty()
+                if (loc.contains("request_token=")) {
+                    reqToken = Uri.parse(loc).getQueryParameter("request_token").orEmpty()
+                    break
+                }
+                if (code in 300..399 && loc.isNotBlank()) {
+                    nextUrl = if (loc.startsWith("http")) loc else "https://kite.zerodha.com$loc"
+                } else {
+                    break
+                }
+            }
+            if (reqToken.isBlank()) {
+                return@withContext Result.failure(Exception("Could not obtain request_token during Kite auto-login"))
+            }
+            exchangeSessionToken(context, reqToken)
+        } catch (e: Exception) {
+            Log.e(TAG, "Kite auto-login failed: ${e.message}", e)
+            Result.failure(e)
+        }
     }
 
     private fun sha256Hex(input: String): String {
@@ -172,7 +355,13 @@ object KiteConnectService {
     suspend fun syncHoldingsToDb(context: Context): Result<JSONObject> = withContext(Dispatchers.IO) {
         try {
             if (!isSessionValidToday(context)) {
-                return@withContext Result.failure(IllegalStateException("Kite session expired or not logged in. Login in Settings or tap Sync Kite."))
+                if (hasAutoLoginCredentials(context)) {
+                    autoLoginIfConfigured(context).getOrElse { err ->
+                        return@withContext Result.failure(err)
+                    }
+                } else {
+                    return@withContext Result.failure(IllegalStateException("Kite session expired or not logged in. Login in Settings or tap Sync Kite."))
+                }
             }
             val apiKey = getApiKey(context)
             val accessToken = getAccessToken(context)

@@ -105,7 +105,8 @@ dependencies {
   // WorkManager & Background Tasks
   implementation(libs.androidx.work.runtime.ktx)
 
-  // WebView & Security
+  // WebView, Chrome Custom Tabs & Security
   implementation("androidx.webkit:webkit:1.12.1")
+  implementation("androidx.browser:browser:1.8.0")
   implementation("androidx.security:security-crypto:1.1.0-alpha06")
 }

@@ -64,6 +64,10 @@ fun SettingsScreen(
     var isResetting by remember { mutableStateOf(false) }
     var kiteApiKey by remember { mutableStateOf(KiteConnectService.getApiKey(context)) }
     var kiteApiSecret by remember { mutableStateOf(KiteConnectService.getApiSecret(context)) }
+    var kiteUserId by remember { mutableStateOf(KiteConnectService.getUserId(context)) }
+    var kitePassword by remember { mutableStateOf(KiteConnectService.getPassword(context)) }
+    var kiteTotpSecret by remember { mutableStateOf(KiteConnectService.getTotpSecret(context)) }
+    var showAutoLoginFields by remember { mutableStateOf(KiteConnectService.hasAutoLoginCredentials(context)) }
     var isSyncingKite by remember { mutableStateOf(false) }
     var kiteSessionOk by remember { mutableStateOf(KiteConnectService.isSessionValidToday(context)) }
     var kiteUserName by remember { mutableStateOf(KiteConnectService.getUserName(context)) }
@@ -493,6 +497,45 @@ fun SettingsScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    TextButton(
+                        onClick = { showAutoLoginFields = !showAutoLoginFields },
+                        contentPadding = PaddingValues(horizontal = 0.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            if (showAutoLoginFields) "▼ Hide 1-Tap Auto-Login (User ID + TOTP)"
+                            else "▶ Setup 1-Tap Auto-Login (Optional — No Daily Prompts)",
+                            fontSize = 12.sp
+                        )
+                    }
+                    if (showAutoLoginFields) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        OutlinedTextField(
+                            value = kiteUserId,
+                            onValueChange = { kiteUserId = it.uppercase() },
+                            label = { Text("Kite User ID (e.g. AB1234)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        OutlinedTextField(
+                            value = kitePassword,
+                            onValueChange = { kitePassword = it },
+                            label = { Text("Kite Password (stored locally)") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        OutlinedTextField(
+                            value = kiteTotpSecret,
+                            onValueChange = { kiteTotpSecret = it },
+                            label = { Text("Kite TOTP Secret Key (32-char Base32)") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                     Spacer(modifier = Modifier.height(10.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -501,6 +544,7 @@ fun SettingsScreen(
                         OutlinedButton(
                             onClick = {
                                 KiteConnectService.saveCredentials(context, kiteApiKey, kiteApiSecret)
+                                KiteConnectService.saveAutoLoginCredentials(context, kiteUserId, kitePassword, kiteTotpSecret)
                                 Toast.makeText(context, "Kite credentials saved!", Toast.LENGTH_SHORT).show()
                             },
                             modifier = Modifier.weight(1f)
@@ -510,6 +554,7 @@ fun SettingsScreen(
                         Button(
                             onClick = {
                                 KiteConnectService.saveCredentials(context, kiteApiKey, kiteApiSecret)
+                                KiteConnectService.saveAutoLoginCredentials(context, kiteUserId, kitePassword, kiteTotpSecret)
                                 KiteConnectService.startOAuthLogin(context).onFailure { err ->
                                     Toast.makeText(context, err.message ?: "Error", Toast.LENGTH_LONG).show()
                                 }
