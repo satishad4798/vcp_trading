@@ -6,6 +6,7 @@ import android.util.Base64
 import android.util.Log
 import com.chaquo.python.Python
 import com.vcp.trading.VcpApp
+import com.vcp.trading.service.SecurePrefs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -35,7 +36,7 @@ object DriveSyncManager {
     fun isConfigured(context: Context): Boolean {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val url = prefs.getString(KEY_URL, "")?.trim().orEmpty()
-        val secret = prefs.getString(KEY_SECRET, "")?.trim().orEmpty()
+        val secret = SecurePrefs.get(context).getString(KEY_SECRET, "")?.trim().orEmpty()
         return url.startsWith("https://") && secret.isNotEmpty()
     }
 
@@ -58,7 +59,7 @@ object DriveSyncManager {
     suspend fun pushDatabaseNow(context: Context, triggerReason: String = "manual"): Result<String> = withContext(Dispatchers.IO) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val syncUrl = prefs.getString(KEY_URL, "")?.trim().orEmpty()
-        val secret = prefs.getString(KEY_SECRET, "")?.trim().orEmpty()
+        val secret = SecurePrefs.get(context).getString(KEY_SECRET, "")?.trim().orEmpty()
 
         if (!syncUrl.startsWith("https://") || secret.isEmpty()) {
             return@withContext Result.failure(IllegalStateException("Configure Apps Script URL and Secret in Settings first."))

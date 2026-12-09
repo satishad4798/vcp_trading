@@ -80,7 +80,7 @@ class CatchupWorker(
                 // 3. Catch-up for 14:00 IST Active Real Holdings AI Review (does NOT re-run 12:00 scanner)
                 val lastRealAiDate = prefs.getString("last_real_ai_date", "") ?: ""
                 val realHoldingsCount = status.optJSONArray("real_holdings")?.length() ?: 0
-                val geminiKey = prefs.getString("gemini_api_key", "") ?: ""
+                val geminiKey = com.vcp.trading.service.SecurePrefs.get(applicationContext).getString("gemini_api_key", "") ?: ""
                 if (nowTime.isAfter(LocalTime.of(14, 0)) &&
                     lastRealAiDate != todayStr &&
                     realHoldingsCount > 0 &&

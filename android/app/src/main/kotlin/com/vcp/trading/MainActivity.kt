@@ -3,8 +3,10 @@ package com.vcp.trading
 import com.vcp.trading.ui.fmtIn
 
 import android.Manifest
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -22,13 +24,17 @@ import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -39,6 +45,11 @@ import androidx.lifecycle.lifecycleScope
 import com.chaquo.python.Python
 import com.vcp.trading.bridge.VcpBridge
 import com.vcp.trading.service.KiteConnectService
+import com.vcp.trading.service.TradingService
+import com.vcp.trading.ui.components.SpotlightTourOverlay
+import com.vcp.trading.ui.components.StockSearchDialog
+import com.vcp.trading.ui.components.shouldAutoRunFirstScan
+import com.vcp.trading.ui.components.shouldShowOnboarding
 import com.vcp.trading.ui.screens.NotificationReaderDialog
 import com.vcp.trading.ui.screens.NotificationsSheet
 import com.vcp.trading.ui.screens.OrdersScreen
@@ -181,7 +192,12 @@ fun MainAppScaffold(
     var statusJson by remember { mutableStateOf<JSONObject?>(null) }
     var loading by remember { mutableStateOf(true) }
     var showNotificationsSheet by remember { mutableStateOf(false) }
+    var showSearchDialog by remember { mutableStateOf(false) }
     var showSettingsModal by remember { mutableStateOf(false) }
+    var showOnboardingDemo by remember { mutableStateOf(false) }
+    var tourStepIndex by remember { mutableIntStateOf(0) }
+    var onboardingChecked by remember { mutableStateOf(false) }
+    val tourTargets = remember { mutableStateMapOf<String, Rect>() }
 
     LaunchedEffect(requestedTab) {
         if (requestedTab in 0..4) {
@@ -199,8 +215,23 @@ fun MainAppScaffold(
                 val appEntry = py.getModule("app_entry")
                 val res = appEntry.callAttr("get_status", dataDir.absolutePath).toString()
                 withContext(Dispatchers.Main) {
-                    statusJson = JSONObject(res)
+                    val parsed = JSONObject(res)
+                    statusJson = parsed
                     loading = false
+                    if (!onboardingChecked) {
+                        onboardingChecked = true
+                        val prefs = context.getSharedPreferences("vcp_prefs", Context.MODE_PRIVATE)
+                        val isInit = parsed.optBoolean("initialized", false)
+                        val dismissed = prefs.getBoolean("onboarding_dismissed", false)
+                        val autoScanDone = prefs.getBoolean("first_auto_scan_done", false)
+                        if (shouldAutoRunFirstScan(isInit, autoScanDone)) {
+                            prefs.edit().putBoolean("first_auto_scan_done", true).apply()
+                            bridge.runToday()
+                        }
+                        if (shouldShowOnboarding(isInit, dismissed)) {
+                            showOnboardingDemo = true
+                        }
+                    }
                 }
             } catch (e: Exception) {
                 e.printStackTrace()
@@ -215,12 +246,32 @@ fun MainAppScaffold(
         loadStatus()
     }
 
+    DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                if (intent?.action == TradingService.ACTION_RUN_FINISHED) {
+                    onRefreshRequested()
+                }
+            }
+        }
+        ContextCompat.registerReceiver(
+            context,
+            receiver,
+            IntentFilter(TradingService.ACTION_RUN_FINISHED),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        onDispose {
+            runCatching { context.unregisterReceiver(receiver) }
+        }
+    }
+
     val portfolio = statusJson?.optJSONObject("portfolio")
     val benchClose = portfolio?.optDouble("bench_close", 0.0) ?: 0.0
     val marketState = portfolio?.optString("market_state", "STRONG") ?: "STRONG"
     val runDate = portfolio?.optString("run_date", "") ?: ""
 
-    Scaffold(
+    Box(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
         topBar = {
             // Compact Indices / Market Ticker Header
             Surface(
@@ -231,39 +282,83 @@ fun MainAppScaffold(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 5.dp),
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Left: Benchmark Ticker + Date
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    // Left: Benchmark Ticker + Market Regime Badge + Date
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
                         Text(
                             "NIFTY 500",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false
                         )
                         Spacer(modifier = Modifier.width(5.dp))
                         Text(
                             if (benchClose > 0) fmtIn(benchClose) else "23,949.35",
                             fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
                         )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Badge(
+                            containerColor = if (marketState == "STRONG") Color(0xFF00C087).copy(alpha = 0.2f)
+                            else Color(0xFFFAB219).copy(alpha = 0.2f),
+                            modifier = Modifier.onGloballyPositioned { tourTargets["market_badge"] = it.boundsInRoot() }
+                        ) {
+                            Text(
+                                marketState,
+                                color = if (marketState == "STRONG") Color(0xFF00C087) else Color(0xFFFAB219),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 10.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                            )
+                        }
                         if (runDate.length >= 10) {
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 "• ${runDate.substring(5)}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
 
-                    // Right: Notifications Bell, Settings Gear & Market Regime Badge
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    // Right: Search, Notifications Bell & Settings Gear
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        IconButton(
+                            onClick = { showSearchDialog = true },
+                            modifier = Modifier
+                                .size(36.dp)
+                                .onGloballyPositioned { tourTargets["search"] = it.boundsInRoot() }
+                        ) {
+                            Icon(
+                                Icons.Filled.Search,
+                                contentDescription = "Search Stock",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+
                         val unreadNotifs = statusJson?.optInt("unread_notifications", 0) ?: 0
                         IconButton(
                             onClick = { showNotificationsSheet = true },
-                            modifier = Modifier.size(28.dp)
+                            modifier = Modifier
+                                .size(36.dp)
+                                .onGloballyPositioned { tourTargets["notifications"] = it.boundsInRoot() }
                         ) {
                             BadgedBox(
                                 badge = {
@@ -278,35 +373,22 @@ fun MainAppScaffold(
                                     Icons.Filled.Notifications,
                                     contentDescription = "Notifications",
                                     tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(22.dp)
                                 )
                             }
                         }
 
                         IconButton(
                             onClick = { showSettingsModal = true },
-                            modifier = Modifier.size(28.dp)
+                            modifier = Modifier
+                                .size(36.dp)
+                                .onGloballyPositioned { tourTargets["settings"] = it.boundsInRoot() }
                         ) {
                             Icon(
                                 Icons.Filled.Settings,
                                 contentDescription = "Settings",
                                 tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.width(6.dp))
-
-                        Badge(
-                            containerColor = if (marketState == "STRONG") Color(0xFF00C087).copy(alpha = 0.2f)
-                            else Color(0xFFFAB219).copy(alpha = 0.2f)
-                        ) {
-                            Text(
-                                marketState,
-                                color = if (marketState == "STRONG") Color(0xFF00C087) else Color(0xFFFAB219),
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 10.5.sp,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                modifier = Modifier.size(22.dp)
                             )
                         }
                     }
@@ -325,25 +407,29 @@ fun MainAppScaffold(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
                     icon = { Icon(Icons.Filled.AccountBalanceWallet, contentDescription = "Portfolio") },
-                    label = { Text("Portfolio", maxLines = 1, softWrap = false, fontSize = 11.sp) }
+                    label = { Text("Portfolio", maxLines = 1, softWrap = false, fontSize = 11.sp) },
+                    modifier = Modifier.onGloballyPositioned { tourTargets["nav_portfolio"] = it.boundsInRoot() }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
                     icon = { Icon(Icons.Filled.Bookmark, contentDescription = "Shadow") },
-                    label = { Text("Shadow", maxLines = 1, softWrap = false, fontSize = 11.sp) }
+                    label = { Text("Shadow", maxLines = 1, softWrap = false, fontSize = 11.sp) },
+                    modifier = Modifier.onGloballyPositioned { tourTargets["nav_shadow"] = it.boundsInRoot() }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 3,
                     onClick = { selectedTab = 3 },
                     icon = { Icon(Icons.Filled.Visibility, contentDescription = "Watch") },
-                    label = { Text("Watch", maxLines = 1, softWrap = false, fontSize = 11.sp) }
+                    label = { Text("Watch", maxLines = 1, softWrap = false, fontSize = 11.sp) },
+                    modifier = Modifier.onGloballyPositioned { tourTargets["nav_watch"] = it.boundsInRoot() }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 4,
                     onClick = { selectedTab = 4 },
                     icon = { Icon(Icons.Filled.ReceiptLong, contentDescription = "Orders") },
-                    label = { Text("Orders", maxLines = 1, softWrap = false, fontSize = 11.sp) }
+                    label = { Text("Orders", maxLines = 1, softWrap = false, fontSize = 11.sp) },
+                    modifier = Modifier.onGloballyPositioned { tourTargets["nav_orders"] = it.boundsInRoot() }
                 )
             }
         }
@@ -359,7 +445,8 @@ fun MainAppScaffold(
                     bridge = bridge,
                     statusJson = statusJson,
                     onRefresh = { onRefreshRequested() },
-                    mode = "actionable"
+                    mode = "actionable",
+                    onRegisterTourTarget = { key, rect -> tourTargets[key] = rect }
                 )
                 1 -> PortfolioScreen(
                     bridge = bridge,
@@ -383,6 +470,14 @@ fun MainAppScaffold(
                     bridge = bridge,
                     statusJson = statusJson,
                     onRefresh = { onRefreshRequested() }
+                )
+            }
+
+            if (showSearchDialog) {
+                StockSearchDialog(
+                    statusJson = statusJson,
+                    onSelectTab = { tab -> selectedTab = tab },
+                    onDismiss = { showSearchDialog = false }
                 )
             }
 
@@ -431,12 +526,45 @@ fun MainAppScaffold(
                         Box(modifier = Modifier.fillMaxSize().padding(settingsPadding)) {
                             SettingsScreen(
                                 currentThemeMode = themeMode,
-                                onThemeModeChanged = onThemeModeChanged
+                                onThemeModeChanged = onThemeModeChanged,
+                                onShowDemo = {
+                                    showSettingsModal = false
+                                    selectedTab = 0
+                                    tourStepIndex = 0
+                                    showOnboardingDemo = true
+                                }
                             )
                         }
                     }
                 }
             }
+        }
+    }
+
+        if (showOnboardingDemo && !showSettingsModal && !showSearchDialog && !showNotificationsSheet) {
+            fun markOnboardingDismissed() {
+                showOnboardingDemo = false
+                context.getSharedPreferences("vcp_prefs", Context.MODE_PRIVATE)
+                    .edit().putBoolean("onboarding_dismissed", true).apply()
+            }
+            SpotlightTourOverlay(
+                targets = tourTargets,
+                stepIndex = tourStepIndex,
+                onStepChange = { tourStepIndex = it },
+                onTriggerAction = { key ->
+                    when (key) {
+                        "scan" -> bridge.runToday()
+                        "search" -> showSearchDialog = true
+                        "notifications" -> showNotificationsSheet = true
+                        "settings" -> showSettingsModal = true
+                        "nav_portfolio" -> selectedTab = 1
+                        "nav_shadow" -> selectedTab = 2
+                        "nav_watch" -> selectedTab = 3
+                        "nav_orders" -> selectedTab = 4
+                    }
+                },
+                onDismiss = { markOnboardingDismissed() }
+            )
         }
     }
 }

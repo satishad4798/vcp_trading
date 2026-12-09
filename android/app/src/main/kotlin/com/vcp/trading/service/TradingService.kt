@@ -86,7 +86,7 @@ class TradingService : Service() {
 
     private suspend fun executeRealHoldingsAiReview() {
         val prefs = getSharedPreferences("vcp_prefs", MODE_PRIVATE)
-        val apiKey = prefs.getString("gemini_api_key", "") ?: ""
+        val apiKey = SecurePrefs.get(this).getString("gemini_api_key", "") ?: ""
         val todayStr = java.time.ZonedDateTime.now(AlarmScheduler.IST_ZONE).toLocalDate().toString()
         if (apiKey.isBlank()) {
             Log.i(TAG, "Skipping scheduled 2 PM Real Holdings AI Review: Gemini API key not set")

@@ -1,0 +1,234 @@
+"""Spec-backed unit tests for real trades, Kite GTT sync, notifications, and news dedup."""
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import app_entry  # noqa: E402
+import paper_db as db  # noqa: E402
+import real_monitor  # noqa: E402
+
+
+class RealTradesAndGttSpecTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.data_dir = Path(self.tmp.name)
+        (self.data_dir / "data" / "paper").mkdir(parents=True, exist_ok=True)
+        # Initialize empty DB schema
+        conn = db.connect(self.data_dir / "data" / "paper" / "paper.db")
+        conn.close()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_real_trade_lifecycle_pnl_and_r_multiple(self):
+        res = json.loads(
+            app_entry.add_real_trade(
+                str(self.data_dir), "MARINE", "2026-12-08", 100.0, 10, 90.0, target_pct=25.0
+            )
+        )
+        self.assertTrue(res["success"])
+        tid = res["trade_id"]
+
+        # Partial sell 4 @ 120 -> +80 realized, 6 open
+        p_res = json.loads(
+            app_entry.partial_sell_real_trade(str(self.data_dir), tid, 4, 120.0)
+        )
+        self.assertTrue(p_res["success"])
+        self.assertEqual(p_res["qty_remaining"], 6)
+        self.assertAlmostEqual(p_res["partial_pnl"], 80.0)
+
+        # Update stop to 105
+        u_res = json.loads(app_entry.update_real_trade(str(self.data_dir), tid, 105.0, 30.0))
+        self.assertTrue(u_res["success"])
+
+        # Close remaining 6 @ 130 -> +180 + 80 = 260; init_risk = (100 - 90) * 10 = 100 -> 2.6R
+        c_res = json.loads(
+            app_entry.close_real_trade(str(self.data_dir), tid, "2026-12-09", 130.0, "TARGET")
+        )
+        self.assertTrue(c_res["success"])
+
+        conn = db.connect(self.data_dir / "data" / "paper" / "paper.db")
+        row = conn.execute("SELECT * FROM trades WHERE id=?", (tid,)).fetchone()
+        self.assertEqual(row["status"], "CLOSED")
+        self.assertEqual(row["qty_open"], 0)
+        self.assertAlmostEqual(row["realized_pnl"], 260.0)
+        self.assertAlmostEqual(row["r_multiple"], 2.6)
+        conn.close()
+
+    def test_sync_kite_holdings_uses_gtt_limit_price_as_stop(self):
+        holdings = [
+            {
+                "tradingsymbol": "MARINE",
+                "quantity": 10,
+                "t1_quantity": 0,
+                "average_price": 450.0,
+                "last_price": 460.0,
+            }
+        ]
+        gtts = [
+            {
+                "id": 9901,
+                "status": "active",
+                "condition": {"tradingsymbol": "MARINE", "trigger_values": [434.10]},
+                "orders": [{"transaction_type": "SELL", "price": 431.90}],
+            }
+        ]
+        res = json.loads(
+            app_entry.sync_kite_holdings(
+                str(self.data_dir), json.dumps(holdings), json.dumps(gtts)
+            )
+        )
+        self.assertTrue(res["success"])
+
+        conn = db.connect(self.data_dir / "data" / "paper" / "paper.db")
+        row = conn.execute(
+            "SELECT current_stop, setup_json FROM trades WHERE symbol='MARINE' AND account='REAL'"
+        ).fetchone()
+        self.assertIsNotNone(row)
+        self.assertAlmostEqual(row["current_stop"], 431.90)
+        setup = json.loads(row["setup_json"])
+        self.assertEqual(setup["kite_gtt_id"], 9901)
+        self.assertAlmostEqual(setup["kite_gtt_stop"], 431.90)
+        conn.close()
+
+    def test_notifications_mark_read_and_mark_all_read(self):
+        app_entry.add_real_trade(str(self.data_dir), "TCS", "2026-12-08", 4000.0, 2, 3800.0)
+        app_entry.add_real_trade(str(self.data_dir), "INFY", "2026-12-08", 1800.0, 5, 1700.0)
+
+        initial = json.loads(app_entry.get_notifications(str(self.data_dir)))
+        self.assertEqual(initial["unread_count"], 2)
+        first_id = initial["grouped"]["2026-12-08"][0]["id"]
+
+        app_entry.mark_notification_read(str(self.data_dir), first_id)
+        after_one = json.loads(app_entry.get_notifications(str(self.data_dir)))
+        self.assertEqual(after_one["unread_count"], 1)
+
+        app_entry.mark_all_notifications_read(str(self.data_dir))
+        after_all = json.loads(app_entry.get_notifications(str(self.data_dir)))
+        self.assertEqual(after_all["unread_count"], 0)
+
+
+class NewsMonitorSpecTest(unittest.TestCase):
+    def test_norm_title_hash_deduplicates_across_publishers(self):
+        h1 = real_monitor._norm_title_hash("MARINE", "Marine Electricals wins ₹50 Cr order - Mint")
+        h2 = real_monitor._norm_title_hash("MARINE", "Marine Electricals wins ₹50 Cr order - Economic Times")
+        self.assertEqual(h1, h2)
+
+    def test_negative_headline_detection(self):
+        self.assertTrue(real_monitor.is_negative_headline("SEBI issues penalty notice to ABC"))
+        self.assertFalse(real_monitor.is_negative_headline("ABC wins major defence order"))
+
+    def test_news_alert_includes_source_and_article_link(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            (data_dir / "data" / "paper").mkdir(parents=True, exist_ok=True)
+            conn = db.connect(data_dir / "data" / "paper" / "paper.db")
+            conn.close()
+            app_entry.add_real_trade(str(data_dir), "MARINE", "2026-12-08", 450.0, 10, 420.0)
+            app_entry.set_notification_prefs(str(data_dir), False, 0, True)
+
+            sample_news = [{
+                "symbol": "MARINE",
+                "title": "Marine Electricals wins ₹50 Cr order - Mint",
+                "link": "https://news.google.com/rss/articles/abc123",
+                "pub_date": "2026-12-09 10:15 IST",
+                "is_high_impact": True,
+            }]
+            with patch("yahoo_fetch.fetch_live_quotes", return_value={
+                "MARINE": {"ltp": 452.0, "intraday_pct": 0.4, "prev_close": 450.0}
+            }), patch("real_monitor.fetch_stock_news_today", return_value=sample_news):
+                res = json.loads(real_monitor.run_hourly_real_monitor(str(data_dir), include_news=True))
+
+            news_alerts = [n for n in res["notifications_to_post"] if n["kind"] == "NEWS_ALERT"]
+            self.assertEqual(len(news_alerts), 1)
+            body = news_alerts[0]["body"]
+            self.assertIn("Source: Mint", body)
+            self.assertIn("https://news.google.com/rss/articles/abc123", body)
+
+
+class NotificationPrefsSpecTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.data_dir = Path(self.tmp.name)
+        (self.data_dir / "data" / "paper").mkdir(parents=True, exist_ok=True)
+        conn = db.connect(self.data_dir / "data" / "paper" / "paper.db")
+        conn.close()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_notification_prefs_defaults_and_update(self):
+        prefs = json.loads(app_entry.get_notification_prefs(str(self.data_dir)))
+        self.assertFalse(prefs["notify_ai_hold"])
+        self.assertEqual(prefs["intraday_move_step_pct"], 2)
+        self.assertTrue(prefs["include_news"])
+
+        updated = json.loads(
+            app_entry.set_notification_prefs(str(self.data_dir), True, 3, False)
+        )
+        self.assertTrue(updated["notify_ai_hold"])
+        self.assertEqual(updated["intraday_move_step_pct"], 3)
+        self.assertFalse(updated["include_news"])
+
+        reloaded = json.loads(app_entry.get_notification_prefs(str(self.data_dir)))
+        self.assertEqual(reloaded, updated)
+
+    def test_record_real_ai_review_suppresses_hold_notifications_by_default(self):
+        app_entry.add_real_trade(str(self.data_dir), "TCS", "2026-12-08", 4000.0, 2, 3800.0)
+        app_entry.add_real_trade(str(self.data_dir), "INFY", "2026-12-08", 1800.0, 5, 1700.0)
+        app_entry.mark_all_notifications_read(str(self.data_dir))
+
+        review_payload = json.dumps([
+            {"symbol": "TCS", "action": "HOLD", "hold_horizon": "2-4 weeks", "stop_plan": "Keep 3800"},
+            {"symbol": "INFY", "action": "EXIT", "hold_horizon": "Now", "stop_plan": "Exit immediately"},
+        ])
+        res = json.loads(app_entry.record_real_ai_review(str(self.data_dir), review_payload))
+        self.assertTrue(res["success"])
+        self.assertEqual(res["recorded_count"], 2)
+
+        # Only INFY (EXIT) should emit a notification, not TCS (HOLD)
+        posted = res["notifications_to_post"]
+        self.assertEqual(len(posted), 1)
+        self.assertEqual(posted[0]["symbol"], "INFY")
+
+        notifs = json.loads(app_entry.get_notifications(str(self.data_dir)))
+        self.assertEqual(notifs["unread_count"], 1)
+
+    def test_hourly_monitor_respects_intraday_move_step_pct(self):
+        app_entry.add_real_trade(str(self.data_dir), "MARINE", "2026-12-08", 450.0, 10, 420.0)
+        app_entry.set_notification_prefs(str(self.data_dir), False, 2, False)
+
+        # +1.5% should NOT alert when step is 2%
+        with patch("yahoo_fetch.fetch_live_quotes", return_value={
+            "MARINE": {"ltp": 456.75, "intraday_pct": 1.5, "prev_close": 450.0}
+        }):
+            r1 = json.loads(real_monitor.run_hourly_real_monitor(str(self.data_dir), include_news=False))
+        self.assertEqual(len(r1["notifications_to_post"]), 0)
+
+        # +2.3% SHOULD alert once when step is 2%
+        with patch("yahoo_fetch.fetch_live_quotes", return_value={
+            "MARINE": {"ltp": 460.35, "intraday_pct": 2.3, "prev_close": 450.0}
+        }):
+            r2 = json.loads(real_monitor.run_hourly_real_monitor(str(self.data_dir), include_news=False))
+        self.assertEqual(len(r2["notifications_to_post"]), 1)
+        self.assertEqual(r2["notifications_to_post"][0]["kind"], "INTRADAY_MOVE")
+
+        # Turning step to 0 (Off) suppresses intraday alerts even on +3.5%
+        app_entry.set_notification_prefs(str(self.data_dir), False, 0, False)
+        with patch("yahoo_fetch.fetch_live_quotes", return_value={
+            "MARINE": {"ltp": 465.75, "intraday_pct": 3.5, "prev_close": 450.0}
+        }):
+            r3 = json.loads(real_monitor.run_hourly_real_monitor(str(self.data_dir), include_news=False))
+        self.assertEqual(len(r3["notifications_to_post"]), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -17,7 +17,6 @@ import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.BatteryAlert
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.DarkMode
-import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.Key
@@ -36,6 +35,7 @@ import com.chaquo.python.Python
 import com.vcp.trading.VcpApp
 import com.vcp.trading.service.KiteConnectService
 import com.vcp.trading.service.NotificationHelper
+import com.vcp.trading.service.SecurePrefs
 import com.vcp.trading.sync.DriveSyncManager
 import com.vcp.trading.ui.components.KiteLoginDialog
 import org.json.JSONObject
@@ -49,22 +49,22 @@ import java.io.FileOutputStream
 @Composable
 fun SettingsScreen(
     currentThemeMode: String = "system",
-    onThemeModeChanged: (String) -> Unit = {}
+    onThemeModeChanged: (String) -> Unit = {},
+    onShowDemo: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val prefs = remember { context.getSharedPreferences("vcp_prefs", Context.MODE_PRIVATE) }
+    val securePrefs = remember { SecurePrefs.get(context) }
 
-    var apiKey by remember { mutableStateOf(prefs.getString("gemini_api_key", "") ?: "") }
+    var apiKey by remember { mutableStateOf(securePrefs.getString("gemini_api_key", "") ?: "") }
     var nextRunText by remember { mutableStateOf(prefs.getString("next_run_text", "12:00 IST (Next Trading Day)") ?: "") }
     var driveUrl by remember { mutableStateOf(prefs.getString(DriveSyncManager.KEY_URL, "") ?: "") }
-    var driveSecret by remember { mutableStateOf(prefs.getString(DriveSyncManager.KEY_SECRET, "") ?: "") }
+    var driveSecret by remember { mutableStateOf(securePrefs.getString(DriveSyncManager.KEY_SECRET, "") ?: "") }
     var driveAutoSync by remember { mutableStateOf(prefs.getBoolean(DriveSyncManager.KEY_AUTO_SYNC, true)) }
     var driveLastStatus by remember { mutableStateOf(prefs.getString(DriveSyncManager.KEY_LAST_STATUS, "Not synced yet") ?: "Not synced yet") }
     var isSyncingNow by remember { mutableStateOf(false) }
     var realCapitalText by remember { mutableStateOf(prefs.getString("real_capital_str", "1000000") ?: "1000000") }
-    var showResetConfirm by remember { mutableStateOf(false) }
-    var isResetting by remember { mutableStateOf(false) }
     var kiteApiKey by remember { mutableStateOf(KiteConnectService.getApiKey(context)) }
     var kiteApiSecret by remember { mutableStateOf(KiteConnectService.getApiSecret(context)) }
     var kiteUserId by remember { mutableStateOf(KiteConnectService.getUserId(context)) }
@@ -78,6 +78,37 @@ fun SettingsScreen(
 
     val dataDir = remember { VcpApp.getDataDir(context) }
     val dbFile = remember { File(dataDir, "data/paper/paper.db") }
+
+    var notifyAiHold by remember { mutableStateOf(false) }
+    var moveStepPct by remember { mutableIntStateOf(2) }
+    var includeNewsAlerts by remember { mutableStateOf(true) }
+
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            try {
+                val res = Python.getInstance().getModule("app_entry")
+                    .callAttr("get_notification_prefs", dataDir.absolutePath).toString()
+                val obj = JSONObject(res)
+                withContext(Dispatchers.Main) {
+                    notifyAiHold = obj.optBoolean("notify_ai_hold", false)
+                    moveStepPct = obj.optInt("intraday_move_step_pct", 2)
+                    includeNewsAlerts = obj.optBoolean("include_news", true)
+                }
+            } catch (_: Exception) {}
+        }
+    }
+
+    fun saveNotifPrefs(hold: Boolean, step: Int, news: Boolean) {
+        notifyAiHold = hold
+        moveStepPct = step
+        includeNewsAlerts = news
+        scope.launch(Dispatchers.IO) {
+            try {
+                Python.getInstance().getModule("app_entry")
+                    .callAttr("set_notification_prefs", dataDir.absolutePath, hold, step, news)
+            } catch (_: Exception) {}
+        }
+    }
 
     // File picker launcher to import paper.db
     val importLauncher = rememberLauncherForActivityResult(
@@ -115,6 +146,29 @@ fun SettingsScreen(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
+            fun openUrl(url: String) {
+                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+            }
+
+            // App Demo / Walkthrough & GitHub Setup Guide
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onShowDemo,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("📖 App Demo", fontSize = 12.sp, maxLines = 1, softWrap = false)
+                }
+                OutlinedButton(
+                    onClick = { openUrl("https://github.com/satishad4798/vcp_trading#advanced--optional-setup") },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("🔗 GitHub Guide", fontSize = 12.sp, maxLines = 1, softWrap = false)
+                }
+            }
+
             // Theme Setting Card
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp)) {
@@ -150,10 +204,61 @@ fun SettingsScreen(
                     Text("Daily Schedule & Action Alerts", fontWeight = FontWeight.Bold)
                     Spacer(modifier = Modifier.height(6.dp))
                     Text("Full VCP Scans: 12:00 & 15:05 IST (Mon–Fri)", style = MaterialTheme.typography.bodyMedium)
-                    Text("Hourly Real Monitor: Stops, Targets, ±1% Moves & News (09:20–15:35 IST)", style = MaterialTheme.typography.bodySmall)
+                    Text("Hourly Real Monitor: Stops, Targets, Intraday Moves & News (09:20–15:35 IST)", style = MaterialTheme.typography.bodySmall)
                     Spacer(modifier = Modifier.height(4.dp))
                     Text("Next Full Scan: $nextRunText", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
                     Spacer(modifier = Modifier.height(10.dp))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Text("Intraday Holding Move Alerts", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(0 to "Off", 1 to "±1%", 2 to "±2%", 3 to "±3%").forEach { (step, label) ->
+                            FilterChip(
+                                selected = moveStepPct == step,
+                                onClick = { saveNotifPrefs(notifyAiHold, step, includeNewsAlerts) },
+                                label = { Text(label, fontSize = 12.sp) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("AI \"HOLD\" Notifications", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                            Text("Off = notify only on EXIT / SELL / TRIM", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(
+                            checked = notifyAiHold,
+                            onCheckedChange = { saveNotifPrefs(it, moveStepPct, includeNewsAlerts) }
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Breaking News Alerts", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                            Text("Today-only Google News for holdings", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(
+                            checked = includeNewsAlerts,
+                            onCheckedChange = { saveNotifPrefs(notifyAiHold, moveStepPct, it) }
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -219,6 +324,12 @@ fun SettingsScreen(
                         "Enables 100% automated in-app AI review without copy-pasting. Get a free key at aistudio.google.com.",
                         style = MaterialTheme.typography.bodySmall
                     )
+                    TextButton(
+                        onClick = { openUrl("https://aistudio.google.com/apikey") },
+                        contentPadding = PaddingValues(0.dp)
+                    ) {
+                        Text("🔗 Get Free Gemini API Key →", fontSize = 12.sp)
+                    }
                     Spacer(modifier = Modifier.height(10.dp))
                     OutlinedTextField(
                         value = apiKey,
@@ -230,7 +341,7 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.height(10.dp))
                     Button(
                         onClick = {
-                            prefs.edit().putString("gemini_api_key", apiKey.trim()).apply()
+                            securePrefs.edit().putString("gemini_api_key", apiKey.trim()).apply()
                             Toast.makeText(context, "API Key saved!", Toast.LENGTH_SHORT).show()
                         },
                         modifier = Modifier.fillMaxWidth()
@@ -292,10 +403,24 @@ fun SettingsScreen(
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        "Automatically pushes paper.db to VCP_Sync on Google Drive so your Mac Webview mirrors Mobile 1:1.",
+                        "Automatically pushes paper.db to VCP_Sync on Google Drive so your Mac Webview mirrors Mobile 1:1. Set SYNC_SECRET in Apps Script to any password you choose.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        TextButton(
+                            onClick = { openUrl("https://script.google.com/") },
+                            contentPadding = PaddingValues(0.dp)
+                        ) {
+                            Text("🔗 Open Apps Script →", fontSize = 12.sp)
+                        }
+                        TextButton(
+                            onClick = { openUrl("https://github.com/satishad4798/vcp_trading/blob/main/docs/SETUP_AND_ARCHITECTURE.md#2-google-drive-sync-setup-optional-for-mac-mirror") },
+                            contentPadding = PaddingValues(0.dp)
+                        ) {
+                            Text("📖 Setup Guide →", fontSize = 12.sp)
+                        }
+                    }
                     Spacer(modifier = Modifier.height(10.dp))
                     OutlinedTextField(
                         value = driveUrl,
@@ -309,6 +434,7 @@ fun SettingsScreen(
                         value = driveSecret,
                         onValueChange = { driveSecret = it },
                         label = { Text("Sync Secret") },
+                        visualTransformation = PasswordVisualTransformation(),
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true
                     )
@@ -343,8 +469,10 @@ fun SettingsScreen(
                             onClick = {
                                 prefs.edit()
                                     .putString(DriveSyncManager.KEY_URL, driveUrl.trim())
-                                    .putString(DriveSyncManager.KEY_SECRET, driveSecret.trim())
                                     .putBoolean(DriveSyncManager.KEY_AUTO_SYNC, driveAutoSync)
+                                    .apply()
+                                securePrefs.edit()
+                                    .putString(DriveSyncManager.KEY_SECRET, driveSecret.trim())
                                     .apply()
                                 Toast.makeText(context, "Drive sync settings saved!", Toast.LENGTH_SHORT).show()
                             },
@@ -357,8 +485,10 @@ fun SettingsScreen(
                             onClick = {
                                 prefs.edit()
                                     .putString(DriveSyncManager.KEY_URL, driveUrl.trim())
-                                    .putString(DriveSyncManager.KEY_SECRET, driveSecret.trim())
                                     .putBoolean(DriveSyncManager.KEY_AUTO_SYNC, driveAutoSync)
+                                    .apply()
+                                securePrefs.edit()
+                                    .putString(DriveSyncManager.KEY_SECRET, driveSecret.trim())
                                     .apply()
                                 isSyncingNow = true
                                 scope.launch {
@@ -471,10 +601,30 @@ fun SettingsScreen(
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        "Sync CNC holdings & GTT stops into Real Trades. Set any https:// Redirect URL in Kite Developer Console (e.g. https://127.0.0.1/kite-callback).",
+                        "Sync CNC holdings & GTT stops into Real Trades. Create an app in Kite Developer Console (Redirect URL: https://127.0.0.1/kite-callback) and optionally enable External TOTP for hands-free login.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        TextButton(
+                            onClick = { openUrl("https://developers.kite.trade/") },
+                            contentPadding = PaddingValues(0.dp)
+                        ) {
+                            Text("🔗 Kite Console →", fontSize = 11.5.sp)
+                        }
+                        TextButton(
+                            onClick = { openUrl("https://support.zerodha.com/category/your-zerodha-account/login-credentials/login-problems/articles/totp-login") },
+                            contentPadding = PaddingValues(0.dp)
+                        ) {
+                            Text("🔗 TOTP Guide →", fontSize = 11.5.sp)
+                        }
+                        TextButton(
+                            onClick = { openUrl("https://github.com/satishad4798/vcp_trading#2-zerodha-kite-sync--gtt-stop-loss") },
+                            contentPadding = PaddingValues(0.dp)
+                        ) {
+                            Text("📖 Repo Docs →", fontSize = 11.5.sp)
+                        }
+                    }
                     Spacer(modifier = Modifier.height(8.dp))
                     kiteSessionOk = KiteConnectService.isSessionValidToday(context)
                     kiteUserName = KiteConnectService.getUserName(context)
@@ -598,79 +748,7 @@ fun SettingsScreen(
                     }
                 }
             }
-
-            // Section 5: Start Fresh / Reset Trading Data
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.DeleteForever, contentDescription = null, tint = Color(0xFFEB5757))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Start Fresh (Clear Old History)", fontWeight = FontWeight.Bold, color = Color(0xFFEB5757))
-                    }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        "Backs up paper.db, clears all old trades, orders, signals, and shadow history, and keeps your API/Drive settings intact.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    OutlinedButton(
-                        enabled = !isResetting,
-                        onClick = { showResetConfirm = true },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(if (isResetting) "Resetting..." else "Reset Trade Data & Start Fresh", color = Color(0xFFEB5757))
-                    }
-                }
-            }
         }
-    }
-
-    if (showResetConfirm) {
-        AlertDialog(
-            onDismissRequest = { showResetConfirm = false },
-            title = { Text("Start Fresh from Today?", fontWeight = FontWeight.Bold) },
-            text = {
-                Text(
-                    "This backs up your old paper.db and deletes all previous trades, orders, signals, and shadow history so today starts as Day 1. Your Gemini Key and Drive Sync settings will be kept."
-                )
-            },
-            confirmButton = {
-                Button(
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEB5757)),
-                    onClick = {
-                        showResetConfirm = false
-                        isResetting = true
-                        scope.launch(Dispatchers.IO) {
-                            try {
-                                Python.getInstance().getModule("app_entry")
-                                    .callAttr("reset_trading_data", dataDir.absolutePath)
-                                if (DriveSyncManager.isAutoSyncEnabled(context)) {
-                                    DriveSyncManager.pushDatabaseNow(context, "fresh_reset")
-                                }
-                                withContext(Dispatchers.Main) {
-                                    isResetting = false
-                                    driveLastStatus = prefs.getString(DriveSyncManager.KEY_LAST_STATUS, "") ?: ""
-                                    Toast.makeText(context, "Data cleared! Run Scan Now in Trade Plan to start Day 1.", Toast.LENGTH_LONG).show()
-                                }
-                            } catch (e: Exception) {
-                                withContext(Dispatchers.Main) {
-                                    isResetting = false
-                                    Toast.makeText(context, "Reset failed: ${e.message}", Toast.LENGTH_LONG).show()
-                                }
-                            }
-                        }
-                    }
-                ) {
-                    Text("Confirm Reset")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showResetConfirm = false }) {
-                    Text("Cancel")
-                }
-            }
-        )
     }
 
     if (showKiteLoginDialog) {

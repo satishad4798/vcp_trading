@@ -138,6 +138,42 @@ def fetch_stock_news_today(conn, symbol: str, max_age_hours: int = 20) -> list[d
         return []
 
 
+def load_notification_prefs(root: Path) -> dict:
+    """Load configurable notification preferences with safe defaults."""
+    defaults = {
+        "notify_ai_hold": False,
+        "intraday_move_step_pct": 2,
+        "include_news": True,
+    }
+    cfg = root / "config" / "notification_prefs.json"
+    if cfg.exists():
+        try:
+            raw = json.loads(cfg.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                defaults["notify_ai_hold"] = bool(raw.get("notify_ai_hold", False))
+                step = int(raw.get("intraday_move_step_pct", 2))
+                defaults["intraday_move_step_pct"] = max(0, min(10, step))
+                defaults["include_news"] = bool(raw.get("include_news", True))
+        except Exception:
+            pass
+    return defaults
+
+
+def save_notification_prefs(
+    root: Path, notify_ai_hold: bool, intraday_move_step_pct: int, include_news: bool
+) -> dict:
+    """Persist notification preferences to config/notification_prefs.json."""
+    prefs = {
+        "notify_ai_hold": bool(notify_ai_hold),
+        "intraday_move_step_pct": max(0, min(10, int(intraday_move_step_pct))),
+        "include_news": bool(include_news),
+    }
+    cfg = root / "config" / "notification_prefs.json"
+    cfg.parent.mkdir(parents=True, exist_ok=True)
+    cfg.write_text(json.dumps(prefs, indent=2), encoding="utf-8")
+    return prefs
+
+
 def _record_notif_db(conn, today: str, title: str, body: str, category: str, symbol: str):
     now_ts = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S")
     exists = conn.execute(
@@ -169,6 +205,9 @@ def run_hourly_real_monitor(data_dir: str, include_news: bool = True) -> str:
 
     today = datetime.now(IST).strftime("%Y-%m-%d")
     now_ts = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S")
+    prefs = load_notification_prefs(root)
+    move_step = int(prefs.get("intraday_move_step_pct", 2))
+    effective_news = bool(include_news) and bool(prefs.get("include_news", True))
     syms = sorted({r["symbol"] for r in real_rows})
     quotes = yahoo_fetch.fetch_live_quotes(syms)
 
@@ -247,12 +286,13 @@ def run_hourly_real_monitor(data_dir: str, include_news: bool = True) -> str:
             )
             sent_types.add("STOP_BE_10")
 
-        # 2. Whole +/-1% Intraday Move Alerts (+1%, +2%, +3%... or -1%, -2%, -3%...)
+        # 2. Configurable +/-step% Intraday Move Alerts (0 = Off)
         # Only alert when Yahoo's quote timestamp is from today (prevents re-alerting on holidays)
         is_today_quote = (not q.get("market_date")) or (q.get("market_date") == today)
-        bucket = int(intraday_pct) if is_today_quote else 0  # truncates toward zero
+        bucket = (int(intraday_pct / move_step) * move_step) if (is_today_quote and move_step > 0) else 0
         crossed_new_step = (
-            is_today_quote
+            move_step > 0
+            and is_today_quote
             and bucket != 0
             and bucket != last_bucket
             and (
@@ -288,17 +328,26 @@ def run_hourly_real_monitor(data_dir: str, include_news: bool = True) -> str:
         )
 
         # 3. Fresh Today-Only Breaking News Watchdog (deduplicated permanently in seen_news)
-        if include_news:
+        if effective_news:
             fresh_news = fetch_stock_news_today(conn, sym)
             if fresh_news:
                 neg_item = next((n for n in fresh_news if is_negative_headline(n["title"])), None)
                 top_item = neg_item or fresh_news[0]
                 is_neg = neg_item is not None
-                headline = top_item["title"].rsplit(" - ", 1)[0]
+                raw_title = top_item["title"]
+                if " - " in raw_title:
+                    headline, publisher = raw_title.rsplit(" - ", 1)
+                else:
+                    headline, publisher = raw_title, ""
                 prefix = "🚨 NEGATIVE NEWS" if is_neg else ("🔥 BIG NEWS" if top_item["is_high_impact"] else "📰 News")
-                body = f"{headline} ({top_item['pub_date']})"
+                body = f"{headline.strip()} ({top_item['pub_date']})"
+                if publisher.strip():
+                    body += f"\nSource: {publisher.strip()}"
                 if len(fresh_news) > 1:
                     body += f" (+{len(fresh_news) - 1} more today)"
+                link = (top_item.get("link") or "").strip()
+                if link:
+                    body += f"\n{link}"
                 _emit(
                     "NEWS_ALERT",
                     f"{prefix}: {sym}",

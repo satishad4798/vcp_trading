@@ -11,7 +11,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
+import com.vcp.trading.ui.theme.LocalIsDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -51,7 +51,7 @@ fun InteractiveChartDialog(
 ) {
     val context = LocalContext.current
     val dataDir = remember { VcpApp.getDataDir(context) }
-    val isDark = isSystemInDarkTheme()
+    val isDark = LocalIsDarkTheme.current
 
     // 0: VCP Setup (6M Contractions + Volume Spikes, no MAs), 1: Live 1D (5m), 2: Live 5D (15m), 3: Static Dossier PNG
     var selectedChartMode by remember { mutableIntStateOf(0) }

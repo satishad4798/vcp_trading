@@ -1,8 +1,10 @@
 package com.vcp.trading.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
+import com.vcp.trading.ui.theme.LocalIsDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -42,7 +44,7 @@ fun NotificationsSheet(
     val context = LocalContext.current
     val dataDir = remember { VcpApp.getDataDir(context) }
     val scope = rememberCoroutineScope()
-    val isDark = isSystemInDarkTheme()
+    val isDark = LocalIsDarkTheme.current
 
     var notificationsJson by remember { mutableStateOf<JSONObject?>(null) }
     var loading by remember { mutableStateOf(true) }
@@ -293,6 +295,14 @@ fun NotificationItemCard(
     val isRead = notif.optInt("is_read", 0) == 1
     val createdAt = notif.optString("created_at", "")
 
+    val context = LocalContext.current
+    val urlMatch = remember(body) {
+        Regex("https?://\\S+").find(body)?.value
+    }
+    val displayBody = remember(body, urlMatch) {
+        val cleaned = if (urlMatch != null) body.replace(urlMatch, "").trim() else body
+        cleaned.ifBlank { title }
+    }
     val categoryColor = when (category) {
         "BUY", "GAIN_MOVE" -> if (isDark) Color(0xFF00C087) else Color(0xFF2E7D32)
         "SELL", "LOSS_MOVE", "NEG_NEWS" -> if (isDark) Color(0xFFEB5757) else Color(0xFFC62828)
@@ -402,6 +412,14 @@ fun NotificationReaderDialog(
     targetTabLabel: String = "Open Tab",
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
+    val urlMatch = remember(body) {
+        Regex("https?://\\S+").find(body)?.value
+    }
+    val displayBody = remember(body, urlMatch) {
+        val cleaned = if (urlMatch != null) body.replace(urlMatch, "").trim() else body
+        cleaned.ifBlank { title }
+    }
     val categoryColor = when (category) {
         "BUY", "GAIN_MOVE" -> if (isDark) Color(0xFF00C087) else Color(0xFF2E7D32)
         "SELL", "LOSS_MOVE", "NEG_NEWS" -> if (isDark) Color(0xFFEB5757) else Color(0xFFC62828)
@@ -488,7 +506,7 @@ fun NotificationReaderDialog(
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
                     Text(
-                        text = body.ifBlank { title },
+                        text = displayBody,
                         fontSize = 14.5.sp,
                         lineHeight = 21.sp,
                         color = MaterialTheme.colorScheme.onSurface
@@ -503,6 +521,18 @@ fun NotificationReaderDialog(
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    if (urlMatch != null) {
+                        OutlinedButton(
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(urlMatch)))
+                                }
+                            }
+                        ) {
+                            Text("Open Article", fontSize = 12.5.sp)
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
                     if (onOpenTargetTab != null) {
                         OutlinedButton(onClick = onOpenTargetTab) {
                             Text(targetTabLabel, fontSize = 12.5.sp)

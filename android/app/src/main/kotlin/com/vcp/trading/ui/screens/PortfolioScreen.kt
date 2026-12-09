@@ -8,7 +8,7 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
+import com.vcp.trading.ui.theme.LocalIsDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -58,7 +58,7 @@ fun PortfolioScreen(
     val context = LocalContext.current
     val dataDir = remember { VcpApp.getDataDir(context) }
     val scope = rememberCoroutineScope()
-    val isDark = isSystemInDarkTheme()
+    val isDark = LocalIsDarkTheme.current
 
     var selectedTab by remember { mutableIntStateOf(0) } // 0: Shadow Book, 1: Capital & Stats (when mode == "shadow")
     var shadowFilter by remember { mutableStateOf("OPEN") } // OPEN, ALL, BUY_ZONE, WINNING, CLOSED

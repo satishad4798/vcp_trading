@@ -43,25 +43,25 @@ object KiteConnectService {
     }
 
     fun getApiKey(context: Context): String =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_API_KEY, "")?.trim() ?: ""
+        SecurePrefs.get(context).getString(KEY_API_KEY, "")?.trim() ?: ""
 
     fun getApiSecret(context: Context): String =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_API_SECRET, "")?.trim() ?: ""
+        SecurePrefs.get(context).getString(KEY_API_SECRET, "")?.trim() ?: ""
 
     fun getAccessToken(context: Context): String =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_ACCESS_TOKEN, "")?.trim() ?: ""
+        SecurePrefs.get(context).getString(KEY_ACCESS_TOKEN, "")?.trim() ?: ""
 
     fun getUserName(context: Context): String =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_USER_NAME, "")?.trim() ?: ""
+        SecurePrefs.get(context).getString(KEY_USER_NAME, "")?.trim() ?: ""
 
     fun getUserId(context: Context): String =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_USER_ID, "")?.trim() ?: ""
+        SecurePrefs.get(context).getString(KEY_USER_ID, "")?.trim() ?: ""
 
     fun getPassword(context: Context): String =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_PASSWORD, "") ?: ""
+        SecurePrefs.get(context).getString(KEY_PASSWORD, "") ?: ""
 
     fun getTotpSecret(context: Context): String =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_TOTP_SECRET, "")?.trim() ?: ""
+        SecurePrefs.get(context).getString(KEY_TOTP_SECRET, "")?.trim() ?: ""
 
     fun hasAutoLoginCredentials(context: Context): Boolean =
         getApiKey(context).isNotBlank() &&
@@ -71,21 +71,21 @@ object KiteConnectService {
             getTotpSecret(context).isNotBlank()
 
     fun isSessionValidToday(context: Context): Boolean {
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val prefs = SecurePrefs.get(context)
         val tok = prefs.getString(KEY_ACCESS_TOKEN, "").orEmpty()
         val dt = prefs.getString(KEY_TOKEN_DATE, "").orEmpty()
         return tok.isNotBlank() && dt == tradingSessionDateIst()
     }
 
     fun saveCredentials(context: Context, apiKey: String, apiSecret: String) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        SecurePrefs.get(context).edit()
             .putString(KEY_API_KEY, apiKey.trim())
             .putString(KEY_API_SECRET, apiSecret.trim())
             .apply()
     }
 
     fun saveAutoLoginCredentials(context: Context, userId: String, password: String, totpSecret: String) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        SecurePrefs.get(context).edit()
             .putString(KEY_USER_ID, userId.trim().uppercase())
             .putString(KEY_PASSWORD, password)
             .putString(KEY_TOTP_SECRET, totpSecret.replace(" ", "").trim().uppercase())
@@ -93,7 +93,7 @@ object KiteConnectService {
     }
 
     fun clearSession(context: Context) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        SecurePrefs.get(context).edit()
             .remove(KEY_ACCESS_TOKEN)
             .remove(KEY_TOKEN_DATE)
             .remove(KEY_USER_NAME)
@@ -340,7 +340,7 @@ object KiteConnectService {
             if (token.isBlank()) {
                 return@withContext Result.failure(Exception("Empty access_token from Kite"))
             }
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            SecurePrefs.get(context).edit()
                 .putString(KEY_ACCESS_TOKEN, token)
                 .putString(KEY_USER_NAME, userName)
                 .putString(KEY_TOKEN_DATE, tradingSessionDateIst())
@@ -397,7 +397,7 @@ object KiteConnectService {
         }
     }
 
-    private fun roundToTick(price: Double, tick: Double = 0.10): Double {
+    internal fun roundToTick(price: Double, tick: Double = 0.10): Double {
         if (price <= 0.0 || price.isNaN() || price.isInfinite()) return 0.0
         val snapped = kotlin.math.round(price / tick) * tick
         return String.format(java.util.Locale.US, "%.2f", snapped.coerceAtLeast(tick)).toDouble()

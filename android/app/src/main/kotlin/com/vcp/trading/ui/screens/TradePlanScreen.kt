@@ -10,7 +10,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
+import com.vcp.trading.ui.theme.LocalIsDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -25,7 +25,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -54,12 +57,13 @@ fun TradePlanScreen(
     bridge: VcpBridge,
     statusJson: JSONObject?,
     onRefresh: () -> Unit,
-    mode: String = "actionable"
+    mode: String = "actionable",
+    onRegisterTourTarget: (String, Rect) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val dataDir = remember { VcpApp.getDataDir(context) }
     val scope = rememberCoroutineScope()
-    val isDark = isSystemInDarkTheme()
+    val isDark = LocalIsDarkTheme.current
 
     var selectedSort by remember { mutableStateOf("RANK") } // RANK, VCP, RS, STOP
     var trackerFilter by remember { mutableStateOf("ALL") } // ALL, BUY_ZONE, WINNING, PENDING, STOPPED
@@ -225,7 +229,13 @@ fun TradePlanScreen(
                     FilledTonalButton(
                         onClick = { bridge.runToday() },
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                        modifier = Modifier.height(32.dp)
+                        modifier = Modifier
+                            .height(32.dp)
+                            .onGloballyPositioned { coords ->
+                                if (mode == "actionable") {
+                                    onRegisterTourTarget("scan", coords.boundsInRoot())
+                                }
+                            }
                     ) {
                         Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(14.dp))
                         Spacer(modifier = Modifier.width(4.dp))
@@ -404,14 +414,12 @@ fun TradePlanScreen(
                                 val stop = signal.optDouble("stop", 0.0)
                                 val qty = signal.optInt("suggested_qty", 1)
                                 val act = signal.optString("action", "BUY")
-                                val target = signal.optDouble("ai_target", 0.0).let { if (it.isNaN()) 0.0 else it }
                                 kitePrefill = KiteOrderPrefill(
                                     symbol = sym,
                                     transactionType = "BUY",
                                     qty = qty,
                                     price = if (act == "WAIT-TRIGGER") signal.optDouble("pivot", close) else close,
                                     stopPrice = stop,
-                                    targetPrice = target,
                                     orderType = if (act == "WAIT-TRIGGER") "SL-M" else "LIMIT"
                                 )
                             }
@@ -893,7 +901,7 @@ fun RankedSignalCard(
         )
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
-            // Header: Rank Badge, Symbol, Action Badge, Deep AI pill, Chart & TradingView icon
+            // Header: Rank Badge, Symbol, Action Badge, Deep AI, Chart & Live Chart in one line
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -907,50 +915,56 @@ fun RankedSignalCard(
                         Surface(
                             color = if (isTopPick) Color(0xFFE65100) else MaterialTheme.colorScheme.surfaceVariant,
                             shape = RoundedCornerShape(4.dp),
-                            modifier = Modifier.padding(end = 6.dp)
+                            modifier = Modifier.padding(end = 4.dp)
                         ) {
                             Text(
-                                text = if (isTopPick) "🔥 #$rank" else "#$rank",
+                                text = if (isTopPick) "🔥#$rank" else "#$rank",
                                 color = if (isTopPick) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontSize = 11.sp,
+                                fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
                             )
                         }
                     }
 
                     Text(
                         symbol,
-                        fontSize = 16.5.sp,
+                        fontSize = 14.5.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    val actionBadgeLabel = if (action == "WAIT-TRIGGER") "WAIT" else action
                     Badge(
                         containerColor = actionColor.copy(alpha = 0.2f)
                     ) {
                         Text(
-                            action,
+                            actionBadgeLabel,
                             color = actionColor,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 10.5.sp,
+                            fontSize = 9.5.sp,
                             maxLines = 1,
                             softWrap = false,
-                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                            modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp)
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.width(6.dp))
+                Spacer(modifier = Modifier.width(4.dp))
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     val hasDeep = deepAiReview != null && deepAiReview.optString("detailed_report").isNotBlank()
                     val deepGrade = deepAiReview?.optString("grade", "") ?: ""
                     Surface(
                         onClick = { if (!isRunningDeepAi) onDeepAiAnalyzeSingle() },
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(8.dp),
                         color = if (hasDeep) Color(0xFF00C087).copy(alpha = 0.16f) else Color(0xFFFAB219).copy(alpha = 0.16f),
                         border = BorderStroke(
                             0.75.dp,
@@ -958,26 +972,28 @@ fun RankedSignalCard(
                         )
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             if (isRunningDeepAi) {
                                 CircularProgressIndicator(
-                                    modifier = Modifier.size(11.dp),
-                                    strokeWidth = 1.6.dp,
+                                    modifier = Modifier.size(10.dp),
+                                    strokeWidth = 1.5.dp,
                                     color = Color(0xFFFAB219)
                                 )
+                                Spacer(modifier = Modifier.width(3.dp))
                                 Text(
-                                    "Deep…",
-                                    fontSize = 10.5.sp,
+                                    "AI…",
+                                    fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
                                     color = if (isDark) Color(0xFFFAB219) else Color(0xFF8D5B00)
                                 )
                             } else {
                                 Text(
-                                    if (hasDeep && deepGrade.isNotBlank()) "✨ Deep ($deepGrade)" else "✨ Deep AI",
-                                    fontSize = 10.5.sp,
+                                    if (hasDeep && deepGrade.isNotBlank()) "✨AI Report ($deepGrade)" else "✨AI Report",
+                                    fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     softWrap = false,
@@ -990,23 +1006,50 @@ fun RankedSignalCard(
                             }
                         }
                     }
-                    Spacer(modifier = Modifier.width(2.dp))
-                    IconButton(
+
+                    Surface(
                         onClick = onOpenLiveChart,
-                        modifier = Modifier.size(28.dp)
+                        shape = RoundedCornerShape(8.dp),
+                        color = Color.Transparent,
+                        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant)
                     ) {
-                        Text("📊", fontSize = 14.sp)
-                    }
-                    IconButton(
-                        onClick = { onOpenTradingView(symbol) },
-                        modifier = Modifier.size(28.dp)
-                    ) {
-                        Icon(
-                            Icons.Filled.OpenInNew,
-                            contentDescription = "TradingView",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
+                        Text(
+                            "📊Chart",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
                         )
+                    }
+
+                    Surface(
+                        onClick = { onOpenTradingView(symbol) },
+                        shape = RoundedCornerShape(8.dp),
+                        color = Color.Transparent,
+                        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Filled.OpenInNew,
+                                contentDescription = "Live Chart",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(11.dp)
+                            )
+                            Spacer(modifier = Modifier.width(2.dp))
+                            Text(
+                                "Live",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
                 }
             }

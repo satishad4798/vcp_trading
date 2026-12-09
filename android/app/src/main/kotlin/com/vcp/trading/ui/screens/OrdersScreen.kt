@@ -5,7 +5,7 @@ import com.vcp.trading.ui.fmtIn
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
+import com.vcp.trading.ui.theme.LocalIsDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -38,7 +38,7 @@ fun OrdersScreen(
     var selectedTab by remember { mutableIntStateOf(0) }
     var historyFilter by remember { mutableStateOf("ALL") } // ALL, OPEN, CLOSED, BUY_ZONE
     var viewingChartFor by remember { mutableStateOf<JSONObject?>(null) }
-    val isDark = isSystemInDarkTheme()
+    val isDark = LocalIsDarkTheme.current
 
     val openOrders = statusJson?.optJSONArray("open_orders") ?: JSONArray()
     val shadowTrackerObj = statusJson?.optJSONObject("shadow_tracker")

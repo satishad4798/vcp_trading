@@ -1,0 +1,26 @@
+# 02 — Trading, Stop-Loss & Kite GTT Rules
+
+## 1. VCP Strategy & Paper Engine (`config/paper.json`)
+
+- **Capital & Risk:** Paper capital ₹5,00,000, `1.0%` risk per trade, `25%` max position size, `0.1%` slippage, and transaction costs (`0.12%` buy, `0.12%` + ₹16 flat sell).
+- **Market State Sizing:** `1.0x` in `STRONG` / `RECOVERING`, `0.5x` in `WEAK` / `UNKNOWN`.
+- **VCP Setup Rules:** Minimum 2 contractions (`MAX_FIRST_CONTRACTION: 0.35`, `MAX_LAST_CONTRACTION: 0.12`), 20–260 day base, max `8%` stop, `5%` buy zone, `1.4x` breakout volume multiplier.
+- **Setup Identity:** A setup is uniquely identified by `(symbol, pivot)` to prevent duplicate entries or re-entries on the same pivot during cooldown.
+- **Paper Exits:** Move stop to breakeven at `+10%`; trim `1/3` at `+20%` unless the 8-week hold rule (`>= +25%` within 15 days -> hold 40 days) triggers; exit failed breakouts (`>3%` below pivot within 5 days); trail remaining shares with the 21-EMA.
+
+## 2. Real Trades Lifecycle (`account = 'REAL'`)
+
+- Configurable real capital (default ₹10,00,000).
+- Supports full trade lifecycle: entry (`OPEN`), trailing stop/target updates (`MANUAL_TRAIL`), partial profit booking (reduces open quantity and accumulates realized P&L), and full close (`CLOSED` with realized P&L and R-multiple).
+
+## 3. Kite Connect Orders & Stop-Loss GTT
+
+- **Tick Size:** All NSE order and GTT prices are snapped to `0.10` tick increments.
+- **Single-Leg Stop-Loss GTT:** Orders from the app place single-leg (`single`) SELL GTTs for downside protection (no upper OCO target leg, preserving manual trailing flexibility).
+- **Trigger & Limit Price:** Stop-loss GTTs specify a **GTT Trigger** and a **GTT Limit Price** (defaulting to `-0.5%` below Trigger, snapped to `0.10` tick).
+- **Portfolio Stop-Loss Source:** The **GTT Limit Price** is stored and displayed as the active stop-loss (`current_stop`) on Portfolio cards and synced from active Kite SELL GTTs.
+
+### Acceptance Criteria
+- **Given** a GTT Trigger of `₹1000.00` without a manual Limit override, **When** the GTT Limit Price is computed, **Then** it defaults to `₹995.00` (`-0.5%` snapped to `0.10` tick).
+- **Given** a BUY + GTT submission, **When** the GTT is created via Kite Connect, **Then** it is placed as a single-leg (`single`) Stop-Loss GTT.
+- **Given** an active Kite SELL GTT with trigger `434.10` and limit `431.90`, **When** Kite holdings sync runs, **Then** the open real trade's `current_stop` is set to `431.90`.

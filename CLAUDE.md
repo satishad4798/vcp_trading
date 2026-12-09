@@ -4,6 +4,17 @@ Swing-trading decision support for **Indian stocks**, built on Mark Minervini's 
 Goal: BUY / WAIT / HOLD / SELL calls with entry, stop, size and exit plan. Also runs a **₹5L paper-trading account**
 to measure and tune the setup. Not investment advice. Real money is never traded by this repo.
 
+## Spec-Driven Development (Mandatory)
+- **Source of truth:** `specs/` (`specs/01-*.md` to `specs/04-*.md` and `specs/decisions/`).
+- **Workflow for every change:** **Spec first → Failing Test (Red) → Implement (Green) → Verify & Deploy → Update Living Spec**.
+- **High-level only:** Capture architecture, domain rules, data/API contracts, and `Given / When / Then` acceptance criteria — never minor UI tweaks or internal variable names.
+- **Modify in place:** When a design changes, update the existing `specs/0*.md` directly so it always reads like a clean day-1 specification. Never keep obsolete behavior or append "enhancement/patch" logs (Git tracks history); delete temporary `specs/changes/*` files once merged.
+- **Verification gates:**
+  - `.venv/bin/python -m unittest discover -s tests -p "test_specs*.py" -v`
+  - `.venv/bin/python tests/test_paper_engine.py`
+  - `.venv/bin/python scripts/check_sync_parity.py`
+  - `cd android && ./gradlew testDebugUnitTest assembleDebug`
+
 ## Pipeline
 1. **Universe**: Chartink screener **sam47** (https://chartink.com/screener/sam47). `scripts/chartink_fetch.py` reads
    `atlas_query` from the page's `:scan-json` and POSTs it to `/screener/process` with the CSRF token. Output: `data/screener_sam47.csv`.

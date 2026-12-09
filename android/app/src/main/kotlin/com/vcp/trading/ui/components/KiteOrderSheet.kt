@@ -6,7 +6,7 @@ import android.content.Context
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
-import androidx.compose.foundation.isSystemInDarkTheme
+import com.vcp.trading.ui.theme.LocalIsDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -40,7 +40,6 @@ data class KiteOrderPrefill(
     val qty: Int = 1,
     val price: Double = 0.0,
     val stopPrice: Double = 0.0,
-    val targetPrice: Double = 0.0,
     val orderType: String = "LIMIT",
     val gttOnly: Boolean = false,
     val existingGttId: Int = 0,
@@ -56,7 +55,7 @@ fun KiteOrderConfirmDialog(
     val context = LocalContext.current
     val dataDir = remember { VcpApp.getDataDir(context) }
     val scope = rememberCoroutineScope()
-    val isDark = isSystemInDarkTheme()
+    val isDark = LocalIsDarkTheme.current
 
     var txType by remember { mutableStateOf(prefill.transactionType) }
     var orderType by remember { mutableStateOf(prefill.orderType) }
@@ -68,7 +67,6 @@ fun KiteOrderConfirmDialog(
         mutableStateOf(if (lim > 0) String.format(java.util.Locale.US, "%.2f", lim) else "")
     }
     var limitEditedManually by remember { mutableStateOf(false) }
-    var targetText by remember { mutableStateOf(if (prefill.targetPrice > 0) String.format(java.util.Locale.US, "%.2f", prefill.targetPrice) else "") }
     var includeGtt by remember { mutableStateOf(prefill.stopPrice > 0 || prefill.gttOnly) }
 
     var isSubmitting by remember { mutableStateOf(false) }
@@ -218,15 +216,6 @@ fun KiteOrderConfirmDialog(
                                 modifier = Modifier.weight(1f)
                             )
                         }
-                        if (!prefill.gttOnly) {
-                            OutlinedTextField(
-                                value = targetText,
-                                onValueChange = { targetText = it },
-                                label = { Text("Target OCO (optional, ₹)") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
                         Text(
                             "Portfolio card uses GTT Limit Price as Stop-Loss. Default Limit is -0.5% below Trigger (0.10 tick).",
                             style = MaterialTheme.typography.labelSmall,
@@ -264,7 +253,6 @@ fun KiteOrderConfirmDialog(
                             val stopLimit = stopLimitText.toDoubleOrNull() ?: 0.0
                             val effectiveLimit = if (stopLimit > 0.0) kotlin.math.round(stopLimit * 10.0) / 10.0
                             else kotlin.math.round((stop * 0.995) * 10.0) / 10.0
-                            val target = targetText.toDoubleOrNull() ?: 0.0
                             isSubmitting = true
                             statusError = null
                             scope.launch {
@@ -277,7 +265,7 @@ fun KiteOrderConfirmDialog(
                                     val gttRes = if (prefill.existingGttId > 0) {
                                         KiteConnectService.modifyGttStop(context, prefill.existingGttId, prefill.symbol, qty, stop, price, effectiveLimit)
                                     } else {
-                                        KiteConnectService.placeGttStop(context, prefill.symbol, qty, stop, price, target, effectiveLimit)
+                                        KiteConnectService.placeGttStop(context, prefill.symbol, qty, stop, price, 0.0, effectiveLimit)
                                     }
                                     gttRes.onSuccess { gttId ->
                                         if (prefill.tradeId > 0) {
@@ -307,7 +295,7 @@ fun KiteOrderConfirmDialog(
                                     ordRes.onSuccess { orderId ->
                                         var extraMsg = "Kite Order #$orderId placed!"
                                         if (includeGtt && txType == "BUY" && stop > 0) {
-                                            val gttRes = KiteConnectService.placeGttStop(context, prefill.symbol, qty, stop, price, target, effectiveLimit)
+                                            val gttRes = KiteConnectService.placeGttStop(context, prefill.symbol, qty, stop, price, 0.0, effectiveLimit)
                                             gttRes.onSuccess { gid -> extraMsg += " + GTT SL #$gid @ ₹$effectiveLimit" }
                                                 .onFailure { gErr -> extraMsg += " (GTT note: ${gErr.message})" }
                                         }

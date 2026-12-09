@@ -10,6 +10,7 @@ import androidx.core.content.ContextCompat
 import com.chaquo.python.Python
 import com.vcp.trading.VcpApp
 import com.vcp.trading.service.GeminiReviewService
+import com.vcp.trading.service.SecurePrefs
 import com.vcp.trading.service.TradingService
 import com.vcp.trading.sync.DriveSyncManager
 import kotlinx.coroutines.CoroutineScope
@@ -39,8 +40,7 @@ class VcpBridge(
     fun aiReview() = aiReview("")
 
     fun aiReview(symbolsCsv: String = "", onFinished: (() -> Unit)? = null) {
-        val prefs = context.getSharedPreferences("vcp_prefs", Context.MODE_PRIVATE)
-        val apiKey = prefs.getString("gemini_api_key", "") ?: ""
+        val apiKey = SecurePrefs.get(context).getString("gemini_api_key", "") ?: ""
         val targetLabel = if (symbolsCsv.isBlank()) "Actionable Plan" else symbolsCsv
 
         if (apiKey.isNotBlank()) {
@@ -63,8 +63,7 @@ class VcpBridge(
     }
 
     fun realHoldingsAiReview(symbolsCsv: String = "", onFinished: (() -> Unit)? = null) {
-        val prefs = context.getSharedPreferences("vcp_prefs", Context.MODE_PRIVATE)
-        val apiKey = prefs.getString("gemini_api_key", "") ?: ""
+        val apiKey = SecurePrefs.get(context).getString("gemini_api_key", "") ?: ""
         if (apiKey.isNotBlank()) {
             scope.launch(Dispatchers.Main) {
                 Toast.makeText(context, "Running Gemini AI review on active Real Holdings...", Toast.LENGTH_SHORT).show()
@@ -155,8 +154,7 @@ class VcpBridge(
 
     fun deepAiAnalyzeStock(symbol: String, onFinished: (Result<JSONObject>) -> Unit) {
         scope.launch(Dispatchers.Main) {
-            val prefs = context.getSharedPreferences("vcp_prefs", Context.MODE_PRIVATE)
-            val apiKey = prefs.getString("gemini_api_key", "") ?: ""
+            val apiKey = SecurePrefs.get(context).getString("gemini_api_key", "") ?: ""
             if (apiKey.isBlank()) {
                 exportDeepPromptAndShare(symbol)
                 onFinished(Result.failure(IllegalArgumentException("Gemini API key missing — Deep AI prompt copied to clipboard instead.")))

@@ -1320,6 +1320,21 @@ def get_status(data_dir: str) -> str:
     }, default=str)
 
 
+def get_notification_prefs(data_dir: str) -> str:
+    root = setup_env(data_dir)
+    return json.dumps(real_monitor.load_notification_prefs(root))
+
+
+def set_notification_prefs(
+    data_dir: str, notify_ai_hold: bool, intraday_move_step_pct: int, include_news: bool
+) -> str:
+    root = setup_env(data_dir)
+    prefs = real_monitor.save_notification_prefs(
+        root, notify_ai_hold, intraday_move_step_pct, include_news
+    )
+    return json.dumps(prefs)
+
+
 def get_notifications(data_dir: str) -> str:
     """Return all notifications grouped by date (real alerts only, no fake seeds)."""
     root = setup_env(data_dir)
@@ -2030,6 +2045,8 @@ def record_real_ai_review(data_dir: str, review_text: str) -> str:
         syms = [r["symbol"] for r in real_rows]
         quotes = yahoo_fetch.fetch_live_quotes(syms) if syms else {}
 
+        prefs = real_monitor.load_notification_prefs(root)
+        notify_hold = bool(prefs.get("notify_ai_hold", False))
         count = 0
         notifications_to_post = []
         for h in items:
@@ -2056,46 +2073,48 @@ def record_real_ai_review(data_dir: str, review_text: str) -> str:
                 (today, sym, action, horizon, vp, stop_plan, detail, entry, ltp, pnl_pct, now_ts),
             )
 
-            notif_title = f"🤖 Real AI Review: {sym} → {action} ({pnl_pct:+.1f}%)"
-            parts = []
-            if entry > 0:
-                parts.append(f"Buy ₹{entry:,.2f} • LTP ₹{ltp:,.2f} ({pnl_pct:+.1f}%)")
-            if horizon:
-                parts.append(f"Hold Till: {horizon}")
-            if vp:
-                parts.append(f"Vol/Price: {vp}")
-            if stop_plan:
-                parts.append(f"Stop Plan: {stop_plan}")
-            if detail:
-                parts.append(detail)
-            notif_body = "\n".join(parts)
+            should_notify = (action != "HOLD") or notify_hold
+            if should_notify:
+                notif_title = f"🤖 Real AI Review: {sym} → {action} ({pnl_pct:+.1f}%)"
+                parts = []
+                if entry > 0:
+                    parts.append(f"Buy ₹{entry:,.2f} • LTP ₹{ltp:,.2f} ({pnl_pct:+.1f}%)")
+                if horizon:
+                    parts.append(f"Hold Till: {horizon}")
+                if vp:
+                    parts.append(f"Vol/Price: {vp}")
+                if stop_plan:
+                    parts.append(f"Stop Plan: {stop_plan}")
+                if detail:
+                    parts.append(detail)
+                notif_body = "\n".join(parts)
 
-            exists = conn.execute(
-                "SELECT 1 FROM notifications WHERE date_group=? AND title=? AND category='REAL_AI'",
-                (today, notif_title),
-            ).fetchone()
-            if not exists:
-                conn.execute(
-                    "INSERT INTO notifications(created_at, date_group, title, body, category, symbol, is_read) "
-                    "VALUES(?,?,?,?,'REAL_AI',?,0)",
-                    (now_ts, today, notif_title, notif_body, sym),
-                )
-            else:
-                conn.execute(
-                    "UPDATE notifications SET body=?, created_at=?, is_read=0 WHERE date_group=? AND title=? AND category='REAL_AI'",
-                    (notif_body, now_ts, today, notif_title),
-                )
+                exists = conn.execute(
+                    "SELECT 1 FROM notifications WHERE date_group=? AND title=? AND category='REAL_AI'",
+                    (today, notif_title),
+                ).fetchone()
+                if not exists:
+                    conn.execute(
+                        "INSERT INTO notifications(created_at, date_group, title, body, category, symbol, is_read) "
+                        "VALUES(?,?,?,?,'REAL_AI',?,0)",
+                        (now_ts, today, notif_title, notif_body, sym),
+                    )
+                else:
+                    conn.execute(
+                        "UPDATE notifications SET body=?, created_at=?, is_read=0 WHERE date_group=? AND title=? AND category='REAL_AI'",
+                        (notif_body, now_ts, today, notif_title),
+                    )
 
-            is_neg_action = action in ("EXIT", "SELL")
-            notifications_to_post.append({
-                "kind": "NEGATIVE_ALERT" if is_neg_action else "REAL_AI_REVIEW",
-                "group": "negative" if is_neg_action else "real_ai",
-                "title": notif_title,
-                "body": notif_body,
-                "symbol": sym,
-                "category": "REAL_AI",
-                "tab": 1,
-            })
+                is_neg_action = action in ("EXIT", "SELL")
+                notifications_to_post.append({
+                    "kind": "NEGATIVE_ALERT" if is_neg_action else "REAL_AI_REVIEW",
+                    "group": "negative" if is_neg_action else "real_ai",
+                    "title": notif_title,
+                    "body": notif_body,
+                    "symbol": sym,
+                    "category": "REAL_AI",
+                    "tab": 1,
+                })
             count += 1
 
         conn.commit()
