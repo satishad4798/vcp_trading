@@ -180,156 +180,156 @@ fun TradePlanScreen(
         }
     }
 
-    Column(
-        modifier = Modifier.fillMaxSize()
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-            // Compact Section Header + Date (Regime is already in top-right badge)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = if (mode == "actionable") "Actionable Plan (${actionableSignals.size})" else "Watchlist (${signalsList.size})",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                if (runDate.isNotBlank()) {
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                // Compact Section Header + Date (scrolls with content)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
-                        text = "Scan: $runDate",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = if (mode == "actionable") "Actionable Plan (${actionableSignals.size})" else "Watchlist (${signalsList.size})",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
+                    if (runDate.isNotBlank()) {
+                        Text(
+                            text = "Scan: $runDate",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                // Compact Single-Row Action & AI Bar
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    item {
+                        OutlinedButton(
+                            onClick = { showSingleStockDialog = true },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                            modifier = Modifier.height(32.dp)
+                        ) {
+                            Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Stock", fontSize = 11.5.sp)
+                        }
+                    }
+                    item {
+                        FilledTonalButton(
+                            onClick = { bridge.runToday() },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                            modifier = Modifier
+                                .height(32.dp)
+                                .onGloballyPositioned { coords ->
+                                    if (mode == "actionable") {
+                                        onRegisterTourTarget("scan", coords.boundsInRoot())
+                                    }
+                                }
+                        ) {
+                            Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Scan", fontSize = 11.5.sp)
+                        }
+                    }
+                    item {
+                        OutlinedButton(
+                            onClick = { bridge.aiReview() },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                            modifier = Modifier
+                                .height(32.dp)
+                                .onGloballyPositioned { coords ->
+                                    if (mode == "actionable") {
+                                        onRegisterTourTarget("gemini_ai", coords.boundsInRoot())
+                                    }
+                                }
+                        ) {
+                            Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(13.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Gemini AI", fontSize = 11.5.sp)
+                        }
+                    }
+                    item {
+                        OutlinedButton(
+                            onClick = { bridge.exportPromptAndShare() },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                            modifier = Modifier
+                                .height(32.dp)
+                                .onGloballyPositioned { coords ->
+                                    if (mode == "actionable") {
+                                        onRegisterTourTarget("claude_ai", coords.boundsInRoot())
+                                    }
+                                }
+                        ) {
+                            Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(13.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Claude", fontSize = 11.5.sp)
+                        }
+                    }
+                }
+
+                // Smart Sorting Filter Chips (Strongest to Weakest)
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    item {
+                        FilterChip(
+                            selected = selectedSort == "RANK",
+                            onClick = { selectedSort = "RANK" },
+                            label = { Text("🔥 Top Ranked", fontSize = 12.sp) },
+                            leadingIcon = if (selectedSort == "RANK") {
+                                { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(14.dp)) }
+                            } else null
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = selectedSort == "AI",
+                            onClick = { selectedSort = "AI" },
+                            label = { Text("✨ AI Grade", fontSize = 12.sp) }
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = selectedSort == "VCP",
+                            onClick = { selectedSort = "VCP" },
+                            label = { Text("VCP (5 ➔ 1)", fontSize = 12.sp) }
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = selectedSort == "RS",
+                            onClick = { selectedSort = "RS" },
+                            label = { Text("RS Rating (High ➔ Low)", fontSize = 12.sp) }
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = selectedSort == "STOP",
+                            onClick = { selectedSort = "STOP" },
+                            label = { Text("Tightest Stop %", fontSize = 12.sp) }
+                        )
+                    }
                 }
             }
+        }
 
-            // Compact Single-Row Action & AI Bar (no duplicate Regime/Date or Paste clutter)
-            LazyRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                item {
-                    OutlinedButton(
-                        onClick = { showSingleStockDialog = true },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                        modifier = Modifier.height(32.dp)
-                    ) {
-                        Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(14.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Stock", fontSize = 11.5.sp)
-                    }
-                }
-                item {
-                    FilledTonalButton(
-                        onClick = { bridge.runToday() },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                        modifier = Modifier
-                            .height(32.dp)
-                            .onGloballyPositioned { coords ->
-                                if (mode == "actionable") {
-                                    onRegisterTourTarget("scan", coords.boundsInRoot())
-                                }
-                            }
-                    ) {
-                        Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(14.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Scan", fontSize = 11.5.sp)
-                    }
-                }
-                item {
-                    OutlinedButton(
-                        onClick = { bridge.aiReview() },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                        modifier = Modifier
-                            .height(32.dp)
-                            .onGloballyPositioned { coords ->
-                                if (mode == "actionable") {
-                                    onRegisterTourTarget("gemini_ai", coords.boundsInRoot())
-                                }
-                            }
-                    ) {
-                        Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(13.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Gemini AI", fontSize = 11.5.sp)
-                    }
-                }
-                item {
-                    OutlinedButton(
-                        onClick = { bridge.exportPromptAndShare() },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                        modifier = Modifier
-                            .height(32.dp)
-                            .onGloballyPositioned { coords ->
-                                if (mode == "actionable") {
-                                    onRegisterTourTarget("claude_ai", coords.boundsInRoot())
-                                }
-                            }
-                    ) {
-                        Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(13.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Claude", fontSize = 11.5.sp)
-                    }
-                }
-            }
-
-            // Smart Sorting Filter Chips (Strongest to Weakest)
-            LazyRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                item {
-                    FilterChip(
-                        selected = selectedSort == "RANK",
-                        onClick = { selectedSort = "RANK" },
-                        label = { Text("🔥 Top Ranked", fontSize = 12.sp) },
-                        leadingIcon = if (selectedSort == "RANK") {
-                            { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(14.dp)) }
-                        } else null
-                    )
-                }
-                item {
-                    FilterChip(
-                        selected = selectedSort == "AI",
-                        onClick = { selectedSort = "AI" },
-                        label = { Text("✨ AI Grade", fontSize = 12.sp) }
-                    )
-                }
-                item {
-                    FilterChip(
-                        selected = selectedSort == "VCP",
-                        onClick = { selectedSort = "VCP" },
-                        label = { Text("VCP (5 ➔ 1)", fontSize = 12.sp) }
-                    )
-                }
-                item {
-                    FilterChip(
-                        selected = selectedSort == "RS",
-                        onClick = { selectedSort = "RS" },
-                        label = { Text("RS Rating (High ➔ Low)", fontSize = 12.sp) }
-                    )
-                }
-                item {
-                    FilterChip(
-                        selected = selectedSort == "STOP",
-                        onClick = { selectedSort = "STOP" },
-                        label = { Text("Tightest Stop %", fontSize = 12.sp) }
-                    )
-                }
-            }
-
-            // Signals List
-            if (displayList.isEmpty()) {
+        if (displayList.isEmpty()) {
+            item {
                 Box(
                     modifier = Modifier
-                        .fillMaxSize()
+                        .fillMaxWidth()
                         .padding(24.dp),
                     contentAlignment = Alignment.Center
                 ) {
@@ -340,12 +340,8 @@ fun TradePlanScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
+            }
+        } else {
                     if (mode == "actionable" && aiMarketBrief.isNotBlank()) {
                         item {
                             val isStaleBrief = aiBriefDate.isNotBlank() && runDate.isNotBlank() && aiBriefDate != runDate
@@ -439,9 +435,8 @@ fun TradePlanScreen(
                             onRegisterTourTarget = if (isFirstCard) onRegisterTourTarget else { _, _ -> }
                         )
                     }
-                }
-            }
         }
+    }
 
     // Quick Dialog to Log Real Trade
     loggingTrade?.let { sig ->
