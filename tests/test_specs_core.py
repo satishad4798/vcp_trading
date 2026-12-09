@@ -492,13 +492,21 @@ class NotificationPrefsSpecTest(unittest.TestCase):
         app_entry.add_real_trade(str(self.data_dir), "INFY", "2026-12-08", 1800.0, 5, 1700.0)
         app_entry.mark_all_notifications_read(str(self.data_dir))
 
-        review_payload = json.dumps([
-            {"symbol": "TCS", "action": "HOLD", "hold_horizon": "2-4 weeks", "stop_plan": "Keep 3800"},
-            {"symbol": "INFY", "action": "EXIT", "hold_horizon": "Now", "stop_plan": "Exit immediately"},
-        ])
+        review_payload = json.dumps({
+            "portfolio_summary": "Tighten stops on laggards and hold leaders.",
+            "holdings": [
+                {"symbol": "TCS", "action": "HOLD", "hold_horizon": "2-4 weeks", "stop_plan": "Keep 3800"},
+                {"symbol": "INFY", "action": "EXIT", "hold_horizon": "Now", "stop_plan": "Exit immediately"},
+            ],
+        })
         res = json.loads(app_entry.record_real_ai_review(str(self.data_dir), review_payload))
         self.assertTrue(res["success"])
         self.assertEqual(res["recorded_count"], 2)
+        status_after = json.loads(app_entry.get_status(str(self.data_dir)))
+        self.assertEqual(
+            (status_after.get("ai_brief") or {}).get("portfolio_advice"),
+            "Tighten stops on laggards and hold leaders.",
+        )
 
         # Only INFY (EXIT) should emit a notification, not TCS (HOLD)
         posted = res["notifications_to_post"]

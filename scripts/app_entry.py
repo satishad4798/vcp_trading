@@ -2114,6 +2114,15 @@ def record_real_ai_review(data_dir: str, review_text: str) -> str:
             return json.dumps({"success": False, "error": "JSON must contain holdings[] list"})
 
         conn = db.connect(db_file)
+        portfolio_summary = str(payload.get("portfolio_summary") or "").strip() if isinstance(payload, dict) else ""
+        if portfolio_summary:
+            conn.execute(
+                "INSERT INTO ai_briefs(review_date, market_brief, portfolio_advice, created_at) "
+                "VALUES(?, '', ?, ?) "
+                "ON CONFLICT(review_date) DO UPDATE SET "
+                "portfolio_advice=excluded.portfolio_advice, created_at=excluded.created_at",
+                (today, portfolio_summary, now_ts),
+            )
         real_rows = db.open_trades(conn, "REAL")
         real_by_sym = {r["symbol"]: dict(r) for r in real_rows}
         syms = [r["symbol"] for r in real_rows]
