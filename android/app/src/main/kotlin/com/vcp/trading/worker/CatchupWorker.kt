@@ -98,6 +98,28 @@ class CatchupWorker(
                         shouldPushDrive = true
                     }
                 }
+
+                // 4. Once-nightly 20:45+ IST News Digest (holdings + Plan/Watchlist critical + 1x/day Gemini batch)
+                val lastNightNewsDate = prefs.getString("last_night_news_date", "") ?: ""
+                if (nowTime.isAfter(LocalTime.of(20, 45)) && lastNightNewsDate != todayStr) {
+                    Log.i(TAG, "CatchupWorker running 9 PM IST Night News Digest...")
+                    val nightStr = realMonitor.callAttr(
+                        "run_hourly_real_monitor",
+                        dataDir.absolutePath,
+                        true,
+                        true,
+                        geminiKey
+                    ).toString()
+                    val nightJson = JSONObject(nightStr)
+                    if (nightJson.optBoolean("ok", false)) {
+                        prefs.edit().putString("last_night_news_date", todayStr).apply()
+                        val nightAlerts = nightJson.optJSONArray("notifications_to_post")
+                        if (nightAlerts != null && nightAlerts.length() > 0) {
+                            NotificationHelper.postFromArray(applicationContext, nightAlerts)
+                        }
+                        shouldPushDrive = true
+                    }
+                }
             }
 
             if (shouldPushDrive && DriveSyncManager.isAutoSyncEnabled(applicationContext)) {

@@ -1229,6 +1229,21 @@
             <div style="font-weight:700;color:var(--green);font-size:13px;">💼 AI Holdings Advice${aiBrief.review_date ? ` (${esc(aiBrief.review_date)})` : ''}</div>
             <div style="font-size:12.5px;white-space:pre-line;">${esc(aiBrief.portfolio_advice)}</div>
           </div>` : '';
+        const dismissedCritSet = new Set(JSON.parse(localStorage.getItem('vcp_dismissed_critical_news') || '[]'));
+        const critNews = (DATA.critical_news_alerts || []).filter(c => !dismissedCritSet.has(c.title_hash));
+        const critNewsHtml = critNews.length ? `
+          <div class="card" style="margin-bottom:14px;border-color:var(--red);">
+            <div style="font-weight:700;color:var(--red);font-size:13px;">🚨 Critical News Alerts (±5% Catalysts)</div>
+            ${critNews.map(cn => {
+              const sent = (cn.sentiment || 'NEUTRAL').toUpperCase();
+              const tagStyle = sent === 'NEGATIVE' ? 'background:rgba(235,87,87,0.18);color:var(--red);' : (sent === 'POSITIVE' ? 'background:rgba(0,192,135,0.18);color:var(--green);' : 'background:rgba(250,178,25,0.2);color:var(--amber);');
+              const tagTxt = sent === 'NEGATIVE' ? '▼ NEG' : (sent === 'POSITIVE' ? '▲ POS' : '• CRIT');
+              const scopeTag = cn.scope || 'HOLDING';
+              const headline = (cn.title || '').split(' - ')[0];
+              const linkHtml = cn.link ? `<a href="${esc(cn.link)}" target="_blank" style="color:var(--text);text-decoration:underline;">${esc(headline)} ↗</a>` : esc(headline);
+              return `<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;font-size:12px;margin-top:5px;"><div><span style="${tagStyle}padding:1px 5px;border-radius:4px;font-weight:700;font-size:10px;margin-right:4px;">${tagTxt}</span><span class="pill pill-blue" style="font-size:10px;margin-right:4px;">${esc(scopeTag)}</span><b>${esc(cn.symbol)}</b>: ${linkHtml} <span class="muted">(${esc(cn.source || cn.pub_date)})</span></div><button onclick='const s=new Set(JSON.parse(localStorage.getItem("vcp_dismissed_critical_news")||"[]"));s.add(${JSON.stringify(cn.title_hash)});localStorage.setItem("vcp_dismissed_critical_news",JSON.stringify([...s]));renderPortfolio();' style="padding:1px 6px;font-size:11px;">✕</button></div>`;
+            }).join('')}
+          </div>` : '';
         const advisorHtml = (alerts.length || swaps.length) ? `
           <div class="card" style="margin-bottom:14px;border-color:var(--amber);">
             ${alerts.length ? `<div style="font-weight:700;color:var(--red);font-size:13px;">⚡ Action Required on Holdings</div>${alerts.map(a => {
@@ -1259,6 +1274,7 @@
             <div><div class="metric-label" style="display:flex;justify-content:space-between;align-items:center;"><span>Total P&amp;L</span><button onclick="localStorage.setItem('vcp_privacy_mode', localStorage.getItem('vcp_privacy_mode')==='1'?'0':'1'); renderPortfolio();" style="font-size:10px;padding:1px 6px;">${isPriv ? '👁 Show ₹' : '🙈 Hide ₹'}</button></div><div class="metric-val ${cls(realPort.total_pnl)}">${maskAmt(realPort.total_pnl, sign(realPort.total_pnl))} (${sign(realPort.total_pnl_pct)}${fmtNum(realPort.total_pnl_pct)}%)</div></div>
           </div>
           ${adviceHtml}
+          ${critNewsHtml}
           ${advisorHtml}
           ${newsHtml}
           ${realHoldings.length ? realHoldings.map(h => `

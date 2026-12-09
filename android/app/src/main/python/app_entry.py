@@ -1260,16 +1260,36 @@ def get_status(data_dir: str) -> str:
     if held_real_syms:
         placeholders = ",".join("?" for _ in held_real_syms)
         news_rows = conn.execute(
-            f"SELECT symbol, title, link, pub_date, is_high_impact, first_seen FROM seen_news "
-            f"WHERE symbol IN ({placeholders}) ORDER BY first_seen DESC LIMIT 12",
+            f"SELECT title_hash, symbol, title, link, pub_date, is_high_impact, first_seen, "
+            f"sentiment, COALESCE(is_critical,0) AS is_critical, COALESCE(ai_scored,0) AS ai_scored, "
+            f"COALESCE(scope,'HOLDING') AS scope "
+            f"FROM seen_news WHERE symbol IN ({placeholders}) ORDER BY first_seen DESC LIMIT 12",
             tuple(held_real_syms),
         ).fetchall()
         for nr in news_rows:
             item = dict(nr)
             raw_t = str(item.get("title") or "")
-            item["sentiment"] = real_monitor.classify_news_sentiment(raw_t)
+            item["sentiment"] = item.get("sentiment") or real_monitor.classify_news_sentiment(raw_t)
+            item["is_critical"] = bool(item.get("is_critical"))
+            item["ai_scored"] = bool(item.get("ai_scored"))
             item["source"] = raw_t.rsplit(" - ", 1)[1].strip() if " - " in raw_t else ""
             real_news.append(item)
+
+    # Sticky critical news alerts across Holdings, Plan, and Watchlist until dismissed
+    crit_rows = conn.execute(
+        "SELECT title_hash, symbol, title, link, pub_date, first_seen, sentiment, "
+        "COALESCE(ai_scored,0) AS ai_scored, COALESCE(scope,'HOLDING') AS scope "
+        "FROM seen_news WHERE COALESCE(is_critical,0)=1 AND COALESCE(dismissed,0)=0 "
+        "ORDER BY first_seen DESC LIMIT 15"
+    ).fetchall()
+    critical_news_alerts = []
+    for cr in crit_rows:
+        citem = dict(cr)
+        raw_t = str(citem.get("title") or "")
+        citem["sentiment"] = citem.get("sentiment") or real_monitor.classify_news_sentiment(raw_t)
+        citem["ai_scored"] = bool(citem.get("ai_scored"))
+        citem["source"] = raw_t.rsplit(" - ", 1)[1].strip() if " - " in raw_t else ""
+        critical_news_alerts.append(citem)
 
     # Recent single-stock ad-hoc checks
     adhoc_rows = conn.execute("SELECT symbol, checked_at, payload_json FROM ad_hoc_checks ORDER BY checked_at DESC LIMIT 10").fetchall()
@@ -1329,6 +1349,7 @@ def get_status(data_dir: str) -> str:
         "real_portfolio": real_summary,
         "real_alerts": real_alerts,
         "real_news": real_news,
+        "critical_news_alerts": critical_news_alerts,
         "swap_suggestions": swap_suggestions,
         "holdings": mock_holdings,
         "real_holdings": real_holdings,
@@ -1347,6 +1368,16 @@ def get_status(data_dir: str) -> str:
 def get_notification_prefs(data_dir: str) -> str:
     root = setup_env(data_dir)
     return json.dumps(real_monitor.load_notification_prefs(root))
+
+
+def dismiss_critical_news(data_dir: str, title_hash: str) -> str:
+    """Mark a sticky critical news alert as dismissed in seen_news."""
+    root = setup_env(data_dir)
+    conn = db.connect(root / "data" / "paper" / "paper.db")
+    conn.execute("UPDATE seen_news SET dismissed=1 WHERE title_hash=?", (str(title_hash or "").strip(),))
+    conn.commit()
+    conn.close()
+    return json.dumps({"success": True, "title_hash": title_hash})
 
 
 def set_notification_prefs(

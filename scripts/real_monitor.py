@@ -37,14 +37,66 @@ HIGH_IMPACT_KEYWORDS = (
     "board", "approval", "usfda", "stake", "buyback", "ipo", "guidance"
 )
 
-NEGATIVE_NEWS_KEYWORDS = (
-    "loss", "fall", "falls", "fell", "drop", "drops", "dropped", "decline",
-    "declines", "slump", "plunge", "crash", "tumble", "downgrade", "penalty",
-    "fine", "sebi", "fraud", "raid", "notice", "default", "resign", "resigns",
-    "pledge", "miss", "misses", "weak", "cut", "cuts", "probe", "suspend",
-    "warning", "lawsuit", "recall", "ban", "debt", "deficit", "crackdown"
+CRITICAL_NEWS_PATTERNS = (
+    r"\bsebi\s+(?:notice|penalty|fine|raid|ban|order|probe|action)\b",
+    r"\bfraud\b",
+    r"\bscam\b",
+    r"\busfda\s+(?:warning|import\s+alert|form\s+483|approval|clears)\b",
+    r"\b(?:debt\s+)?default(?:s|ed)?\b",
+    r"\b(?:auditor|ceo|cfo|md)\s+resign(?:s|ed|ation)?\b",
+    r"\b(?:rating\s+)?downgrade(?:d|s)?\b",
+    r"\b(?:wins|win|won|bags|bagged|awarded)\b.{0,35}\b(?:order|contract|project|deal)\b",
+    r"\border\s+(?:cancelled|canceled|terminated)\b",
+    r"\b(?:q[1-4]|quarterly)\s+(?:profit|pat|loss|results)\s+(?:jumps|surges|plunges|falls|slumps|beats|misses)\b",
+    r"\b(?:acquisition|merger|demerger|delisting|buyback|bonus)\b",
 )
 
+POSITIVE_PHRASES = (
+    (r"\bnarrows\s+loss\b", 3),
+    (r"\bloss\s+narrows\b", 3),
+    (r"\bturns\s+profitable\b", 3),
+    (r"\bswing\s+to\s+profit\b", 3),
+    (r"\bbeats?\s+estimates\b", 3),
+    (r"\busfda\s+approval\b", 3),
+    (r"\bsebi\s+clears\b", 2),
+    (r"\bquashes\s+(?:penalty|fine|order)\b", 2),
+    (r"\b(?:wins|win|won|bags|bagged|awarded)\b.{0,25}\b(?:order|contract)\b", 3),
+    (r"\border\s+win\b", 3),
+    (r"\braises\s+guidance\b", 2),
+    (r"\bmargin\s+expansion\b", 2),
+    (r"\brecord\s+profit\b", 3),
+    (r"\bshare\s+buyback\b", 2),
+    (r"\bbonus\s+issue\b", 2),
+)
+
+NEGATIVE_PHRASES = (
+    (r"\bprofit\s+(?:falls|fell|drops|dropped|plunges|plunged|declines|slumps)\b", -3),
+    (r"\bpat\s+(?:falls|fell|drops|dropped|plunges|declines)\b", -3),
+    (r"\bnet\s+loss\b", -3),
+    (r"\b(?:widens\s+loss|loss\s+widens)\b", -3),
+    (r"\bmiss(?:es)?\s+estimates\b", -3),
+    (r"\bcuts\s+(?:guidance|target|outlook)\b", -3),
+    (r"\bsebi\s+(?:notice|penalty|fine|raid|ban|probe|order)\b", -3),
+    (r"\busfda\s+(?:warning|import\s+alert|form\s+483)\b", -3),
+    (r"\b(?:auditor|ceo|cfo|md)\s+resign(?:s|ed|ation)?\b", -3),
+    (r"\brating\s+downgrade\b", -3),
+    (r"\border\s+(?:cancelled|canceled|terminated)\b", -3),
+)
+
+CLICKBAIT_PATTERNS = (
+    r"\bstocks?\s+to\s+watch\b",
+    r"\bshare\s+price\s+today\b",
+    r"\bshould\s+you\s+buy\b",
+)
+
+NEGATIVE_NEWS_KEYWORDS = (
+    "loss", "losses", "fall", "falls", "fell", "drop", "drops", "dropped", "decline",
+    "declines", "slump", "slumps", "plunge", "plunges", "crash", "crashes", "tumble",
+    "tumbles", "downgrade", "downgrades", "penalty", "fine", "fined", "fraud", "scam",
+    "raid", "raids", "notice", "default", "defaults", "resign", "resigns", "resigned",
+    "pledge", "miss", "misses", "missed", "weak", "cut", "cuts", "probe", "suspend",
+    "suspended", "warning", "lawsuit", "recall", "ban", "banned", "deficit", "crackdown",
+)
 
 POSITIVE_NEWS_KEYWORDS = (
     "win", "wins", "won", "order", "orders", "contract", "profit", "profits",
@@ -55,19 +107,76 @@ POSITIVE_NEWS_KEYWORDS = (
 )
 
 
+def _strip_publisher(title: str) -> str:
+    return title.rsplit(" - ", 1)[0].strip() if " - " in title else title.strip()
+
+
+def previous_trading_close_cutoff(now_ist: datetime) -> datetime:
+    """Return previous trading day's 15:30 IST close (Friday 15:30 on Sat/Sun/Mon)."""
+    wd = now_ist.weekday()  # Mon=0 .. Sun=6
+    if wd == 0:
+        days_back = 3
+    elif wd == 6:
+        days_back = 2
+    else:
+        days_back = 1
+    return (now_ist - timedelta(days=days_back)).replace(hour=15, minute=30, second=0, microsecond=0)
+
+
+def score_news_sentiment(title: str) -> int:
+    """Tier 1 weighted phrase + whole-word + negation sentiment score."""
+    clean = _strip_publisher(title).lower()
+    score = 0
+    residual = clean
+    had_phrase = False
+
+    for pat, weight in POSITIVE_PHRASES:
+        if re.search(pat, residual):
+            score += weight
+            residual = re.sub(pat, " ", residual)
+            had_phrase = True
+
+    for pat, weight in NEGATIVE_PHRASES:
+        if re.search(pat, residual):
+            score += weight
+            residual = re.sub(pat, " ", residual)
+            had_phrase = True
+
+    for kw in NEGATIVE_NEWS_KEYWORDS:
+        for m in re.finditer(rf"\b{re.escape(kw)}\b", residual):
+            prefix = residual[max(0, m.start() - 24):m.start()]
+            if re.search(r"\b(?:no|not|without|avoids?|dismisses?|clears?|quashes?)\s+(?:\w+\s+)?$", prefix):
+                continue
+            score -= 1
+
+    for kw in POSITIVE_NEWS_KEYWORDS:
+        if re.search(rf"\b{re.escape(kw)}\b", residual):
+            score += 1
+
+    if not had_phrase and any(re.search(cp, clean) for cp in CLICKBAIT_PATTERNS):
+        if -1 <= score <= 1:
+            return 0
+    return score
+
+
 def is_negative_headline(title: str) -> bool:
-    lower_t = title.lower()
-    return any(kw in lower_t for kw in NEGATIVE_NEWS_KEYWORDS)
+    return score_news_sentiment(title) <= -1
 
 
 def classify_news_sentiment(title: str) -> str:
     """Classify a news headline as NEGATIVE, POSITIVE, or NEUTRAL."""
-    if is_negative_headline(title):
+    s = score_news_sentiment(title)
+    if s <= -1:
         return "NEGATIVE"
-    lower_t = title.rsplit(" - ", 1)[0].lower()
-    if any(re.search(rf"\b{re.escape(kw)}\b", lower_t) for kw in POSITIVE_NEWS_KEYWORDS):
+    if s >= 1:
         return "POSITIVE"
     return "NEUTRAL"
+
+
+def is_critical_headline(title: str) -> bool:
+    """Detect high-impact +/-5%+ catalysts (SEBI, fraud, USFDA, major orders, earnings shocks)."""
+    clean = _strip_publisher(title).lower()
+    return any(re.search(pat, clean) for pat in CRITICAL_NEWS_PATTERNS)
 
 
 def _norm_title_hash(symbol: str, raw_title: str) -> str:
@@ -77,15 +186,14 @@ def _norm_title_hash(symbol: str, raw_title: str) -> str:
     return hashlib.sha256(f"{symbol.upper()}:{norm}".encode("utf-8")).hexdigest()[:24]
 
 
-def fetch_stock_news_today(conn, symbol: str, max_age_hours: int = 20) -> list[dict]:
-    """Fetch fresh today/recent news for an NSE stock via Google News RSS, deduplicated via seen_news."""
+def fetch_stock_news_today(
+    conn, symbol: str, scope: str = "HOLDING", critical_only: bool = False
+) -> list[dict]:
+    """Fetch fresh news since previous trading day's 15:30 IST close, deduplicated via seen_news."""
     now_ist = datetime.now(IST)
-    # Reject anything older than max_age_hours OR before yesterday's 15:30 IST close
-    prev_close_cutoff = (now_ist - timedelta(days=1)).replace(hour=15, minute=30, second=0, microsecond=0)
-    age_cutoff = now_ist - timedelta(hours=max_age_hours)
-    cutoff = max(prev_close_cutoff, age_cutoff)
+    cutoff = previous_trading_close_cutoff(now_ist)
 
-    query = quote_plus(f'"{symbol}" (NSE OR BSE OR stock OR shares OR results) when:1d')
+    query = quote_plus(f'"{symbol}" (NSE OR BSE OR stock OR shares OR results) when:3d')
     url = f"https://news.google.com/rss/search?q={query}&hl=en-IN&gl=IN&ceid=IN:en"
 
     new_items: list[dict] = []
@@ -124,7 +232,6 @@ def fetch_stock_news_today(conn, symbol: str, max_age_hours: int = 20) -> list[d
             if dt_ist < cutoff:
                 continue
 
-            # Make sure the symbol or base name actually relates to the headline
             sym_clean = symbol.upper()
             t_hash = _norm_title_hash(sym_clean, title)
             exists = conn.execute("SELECT 1 FROM seen_news WHERE title_hash=?", (t_hash,)).fetchone()
@@ -133,28 +240,118 @@ def fetch_stock_news_today(conn, symbol: str, max_age_hours: int = 20) -> list[d
 
             lower_t = title.lower()
             is_high = int(any(kw in lower_t for kw in HIGH_IMPACT_KEYWORDS))
+            sentiment = classify_news_sentiment(title)
+            is_crit = int(is_critical_headline(title))
+            if critical_only and not is_crit:
+                continue
             pub_ist_str = dt_ist.strftime("%Y-%m-%d %H:%M IST")
 
             conn.execute(
-                "INSERT OR IGNORE INTO seen_news(title_hash, symbol, title, link, pub_date, is_high_impact, first_seen) "
-                "VALUES(?,?,?,?,?,?,?)",
-                (t_hash, sym_clean, title, link, pub_ist_str, is_high, now_str),
+                "INSERT OR IGNORE INTO seen_news"
+                "(title_hash, symbol, title, link, pub_date, is_high_impact, first_seen, sentiment, is_critical, ai_scored, dismissed, scope) "
+                "VALUES(?,?,?,?,?,?,?,?,?,0,0,?)",
+                (t_hash, sym_clean, title, link, pub_ist_str, is_high, now_str, sentiment, is_crit, scope),
             )
             new_items.append({
+                "title_hash": t_hash,
                 "symbol": sym_clean,
                 "title": title,
                 "link": link,
                 "pub_date": pub_ist_str,
                 "is_high_impact": bool(is_high),
+                "is_critical": bool(is_crit),
+                "sentiment": sentiment,
+                "scope": scope,
             })
 
-        # Sort high-impact news first and cap to top 3 per check
-        new_items.sort(key=lambda x: (x["is_high_impact"], x["pub_date"]), reverse=True)
+        new_items.sort(key=lambda x: (x["is_critical"], x["is_high_impact"], x["pub_date"]), reverse=True)
         conn.commit()
         return new_items[:3]
     except Exception as e:  # noqa: BLE001
         print(f"[real_monitor] news fetch error for {symbol}: {e}", file=sys.stderr)
         return []
+
+
+def _call_gemini_news_batch(api_key: str, items: list[dict]) -> str:
+    """Call Gemini Flash once for a batch of today's headlines."""
+    prompt_items = [{"title_hash": x["title_hash"], "symbol": x["symbol"], "title": x["title"]} for x in items]
+    prompt = (
+        "Classify each Indian stock news headline for an equity swing trader. "
+        "Return ONLY a JSON array of objects with keys: "
+        "`title_hash` (exact string), `sentiment` (POSITIVE, NEGATIVE, or NEUTRAL), "
+        "and `is_critical` (boolean: true ONLY for +/-5% price-moving catalysts like SEBI action/fraud, "
+        "USFDA warning/approval, debt default, CEO/auditor exit, major order win/cancellation, M&A, or big earnings shock).\n\n"
+        f"Headlines:\n{json.dumps(prompt_items, ensure_ascii=False)}"
+    )
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
+    resp = requests.post(
+        url,
+        json={
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {"responseMimeType": "application/json", "temperature": 0.1},
+        },
+        timeout=25,
+    )
+    if resp.status_code != 200:
+        raise RuntimeError(f"Gemini HTTP {resp.status_code}")
+    data = resp.json()
+    return data["candidates"][0]["content"]["parts"][0]["text"]
+
+
+def score_daily_news_with_gemini(data_dir: str, api_key: str) -> dict:
+    """Run at most 1 batched Gemini news-scoring call per day on unscored today/recent seen_news."""
+    key = (api_key or "").strip()
+    if not key:
+        return {"ran": False, "reason": "no_api_key"}
+    root = Path(data_dir).resolve()
+    db_file = root / "data" / "paper" / "paper.db"
+    if not db_file.exists():
+        return {"ran": False, "reason": "no_db"}
+
+    today = datetime.now(IST).strftime("%Y-%m-%d")
+    cutoff_str = previous_trading_close_cutoff(datetime.now(IST)).strftime("%Y-%m-%d %H:%M")
+    conn = db.connect(db_file)
+    try:
+        meta_row = conn.execute("SELECT value FROM meta WHERE key='last_gemini_news_date'").fetchone()
+        if meta_row and meta_row["value"] == today:
+            return {"ran": False, "reason": "already_ran_today"}
+
+        rows = conn.execute(
+            "SELECT title_hash, symbol, title FROM seen_news "
+            "WHERE COALESCE(ai_scored, 0)=0 AND pub_date >= ? "
+            "ORDER BY is_critical DESC, is_high_impact DESC, pub_date DESC LIMIT 25",
+            (cutoff_str,),
+        ).fetchall()
+        if not rows:
+            return {"ran": False, "reason": "no_unscored_news"}
+
+        items = [{"title_hash": r["title_hash"], "symbol": r["symbol"], "title": r["title"]} for r in rows]
+        raw_text = _call_gemini_news_batch(key, items)
+        parsed = json.loads(raw_text)
+        if not isinstance(parsed, list):
+            return {"ran": False, "reason": "invalid_json"}
+
+        updated = 0
+        for entry in parsed:
+            if not isinstance(entry, dict):
+                continue
+            th = str(entry.get("title_hash") or "").strip()
+            sent = str(entry.get("sentiment") or "").upper()
+            if th and sent in ("POSITIVE", "NEGATIVE", "NEUTRAL"):
+                crit = int(bool(entry.get("is_critical", False)))
+                conn.execute(
+                    "UPDATE seen_news SET sentiment=?, is_critical=CASE WHEN ?=1 THEN 1 ELSE COALESCE(is_critical,0) END, ai_scored=1 WHERE title_hash=?",
+                    (sent, crit, th),
+                )
+                updated += 1
+        conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('last_gemini_news_date', ?)", (today,))
+        conn.commit()
+        return {"ran": True, "updated": updated}
+    except Exception as e:  # noqa: BLE001
+        print(f"[real_monitor] Gemini news batch error: {e}", file=sys.stderr)
+        return {"ran": False, "reason": str(e)}
+    finally:
+        conn.close()
 
 
 def load_notification_prefs(root: Path) -> dict:
@@ -207,8 +404,90 @@ def _record_notif_db(conn, today: str, title: str, body: str, category: str, sym
         )
 
 
-def run_hourly_real_monitor(data_dir: str, include_news: bool = True) -> str:
-    """Inspect open REAL trades for stops, profit/custom targets, +/-1% moves, and fresh news."""
+def _emit_news_alert(
+    conn,
+    today: str,
+    sym: str,
+    fresh_news: list[dict],
+    notifications_to_post: list[dict],
+    scope: str = "HOLDING",
+):
+    if not fresh_news:
+        return
+    neg_item = next((n for n in fresh_news if n.get("sentiment") == "NEGATIVE" or is_negative_headline(n["title"])), None)
+    crit_item = next((n for n in fresh_news if n.get("is_critical")), None)
+    top_item = crit_item or neg_item or fresh_news[0]
+    is_neg = (top_item.get("sentiment") == "NEGATIVE") or (neg_item is not None)
+    is_crit = bool(top_item.get("is_critical"))
+    raw_title = top_item["title"]
+    if " - " in raw_title:
+        headline, publisher = raw_title.rsplit(" - ", 1)
+    else:
+        headline, publisher = raw_title, ""
+    scope_tag = f" [{scope}]" if scope != "HOLDING" else ""
+    if is_crit:
+        prefix = f"🚨 CRITICAL{' NEGATIVE' if is_neg else ''} NEWS{scope_tag}"
+    elif is_neg:
+        prefix = f"🚨 NEGATIVE NEWS{scope_tag}"
+    elif top_item.get("is_high_impact"):
+        prefix = f"🔥 BIG NEWS{scope_tag}"
+    else:
+        prefix = f"📰 News{scope_tag}"
+    body = f"{headline.strip()} ({top_item['pub_date']})"
+    if publisher.strip():
+        body += f"\nSource: {publisher.strip()}"
+    if len(fresh_news) > 1:
+        body += f" (+{len(fresh_news) - 1} more)"
+    link = (top_item.get("link") or "").strip()
+    if link:
+        body += f"\n{link}"
+    cat = "NEG_NEWS" if is_neg else "NEWS"
+    grp = "negative" if is_neg else "positive"
+    title = f"{prefix}: {sym}"
+    _record_notif_db(conn, today, title, body, cat, sym)
+    notifications_to_post.append({
+        "kind": "NEWS_ALERT",
+        "title": title,
+        "body": body,
+        "symbol": sym,
+        "category": cat,
+        "group": grp,
+        "tab": 1 if scope == "HOLDING" else 0,
+    })
+
+
+def _get_plan_watch_symbols(conn, exclude_syms: set[str], limit: int = 15) -> list[tuple[str, str]]:
+    """Return (symbol, scope) for latest Plan (BUY/NEAR_PIVOT/WAIT) + Watchlist stocks not already held."""
+    row = conn.execute("SELECT MAX(run_date) AS d FROM signals").fetchone()
+    if not row or not row["d"]:
+        return []
+    sig_rows = conn.execute(
+        "SELECT symbol, action FROM signals WHERE run_date=? AND action IN ('BUY','NEAR_PIVOT','WAIT','WATCH') "
+        "ORDER BY CASE action WHEN 'BUY' THEN 1 WHEN 'NEAR_PIVOT' THEN 2 WHEN 'WAIT' THEN 3 ELSE 4 END, "
+        "COALESCE(vcp_score, 0) DESC, COALESCE(rs, 0) DESC",
+        (row["d"],),
+    ).fetchall()
+    out: list[tuple[str, str]] = []
+    seen = set(exclude_syms)
+    for sr in sig_rows:
+        sym = (sr["symbol"] or "").upper()
+        if not sym or sym in seen:
+            continue
+        seen.add(sym)
+        scope = "PLAN" if sr["action"] in ("BUY", "NEAR_PIVOT", "WAIT") else "WATCH"
+        out.append((sym, scope))
+        if len(out) >= limit:
+            break
+    return out
+
+
+def run_hourly_real_monitor(
+    data_dir: str,
+    include_news: bool = True,
+    night_mode: bool = False,
+    gemini_api_key: str = "",
+) -> str:
+    """Inspect open REAL trades for stops, targets, +/- moves, and news (or news-only night digest)."""
     root = Path(data_dir).resolve()
     db_file = root / "data" / "paper" / "paper.db"
     if not db_file.exists():
@@ -218,9 +497,6 @@ def run_hourly_real_monitor(data_dir: str, include_news: bool = True) -> str:
     real_rows = conn.execute(
         "SELECT * FROM trades WHERE status='OPEN' AND COALESCE(account,'MOCK')='REAL'"
     ).fetchall()
-    if not real_rows:
-        conn.close()
-        return json.dumps({"ok": True, "checked": 0, "notifications_to_post": []})
 
     today = datetime.now(IST).strftime("%Y-%m-%d")
     now_ts = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S")
@@ -228,158 +504,148 @@ def run_hourly_real_monitor(data_dir: str, include_news: bool = True) -> str:
     move_step = int(prefs.get("intraday_move_step_pct", 2))
     effective_news = bool(include_news) and bool(prefs.get("include_news", True))
     syms = sorted({r["symbol"] for r in real_rows})
-    quotes = yahoo_fetch.fetch_live_quotes(syms)
+    quotes = {} if (night_mode or not syms) else yahoo_fetch.fetch_live_quotes(syms)
 
     notifications_to_post: list[dict] = []
 
-    for r in real_rows:
-        sym = r["symbol"]
-        q = quotes.get(sym)
-        if not q:
-            continue
+    if not night_mode:
+        for r in real_rows:
+            sym = r["symbol"]
+            q = quotes.get(sym)
+            if not q:
+                continue
 
-        ltp = q["ltp"]
-        intraday_pct = q["intraday_pct"]
-        entry = float(r["entry_price"] or 0.0)
-        stop = float(r["current_stop"] or 0.0)
-        target_pct = r["target_pct"] if "target_pct" in r.keys() else None
-        partials = r["partials"] or 0
-        pnl_pct = round(((ltp / entry) - 1.0) * 100.0, 2) if entry else 0.0
+            ltp = q["ltp"]
+            intraday_pct = q["intraday_pct"]
+            entry = float(r["entry_price"] or 0.0)
+            stop = float(r["current_stop"] or 0.0)
+            target_pct = r["target_pct"] if "target_pct" in r.keys() else None
+            partials = r["partials"] or 0
+            pnl_pct = round(((ltp / entry) - 1.0) * 100.0, 2) if entry else 0.0
 
-        state_row = conn.execute(
-            "SELECT * FROM real_monitor_state WHERE run_date=? AND symbol=?",
-            (today, sym),
-        ).fetchone()
-        last_bucket = int(state_row["last_move_bucket"]) if state_row else 0
-        sent_types = set((state_row["last_alert_types"] or "").split(",")) if state_row else set()
-        sent_types.discard("")
+            state_row = conn.execute(
+                "SELECT * FROM real_monitor_state WHERE run_date=? AND symbol=?",
+                (today, sym),
+            ).fetchone()
+            last_bucket = int(state_row["last_move_bucket"]) if state_row else 0
+            sent_types = set((state_row["last_alert_types"] or "").split(",")) if state_row else set()
+            sent_types.discard("")
 
-        def _emit(kind: str, title: str, body: str, category: str, group: str = "positive"):
-            _record_notif_db(conn, today, title, body, category, sym)
-            notifications_to_post.append({
-                "kind": kind,
-                "title": title,
-                "body": body,
-                "symbol": sym,
-                "category": category,
-                "group": group,
-                "tab": 1,  # Real Trades
-            })
+            def _emit(kind: str, title: str, body: str, category: str, group: str = "positive"):
+                _record_notif_db(conn, today, title, body, category, sym)
+                notifications_to_post.append({
+                    "kind": kind,
+                    "title": title,
+                    "body": body,
+                    "symbol": sym,
+                    "category": category,
+                    "group": group,
+                    "tab": 1,  # Real Trades
+                })
 
-        # 1. Stop Loss & Profit / Custom Target % Milestones (based on Real Trade entry & stop)
-        if stop > 0 and ltp <= stop and "EXIT_STOP" not in sent_types:
-            _emit(
-                "HOLDING_ALERT",
-                f"SELL NOW: {sym} Stop Hit",
-                f"LTP ₹{ltp:,.2f} breached your stop ₹{stop:,.2f} ({pnl_pct:+.1f}% from entry ₹{entry:,.2f}).",
-                "SELL",
-                group="negative",
-            )
-            sent_types.add("EXIT_STOP")
-
-        if target_pct is not None and float(target_pct) > 0 and pnl_pct >= float(target_pct) and "CUSTOM_TARGET" not in sent_types:
-            _emit(
-                "HOLDING_ALERT",
-                f"TARGET HIT: {sym} ({pnl_pct:+.1f}%)",
-                f"Reached your +{float(target_pct):.1f}% target @ ₹{ltp:,.2f} (entry ₹{entry:,.2f}). Book profit or trail stop.",
-                "SELL",
-                group="positive",
-            )
-            sent_types.add("CUSTOM_TARGET")
-        if pnl_pct >= 20.0 and partials == 0 and "TRIM_20" not in sent_types:
-            _emit(
-                "HOLDING_ALERT",
-                f"PROFIT +20%: Trim {sym}",
-                f"Up {pnl_pct:+.1f}% @ ₹{ltp:,.2f} (+2R hit). Consider selling 50% and raising stop to breakeven ₹{entry:,.2f}.",
-                "PARTIAL_SELL",
-                group="positive",
-            )
-            sent_types.add("TRIM_20")
-        if pnl_pct >= 10.0 and stop > 0 and stop < entry and "STOP_BE_10" not in sent_types:
-            _emit(
-                "HOLDING_ALERT",
-                f"RAISE STOP: {sym} (+{pnl_pct:.1f}%)",
-                f"Now @ ₹{ltp:,.2f}. Move your stop-loss up from ₹{stop:,.2f} to breakeven ₹{entry:,.2f}.",
-                "STOP_MOVE",
-                group="positive",
-            )
-            sent_types.add("STOP_BE_10")
-
-        # 2. Configurable +/-step% Intraday Move Alerts (0 = Off)
-        # Only alert when Yahoo's quote timestamp is from today (prevents re-alerting on holidays)
-        is_today_quote = (not q.get("market_date")) or (q.get("market_date") == today)
-        bucket = (int(intraday_pct / move_step) * move_step) if (is_today_quote and move_step > 0) else 0
-        crossed_new_step = (
-            move_step > 0
-            and is_today_quote
-            and bucket != 0
-            and bucket != last_bucket
-            and (
-                last_bucket == 0
-                or (bucket > 0 and bucket > last_bucket)
-                or (bucket < 0 and bucket < last_bucket)
-                or (bucket * last_bucket < 0)
-            )
-        )
-        new_bucket = last_bucket
-        if crossed_new_step:
-            prev_close = float(q.get("prev_close") or ltp)
-            arrow = "📈" if bucket > 0 else "📉"
-            verb = "up" if bucket > 0 else "down"
-            move_cat = "GAIN_MOVE" if bucket > 0 else "LOSS_MOVE"
-            move_grp = "positive" if bucket > 0 else "negative"
-            _emit(
-                "INTRADAY_MOVE",
-                f"{arrow} {sym} {verb} {intraday_pct:+.2f}% today",
-                f"Trading @ ₹{ltp:,.2f} vs prev close ₹{prev_close:,.2f} (overall {pnl_pct:+.2f}% vs entry ₹{entry:,.2f}, stop ₹{stop:,.2f}).",
-                move_cat,
-                group=move_grp,
-            )
-            new_bucket = bucket
-
-        conn.execute(
-            "INSERT INTO real_monitor_state(run_date, symbol, last_move_bucket, last_alert_types, last_price, updated_at) "
-            "VALUES(?,?,?,?,?,?) "
-            "ON CONFLICT(run_date, symbol) DO UPDATE SET "
-            "last_move_bucket=excluded.last_move_bucket, last_alert_types=excluded.last_alert_types, "
-            "last_price=excluded.last_price, updated_at=excluded.updated_at",
-            (today, sym, new_bucket, ",".join(sorted(sent_types)), ltp, now_ts),
-        )
-
-        # 3. Fresh Today-Only Breaking News Watchdog (deduplicated permanently in seen_news)
-        if effective_news:
-            fresh_news = fetch_stock_news_today(conn, sym)
-            if fresh_news:
-                neg_item = next((n for n in fresh_news if is_negative_headline(n["title"])), None)
-                top_item = neg_item or fresh_news[0]
-                is_neg = neg_item is not None
-                raw_title = top_item["title"]
-                if " - " in raw_title:
-                    headline, publisher = raw_title.rsplit(" - ", 1)
-                else:
-                    headline, publisher = raw_title, ""
-                prefix = "🚨 NEGATIVE NEWS" if is_neg else ("🔥 BIG NEWS" if top_item["is_high_impact"] else "📰 News")
-                body = f"{headline.strip()} ({top_item['pub_date']})"
-                if publisher.strip():
-                    body += f"\nSource: {publisher.strip()}"
-                if len(fresh_news) > 1:
-                    body += f" (+{len(fresh_news) - 1} more today)"
-                link = (top_item.get("link") or "").strip()
-                if link:
-                    body += f"\n{link}"
+            # 1. Stop Loss & Profit / Custom Target % Milestones (based on Real Trade entry & stop)
+            if stop > 0 and ltp <= stop and "EXIT_STOP" not in sent_types:
                 _emit(
-                    "NEWS_ALERT",
-                    f"{prefix}: {sym}",
-                    body,
-                    "NEG_NEWS" if is_neg else "NEWS",
-                    group="negative" if is_neg else "positive",
+                    "HOLDING_ALERT",
+                    f"SELL NOW: {sym} Stop Hit",
+                    f"LTP ₹{ltp:,.2f} breached your stop ₹{stop:,.2f} ({pnl_pct:+.1f}% from entry ₹{entry:,.2f}).",
+                    "SELL",
+                    group="negative",
                 )
+                sent_types.add("EXIT_STOP")
+
+            if target_pct is not None and float(target_pct) > 0 and pnl_pct >= float(target_pct) and "CUSTOM_TARGET" not in sent_types:
+                _emit(
+                    "HOLDING_ALERT",
+                    f"TARGET HIT: {sym} ({pnl_pct:+.1f}%)",
+                    f"Reached your +{float(target_pct):.1f}% target @ ₹{ltp:,.2f} (entry ₹{entry:,.2f}). Book profit or trail stop.",
+                    "SELL",
+                    group="positive",
+                )
+                sent_types.add("CUSTOM_TARGET")
+            if pnl_pct >= 20.0 and partials == 0 and "TRIM_20" not in sent_types:
+                _emit(
+                    "HOLDING_ALERT",
+                    f"PROFIT +20%: Trim {sym}",
+                    f"Up {pnl_pct:+.1f}% @ ₹{ltp:,.2f} (+2R hit). Consider selling 50% and raising stop to breakeven ₹{entry:,.2f}.",
+                    "PARTIAL_SELL",
+                    group="positive",
+                )
+                sent_types.add("TRIM_20")
+            if pnl_pct >= 10.0 and stop > 0 and stop < entry and "STOP_BE_10" not in sent_types:
+                _emit(
+                    "HOLDING_ALERT",
+                    f"RAISE STOP: {sym} (+{pnl_pct:.1f}%)",
+                    f"Now @ ₹{ltp:,.2f}. Move your stop-loss up from ₹{stop:,.2f} to breakeven ₹{entry:,.2f}.",
+                    "STOP_MOVE",
+                    group="positive",
+                )
+                sent_types.add("STOP_BE_10")
+
+            # 2. Configurable +/-step% Intraday Move Alerts (0 = Off)
+            is_today_quote = (not q.get("market_date")) or (q.get("market_date") == today)
+            bucket = (int(intraday_pct / move_step) * move_step) if (is_today_quote and move_step > 0) else 0
+            crossed_new_step = (
+                move_step > 0
+                and is_today_quote
+                and bucket != 0
+                and bucket != last_bucket
+                and (
+                    last_bucket == 0
+                    or (bucket > 0 and bucket > last_bucket)
+                    or (bucket < 0 and bucket < last_bucket)
+                    or (bucket * last_bucket < 0)
+                )
+            )
+            new_bucket = last_bucket
+            if crossed_new_step:
+                prev_close = float(q.get("prev_close") or ltp)
+                arrow = "📈" if bucket > 0 else "📉"
+                verb = "up" if bucket > 0 else "down"
+                move_cat = "GAIN_MOVE" if bucket > 0 else "LOSS_MOVE"
+                move_grp = "positive" if bucket > 0 else "negative"
+                _emit(
+                    "INTRADAY_MOVE",
+                    f"{arrow} {sym} {verb} {intraday_pct:+.2f}% today",
+                    f"Trading @ ₹{ltp:,.2f} vs prev close ₹{prev_close:,.2f} (overall {pnl_pct:+.2f}% vs entry ₹{entry:,.2f}, stop ₹{stop:,.2f}).",
+                    move_cat,
+                    group=move_grp,
+                )
+                new_bucket = bucket
+
+            conn.execute(
+                "INSERT INTO real_monitor_state(run_date, symbol, last_move_bucket, last_alert_types, last_price, updated_at) "
+                "VALUES(?,?,?,?,?,?) "
+                "ON CONFLICT(run_date, symbol) DO UPDATE SET "
+                "last_move_bucket=excluded.last_move_bucket, last_alert_types=excluded.last_alert_types, "
+                "last_price=excluded.last_price, updated_at=excluded.updated_at",
+                (today, sym, new_bucket, ",".join(sorted(sent_types)), ltp, now_ts),
+            )
+
+    # 3. Fresh Breaking News Watchdog on Holdings (hourly + night)
+    if effective_news:
+        for sym in syms:
+            fresh_news = fetch_stock_news_today(conn, sym, scope="HOLDING", critical_only=False)
+            _emit_news_alert(conn, today, sym, fresh_news, notifications_to_post, scope="HOLDING")
+
+        # 4. Critical-only news on Plan + Watchlist stocks during Night Digest
+        if night_mode:
+            for pw_sym, pw_scope in _get_plan_watch_symbols(conn, set(syms), limit=15):
+                crit_news = fetch_stock_news_today(conn, pw_sym, scope=pw_scope, critical_only=True)
+                _emit_news_alert(conn, today, pw_sym, crit_news, notifications_to_post, scope=pw_scope)
 
     conn.commit()
     conn.close()
+
+    # 5. Once-daily 9 PM Gemini batch re-scoring on unscored today's headlines
+    gemini_res = None
+    if night_mode and effective_news and (gemini_api_key or "").strip():
+        gemini_res = score_daily_news_with_gemini(data_dir, gemini_api_key)
+
     return json.dumps({
         "ok": True,
         "checked": len(syms),
         "quotes": quotes,
+        "gemini_news": gemini_res,
         "notifications_to_post": notifications_to_post,
     })

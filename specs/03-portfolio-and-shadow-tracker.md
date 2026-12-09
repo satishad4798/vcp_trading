@@ -11,7 +11,12 @@
 - Aggregates open real positions, invested capital, current value, **Day's P&L** (`day_pnl`, `day_pnl_pct`), **Total P&L**, and closed/partial realized P&L, win rate, and average R-multiple.
 - **Privacy Mode:** Persistent toggle in Portfolio (`portfolio_privacy_mode`) masks total portfolio ₹ amounts (`Real Invested`, `Current Value`, `Day's P&L ₹`, `Total P&L ₹`) and per-stock invested / ₹ P&L (`₹•••••`), while keeping all `%` returns (including Day `%` and Total `%`) and `R` multiples visible.
 - Active risk/trail alerts on Portfolio require explicit user confirmation before dismissal.
-- **Breaking News on Holdings:** Displays recent today-only news for held real stocks with a **Positive / Negative / News** sentiment tag (`POS` / `NEG` / `NEWS`) and a clickable headline link to the source article (1:1 parity across Android and Mac Webview).
+- **Breaking News & 2-Tier Sentiment:**
+  - **Window:** Fetches news since the **previous trading day's `15:30 IST` close** (Friday `15:30 IST` on Mondays/weekends) so overnight and weekend news is never missed.
+  - **Tier 1 (Offline Rule Engine):** Strips publisher suffix, uses whole-word/multi-word financial phrase & negation scoring (`"profit falls"`, `"loss narrows"`, `"sebi clears"`, clickbait damping), and flags high-severity ±5%+ catalysts (`is_critical = 1`) such as SEBI actions, fraud/scam, USFDA warnings/approvals, defaults, major order wins/cancellations, and earnings surprises.
+  - **Tier 2 (Once-Daily 9:00 PM IST Gemini Batch):** At most **1 batched Gemini Flash call per day** (triggered at the `20:45+ IST` night news run when `gemini_api_key` is set and unscored headlines exist), re-scoring today's `seen_news` rows and caching `sentiment`, `is_critical`, and `ai_scored = 1` in SQLite.
+  - **Night Digest & Plan/Watchlist Critical Scan:** Runs hourly (`09:20–15:40 IST`) on open Real holdings, plus a once-nightly (`20:45+ IST`) news-only digest covering open holdings **and** critical (`is_critical = 1`) news on Actionable Plan & Watchlist stocks.
+  - **Sticky Critical News Banner:** Critical news (`HOLDING`, `PLAN`, or `WATCH`) appears in a sticky top banner on Portfolio and persists across days until explicitly dismissed (1:1 parity across Android and Mac Webview). Routine news remains in `Breaking News on Holdings (Today)`.
 
 ## 3. Number Formatting
 
@@ -24,4 +29,6 @@
 - **Given** `privacyMode = true`, **When** `fmtCurrencyOrMasked(125000.0, 2, "+", true)` is called, **Then** it returns `"₹•••••"`, while `%` metrics remain unmasked.
 - **Given** an open real holding (`qty = 10`, `prev_close = 100.0`, `ltp = 105.0`), **When** `get_status()` runs, **Then** `real_holdings[0]` and `real_portfolio` report `day_pnl = 50.0` and `day_pnl_pct = 5.0`.
 - **Given** a closed real trade (`entry = 100`, `initial_stop = 90`, `qty = 10`, `exit = 120`), **When** closed, **Then** `realized_pnl = 200.0` and `r_multiple = 2.0`.
-- **Given** a `real_news` item in `get_status()`, **When** classified, **Then** it includes `sentiment` (`"POSITIVE"`, `"NEGATIVE"`, or `"NEUTRAL"`), `source`, and `link`.
+- **Given** a `real_news` item in `get_status()`, **When** classified, **Then** it includes `sentiment` (`"POSITIVE"`, `"NEGATIVE"`, or `"NEUTRAL"`), `is_critical`, `source`, and `link`.
+- **Given** headlines `"JSWSTEEL narrows loss by 60% - Mint"` and `"RBLBANK profit falls 20% - ET"`, **When** scored by Tier 1 rules, **Then** the first is not `NEGATIVE` (`POSITIVE`/`NEUTRAL`) and the second is `NEGATIVE`.
+- **Given** an un-dismissed critical news item (`is_critical = 1`), **When** `get_status()` runs on a subsequent day, **Then** it remains in `critical_news_alerts` until `dismiss_critical_news` marks it dismissed.

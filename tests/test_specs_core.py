@@ -207,6 +207,83 @@ class NewsMonitorSpecTest(unittest.TestCase):
             self.assertEqual(rn[0]["source"], "Mint")
             self.assertEqual(rn[0]["link"], "https://news.google.com/rss/articles/1")
 
+    def test_tier1_phrase_negation_and_critical_detection(self):
+        # Word-boundary + negation + compound phrases
+        self.assertNotEqual(
+            real_monitor.classify_news_sentiment("JSWSTEEL narrows loss by 60% in Q3 - Mint"),
+            "NEGATIVE",
+        )
+        self.assertNotEqual(
+            real_monitor.classify_news_sentiment("SEBI clears JSWSTEEL in probe - ET"),
+            "NEGATIVE",
+        )
+        self.assertEqual(
+            real_monitor.classify_news_sentiment("RBLBANK profit falls 20% YoY - ET"),
+            "NEGATIVE",
+        )
+        # Substring 'fine' inside 'refinery' must not trigger NEGATIVE
+        self.assertNotEqual(
+            real_monitor.classify_news_sentiment("SAKAR refinery capacity expansion approved - LiveMint"),
+            "NEGATIVE",
+        )
+        # Critical ±5%+ catalyst detection
+        self.assertTrue(real_monitor.is_critical_headline("JSWSTEEL gets SEBI penalty notice for fraud"))
+        self.assertTrue(real_monitor.is_critical_headline("MARINE wins Rs 500 Cr defence order"))
+        self.assertFalse(real_monitor.is_critical_headline("MARINE shares trade flat in early deals"))
+
+    def test_previous_trading_close_cutoff_handles_monday_and_weekday(self):
+        from datetime import datetime
+        # Monday 2026-12-07 09:25 IST -> Friday 2026-12-04 15:30 IST
+        mon = datetime(2026, 12, 7, 9, 25, tzinfo=real_monitor.IST)
+        self.assertEqual(
+            real_monitor.previous_trading_close_cutoff(mon).strftime("%Y-%m-%d %H:%M"),
+            "2026-12-04 15:30",
+        )
+        # Wednesday 2026-12-09 14:30 IST -> Tuesday 2026-12-08 15:30 IST
+        wed = datetime(2026, 12, 9, 14, 30, tzinfo=real_monitor.IST)
+        self.assertEqual(
+            real_monitor.previous_trading_close_cutoff(wed).strftime("%Y-%m-%d %H:%M"),
+            "2026-12-08 15:30",
+        )
+
+    def test_critical_news_persists_until_dismissed_and_gemini_runs_once_daily(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            (data_dir / "data" / "paper").mkdir(parents=True, exist_ok=True)
+            conn = db.connect(data_dir / "data" / "paper" / "paper.db")
+            conn.execute(
+                "INSERT INTO seen_news(title_hash, symbol, title, link, pub_date, is_high_impact, first_seen, sentiment, is_critical, ai_scored, dismissed, scope) "
+                "VALUES('crit1', 'MARINE', 'Marine gets SEBI notice - ET', 'https://example.com/1', '2026-12-08 21:00 IST', 1, '2026-12-08 21:01:00', 'NEUTRAL', 1, 0, 0, 'HOLDING')"
+            )
+            conn.commit()
+            conn.close()
+            app_entry.add_real_trade(str(data_dir), "MARINE", "2026-12-08", 450.0, 10, 420.0)
+
+            # Sticky critical news appears even from previous day until dismissed
+            s1 = json.loads(app_entry.get_status(str(data_dir)))
+            self.assertEqual(len(s1["critical_news_alerts"]), 1)
+            self.assertEqual(s1["critical_news_alerts"][0]["title_hash"], "crit1")
+
+            # Mock 1x/day Gemini batch call -> updates sentiment & marks ai_scored=1; second call same day is skipped
+            fake_resp = json.dumps([
+                {"title_hash": "crit1", "sentiment": "NEGATIVE", "is_critical": True}
+            ])
+            with patch("real_monitor._call_gemini_news_batch", return_value=fake_resp) as m_gem:
+                r1 = real_monitor.score_daily_news_with_gemini(str(data_dir), "fake-key")
+                r2 = real_monitor.score_daily_news_with_gemini(str(data_dir), "fake-key")
+            self.assertTrue(r1["ran"])
+            self.assertFalse(r2["ran"])
+            self.assertEqual(m_gem.call_count, 1)
+
+            s2 = json.loads(app_entry.get_status(str(data_dir)))
+            self.assertEqual(s2["critical_news_alerts"][0]["sentiment"], "NEGATIVE")
+
+            # Dismiss critical news
+            d_res = json.loads(app_entry.dismiss_critical_news(str(data_dir), "crit1"))
+            self.assertTrue(d_res["success"])
+            s3 = json.loads(app_entry.get_status(str(data_dir)))
+            self.assertEqual(len(s3["critical_news_alerts"]), 0)
+
 
 class SecurityHardeningSpecTest(unittest.TestCase):
     def test_dashboard_blocks_sensitive_repo_paths(self):

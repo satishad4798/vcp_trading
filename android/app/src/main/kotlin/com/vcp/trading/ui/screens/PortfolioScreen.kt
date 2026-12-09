@@ -91,6 +91,8 @@ fun PortfolioScreen(
     val realHoldings = statusJson?.optJSONArray("real_holdings") ?: JSONArray()
     val realAlerts = statusJson?.optJSONArray("real_alerts") ?: JSONArray()
     val realNews = statusJson?.optJSONArray("real_news") ?: JSONArray()
+    val criticalNewsAlerts = statusJson?.optJSONArray("critical_news_alerts") ?: JSONArray()
+    var dismissedCriticalHashes by remember { mutableStateOf(emptySet<String>()) }
     val swapSuggestions = statusJson?.optJSONArray("swap_suggestions") ?: JSONArray()
     val realCapital = realPortfolio?.optDouble("capital", 1000000.0) ?: 1000000.0
     val realDeployedPct = realPortfolio?.optDouble("deployed_pct", 0.0) ?: 0.0
@@ -686,6 +688,93 @@ fun PortfolioScreen(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
+                                }
+                            }
+                        }
+                    }
+
+                    // Sticky Critical News Alerts (persists across days until dismissed)
+                    val visibleCritNews = (0 until criticalNewsAlerts.length())
+                        .map { criticalNewsAlerts.getJSONObject(it) }
+                        .filter { it.optString("title_hash", "") !in dismissedCriticalHashes }
+                    if (visibleCritNews.isNotEmpty()) {
+                        item {
+                            Card(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 4.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = if (isDark) Color(0xFF2B1619) else Color(0xFFFFEBEE)
+                                )
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text("🚨 Critical News Alerts (±5% Catalysts)", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = redColor)
+                                    visibleCritNews.forEach { cn ->
+                                        val th = cn.optString("title_hash", "")
+                                        val sym = cn.optString("symbol", "")
+                                        val scopeTag = cn.optString("scope", "HOLDING")
+                                        val sent = cn.optString("sentiment", "NEUTRAL").uppercase()
+                                        val link = cn.optString("link", "").trim()
+                                        val src = cn.optString("source", "").ifBlank { cn.optString("pub_date", "") }
+                                        val (sLabel, sColor) = when (sent) {
+                                            "NEGATIVE" -> "▼ NEG" to redColor
+                                            "POSITIVE" -> "▲ POS" to greenColor
+                                            else -> "• CRIT" to Color(0xFFFAB219)
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.Top
+                                        ) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .padding(end = 6.dp)
+                                                    .let { m ->
+                                                        if (link.startsWith("http")) {
+                                                            m.clickable {
+                                                                runCatching {
+                                                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)))
+                                                                }
+                                                            }
+                                                        } else m
+                                                    }
+                                            ) {
+                                                Text(
+                                                    "$sLabel · [$scopeTag] $sym: ${cn.optString("title", "")}",
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = sColor
+                                                )
+                                                Text(
+                                                    if (link.isNotBlank()) "$src · Tap to read ↗" else src,
+                                                    fontSize = 10.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            TextButton(
+                                                onClick = {
+                                                    if (th.isNotBlank()) {
+                                                        dismissedCriticalHashes = dismissedCriticalHashes + th
+                                                        scope.launch {
+                                                            withContext(Dispatchers.IO) {
+                                                                runCatching {
+                                                                    Python.getInstance().getModule("app_entry")
+                                                                        .callAttr("dismiss_critical_news", VcpApp.getDataDir(context).absolutePath, th)
+                                                                }
+                                                            }
+                                                            onRefresh()
+                                                        }
+                                                    }
+                                                },
+                                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                                                modifier = Modifier.height(22.dp)
+                                            ) {
+                                                Text("✕", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }

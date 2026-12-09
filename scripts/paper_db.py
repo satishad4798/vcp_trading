@@ -155,12 +155,21 @@ CREATE TABLE IF NOT EXISTS seen_news (
     link TEXT,
     pub_date TEXT,
     is_high_impact INTEGER DEFAULT 0,
-    first_seen TEXT
+    first_seen TEXT,
+    sentiment TEXT,
+    is_critical INTEGER DEFAULT 0,
+    ai_scored INTEGER DEFAULT 0,
+    dismissed INTEGER DEFAULT 0,
+    scope TEXT DEFAULT 'HOLDING'
 );
 CREATE TABLE IF NOT EXISTS ad_hoc_checks (
     symbol TEXT PRIMARY KEY,
     checked_at TEXT,
     payload_json TEXT
+);
+CREATE TABLE IF NOT EXISTS meta (
+    key TEXT PRIMARY KEY,
+    value TEXT
 );
 """
 
@@ -180,6 +189,16 @@ def connect(path: str | Path = DEFAULT_DB) -> sqlite3.Connection:
     ai_cols = [r[1] for r in conn.execute("PRAGMA table_info(ai_reviews)").fetchall()]
     if "catalyst" not in ai_cols:
         conn.execute("ALTER TABLE ai_reviews ADD COLUMN catalyst TEXT")
+    sn_cols = [r[1] for r in conn.execute("PRAGMA table_info(seen_news)").fetchall()]
+    for col_name, col_def in (
+        ("sentiment", "TEXT"),
+        ("is_critical", "INTEGER DEFAULT 0"),
+        ("ai_scored", "INTEGER DEFAULT 0"),
+        ("dismissed", "INTEGER DEFAULT 0"),
+        ("scope", "TEXT DEFAULT 'HOLDING'"),
+    ):
+        if col_name not in sn_cols:
+            conn.execute(f"ALTER TABLE seen_news ADD COLUMN {col_name} {col_def}")
     return conn
 
 
