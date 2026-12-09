@@ -22,7 +22,8 @@
 - **AI Review & Notification Logs:**
   - Holdings AI Review notifications use `🤖 AI Review: {SYMBOL} → {ACTION} ({pnl:+.1f}%)` (omitting `"Real"`), put **Stop Plan** & **Hold Till** first, and skip routine/normal filler.
   - Holdings AI Review cards render color-coded action badges, bold section headers, thin section dividers, highlighted **🛡 Stop Plan**, and omit routine `Vol & Price` noise.
-  - Notification Logs open as a dedicated **full-screen page** (1:1 Android & Mac Webview) with an **`Unread`** section pinned above date-grouped read items.
+  - Notification Logs open as a dedicated **full-screen page** (1:1 Android & Mac Webview), default to the **`Unread`** filter, and pin **`🔴 Unread`** above date-grouped read items.
+  - `seen_news` rows older than **7 days** are automatically pruned during monitor runs.
 
 ## 3. Number Formatting
 

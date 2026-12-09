@@ -822,6 +822,14 @@ def _get_plan_watch_symbols(conn, exclude_syms: set[str], limit: int = 15) -> li
     return out
 
 
+def prune_old_news(conn, days: int = 7) -> int:
+    """Delete seen_news entries older than `days` days to keep paper.db lean."""
+    cutoff_7d = (datetime.now(IST) - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
+    cur = conn.execute("DELETE FROM seen_news WHERE first_seen IS NOT NULL AND first_seen < ?", (cutoff_7d,))
+    conn.commit()
+    return cur.rowcount or 0
+
+
 def run_hourly_real_monitor(
     data_dir: str,
     include_news: bool = True,
@@ -835,6 +843,7 @@ def run_hourly_real_monitor(
         return json.dumps({"ok": True, "checked": 0, "notifications_to_post": []})
 
     conn = db.connect(db_file)
+    prune_old_news(conn, days=7)
     real_rows = conn.execute(
         "SELECT * FROM trades WHERE status='OPEN' AND COALESCE(account,'MOCK')='REAL'"
     ).fetchall()

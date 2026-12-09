@@ -396,6 +396,31 @@ class NewsMonitorSpecTest(unittest.TestCase):
             s3 = json.loads(app_entry.get_status(str(data_dir)))
             self.assertEqual(len(s3["critical_news_alerts"]), 0)
 
+    def test_prunes_seen_news_older_than_7_days(self):
+        from datetime import datetime, timedelta
+        old_dt = (datetime.now(real_monitor.IST) - timedelta(days=8)).strftime("%Y-%m-%d %H:%M:%S")
+        fresh_dt = datetime.now(real_monitor.IST).strftime("%Y-%m-%d %H:%M:%S")
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            (data_dir / "data" / "paper").mkdir(parents=True, exist_ok=True)
+            conn = db.connect(data_dir / "data" / "paper" / "paper.db")
+            conn.execute(
+                "INSERT INTO seen_news(title_hash, symbol, title, link, pub_date, is_high_impact, first_seen) "
+                "VALUES('old1', 'MARINE', 'Old Marine news - ET', 'https://example.com/old', '2026-12-01 10:00 IST', 0, ?)",
+                (old_dt,),
+            )
+            conn.execute(
+                "INSERT INTO seen_news(title_hash, symbol, title, link, pub_date, is_high_impact, first_seen) "
+                "VALUES('new1', 'MARINE', 'Fresh Marine news - ET', 'https://example.com/new', '2026-12-10 09:00 IST', 0, ?)",
+                (fresh_dt,),
+            )
+            conn.commit()
+            deleted = real_monitor.prune_old_news(conn, days=7)
+            remaining = [r["title_hash"] for r in conn.execute("SELECT title_hash FROM seen_news").fetchall()]
+            conn.close()
+            self.assertEqual(deleted, 1)
+            self.assertEqual(remaining, ["new1"])
+
 
 class SecurityHardeningSpecTest(unittest.TestCase):
     def test_dashboard_blocks_sensitive_repo_paths(self):

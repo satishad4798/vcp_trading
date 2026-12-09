@@ -49,7 +49,7 @@ fun NotificationsSheet(
 
     var notificationsJson by remember { mutableStateOf<JSONObject?>(null) }
     var loading by remember { mutableStateOf(true) }
-    var selectedFilter by remember { mutableStateOf("ALL") } // ALL, NEGATIVE, REAL_AI, POSITIVE
+    var selectedFilter by remember { mutableStateOf("UNREAD") } // UNREAD, ALL, NEGATIVE, REAL_AI, POSITIVE
     var readingNotif by remember { mutableStateOf<JSONObject?>(null) }
 
     fun loadNotifications() {
@@ -156,6 +156,7 @@ fun NotificationsSheet(
                 ) {
                     items(
                         listOf(
+                            "UNREAD" to "🔴 Unread",
                             "ALL" to "All",
                             "NEGATIVE" to "🚨 Negative",
                             "REAL_AI" to "🤖 AI Review",
@@ -163,6 +164,7 @@ fun NotificationsSheet(
                         ).size
                     ) { idx ->
                         val (key, label) = listOf(
+                            "UNREAD" to "🔴 Unread",
                             "ALL" to "All",
                             "NEGATIVE" to "🚨 Negative",
                             "REAL_AI" to "🤖 AI Review",
@@ -206,6 +208,7 @@ fun NotificationsSheet(
                                     (cat == "PRICE_MOVE" && t.contains("down", ignoreCase = true)) ||
                                     t.startsWith("🚨")
                                 when (selectedFilter) {
+                                    "UNREAD" -> n.optInt("is_read", 0) == 0
                                     "NEGATIVE" -> isNeg
                                     "REAL_AI" -> cat == "REAL_AI"
                                     "POSITIVE" -> !isNeg && cat != "REAL_AI"
@@ -224,7 +227,18 @@ fun NotificationsSheet(
 
                     if (unreadItems.isEmpty() && readByDate.isEmpty()) {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text("No notifications in this filter.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    if (selectedFilter == "UNREAD") "All caught up! No unread notifications."
+                                    else "No notifications in this filter.",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (selectedFilter == "UNREAD") {
+                                    OutlinedButton(onClick = { selectedFilter = "ALL" }) {
+                                        Text("Show All History")
+                                    }
+                                }
+                            }
                         }
                     } else {
                         LazyColumn(

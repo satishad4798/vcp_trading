@@ -778,7 +778,7 @@
       }
     }
 
-    let _notifFilterState = 'ALL';
+    let _notifFilterState = 'UNREAD';
     let _prevPageBeforeNotifs = 'actionable';
 
     function openNotificationsModal(filter = _notifFilterState) {
@@ -802,6 +802,7 @@
         const isNeg = ['SELL', 'LOSS_MOVE', 'NEG_NEWS'].includes(cat) ||
           (cat === 'PRICE_MOVE' && t.toLowerCase().includes('down')) ||
           t.startsWith('🚨');
+        if (filter === 'UNREAD') return !_isNotifRead(n);
         if (filter === 'NEGATIVE') return isNeg;
         if (filter === 'REAL_AI') return cat === 'REAL_AI';
         if (filter === 'POSITIVE') return !isNeg && cat !== 'REAL_AI';
@@ -850,6 +851,7 @@
           ${unreadCount > 0 ? `<button onclick="_markAllNotifsReadLocal()">Mark all read</button>` : ''}
         </div>
         <div class="chip-row" style="margin-bottom:14px;">
+          <div class="chip ${filter === 'UNREAD' ? 'active' : ''}" onclick="openNotificationsModal('UNREAD')">🔴 Unread (${unreadCount})</div>
           <div class="chip ${filter === 'ALL' ? 'active' : ''}" onclick="openNotificationsModal('ALL')">All (${list.length})</div>
           <div class="chip ${filter === 'NEGATIVE' ? 'active' : ''}" onclick="openNotificationsModal('NEGATIVE')">🚨 Negative</div>
           <div class="chip ${filter === 'REAL_AI' ? 'active' : ''}" onclick="openNotificationsModal('REAL_AI')">🤖 AI Review</div>
@@ -870,7 +872,7 @@
         </div>
       `).join('');
 
-      return headerHtml + ((unreadHtml || readHtml) ? (unreadHtml + readHtml) : `<div class="empty">No notifications in this filter.</div>`);
+      return headerHtml + ((unreadHtml || readHtml) ? (unreadHtml + readHtml) : `<div class="empty">${filter === 'UNREAD' ? 'All caught up! No unread notifications. <button onclick="openNotificationsModal(\'ALL\')" style="margin-left:8px;">Show All History</button>' : 'No notifications in this filter.'}</div>`);
     }
 
     function openNotificationReaderModal(notifId) {
