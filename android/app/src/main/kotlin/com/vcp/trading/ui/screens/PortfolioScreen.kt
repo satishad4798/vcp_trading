@@ -355,30 +355,54 @@ fun PortfolioScreen(
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
                                 Spacer(modifier = Modifier.height(8.dp))
 
+                                val sClosedRealized = closedShadowList.sumOf { it.optDouble("pnl_amount", 0.0) }
+                                val sNetTotal = shadowPnl + sClosedRealized
+                                val pnlPrefix = if (shadowPnl >= 0) "+" else "-"
+                                val pnlTextColor = if (shadowPnl >= 0) greenColor else redColor
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    val sClosedRealized = closedShadowList.sumOf { it.optDouble("pnl_amount", 0.0) }
-                                    val sNetTotal = shadowPnl + sClosedRealized
-                                    Column {
-                                        Text("Open Shadow P&L", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        Text(
-                                            "Realized (${closedShadowList.size} closed): ${if (sClosedRealized >= 0) "+" else ""}₹${fmtIn(sClosedRealized, 0)} · Net: ${if (sNetTotal >= 0) "+" else ""}₹${fmtIn(sNetTotal, 0)}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = if (sNetTotal >= 0) greenColor else redColor
-                                        )
-                                    }
-                                    val pnlPrefix = if (shadowPnl >= 0) "+" else ""
-                                    val pnlTextColor = if (shadowPnl >= 0) greenColor else redColor
                                     Text(
-                                        "$pnlPrefix₹${fmtIn(shadowPnl, 0)}  $pnlPrefix${String.format("%.2f", shadowPnlPct)}%",
-                                        fontSize = 16.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = pnlTextColor
+                                        "Open Shadow P&L",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            "$pnlPrefix₹${fmtIn(kotlin.math.abs(shadowPnl), 0)}",
+                                            fontSize = 16.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = pnlTextColor,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                        Surface(
+                                            color = pnlTextColor.copy(alpha = 0.16f),
+                                            shape = RoundedCornerShape(4.dp)
+                                        ) {
+                                            Text(
+                                                "${if (shadowPnlPct >= 0) "+" else ""}${String.format("%.2f", shadowPnlPct)}%",
+                                                color = pnlTextColor,
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
                                 }
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    "Realized (${closedShadowList.size} closed): ${if (sClosedRealized >= 0) "+" else "-"}₹${fmtIn(kotlin.math.abs(sClosedRealized), 0)}  •  Net: ${if (sNetTotal >= 0) "+" else "-"}₹${fmtIn(kotlin.math.abs(sNetTotal), 0)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (sNetTotal >= 0) greenColor else redColor
+                                )
                             }
                         }
                     }
