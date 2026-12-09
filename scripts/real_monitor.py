@@ -46,9 +46,28 @@ NEGATIVE_NEWS_KEYWORDS = (
 )
 
 
+POSITIVE_NEWS_KEYWORDS = (
+    "win", "wins", "won", "order", "orders", "contract", "profit", "profits",
+    "surge", "surges", "surged", "jump", "jumps", "jumped", "rally", "rallies",
+    "gain", "gains", "upgrade", "upgrades", "approval", "approvals", "dividend",
+    "bonus", "buyback", "partnership", "expansion", "boost", "beats", "beat",
+    "record", "strong", "growth",
+)
+
+
 def is_negative_headline(title: str) -> bool:
     lower_t = title.lower()
     return any(kw in lower_t for kw in NEGATIVE_NEWS_KEYWORDS)
+
+
+def classify_news_sentiment(title: str) -> str:
+    """Classify a news headline as NEGATIVE, POSITIVE, or NEUTRAL."""
+    if is_negative_headline(title):
+        return "NEGATIVE"
+    lower_t = title.rsplit(" - ", 1)[0].lower()
+    if any(re.search(rf"\b{re.escape(kw)}\b", lower_t) for kw in POSITIVE_NEWS_KEYWORDS):
+        return "POSITIVE"
+    return "NEUTRAL"
 
 
 def _norm_title_hash(symbol: str, raw_title: str) -> str:

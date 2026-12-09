@@ -1,5 +1,6 @@
 package com.vcp.trading.ui.screens
 
+import com.vcp.trading.ui.fmtCurrencyOrMasked
 import com.vcp.trading.ui.fmtIn
 
 import android.content.Intent
@@ -20,6 +21,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -81,6 +84,7 @@ fun PortfolioScreen(
     var confirmingDismissAlert by remember { mutableStateOf<Triple<String, Int, Int>?>(null) }
     var dismissMathInput by remember { mutableStateOf("") }
     var dismissMathError by remember { mutableStateOf<String?>(null) }
+    var privacyMode by remember { mutableStateOf(vcpPrefs.getBoolean("portfolio_privacy_mode", false)) }
 
     // Real Trades Data
     val realPortfolio = statusJson?.optJSONObject("real_portfolio")
@@ -95,6 +99,8 @@ fun PortfolioScreen(
     val realCurrent = realPortfolio?.optDouble("total_current", 0.0) ?: 0.0
     val realPnl = realPortfolio?.optDouble("total_pnl", 0.0) ?: 0.0
     val realPnlPct = realPortfolio?.optDouble("total_pnl_pct", 0.0) ?: 0.0
+    val realDayPnl = realPortfolio?.optDouble("day_pnl", 0.0) ?: 0.0
+    val realDayPnlPct = realPortfolio?.optDouble("day_pnl_pct", 0.0) ?: 0.0
 
     // Shadow Book Data (Automated VCP Strategy Engine)
     val shadowTrackerObj = statusJson?.optJSONObject("shadow_tracker")
@@ -470,7 +476,8 @@ fun PortfolioScreen(
                             Column(modifier = Modifier.padding(14.dp)) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.Top
                                 ) {
                                     Column {
                                         Text(
@@ -480,23 +487,40 @@ fun PortfolioScreen(
                                         )
                                         Spacer(modifier = Modifier.height(2.dp))
                                         Text(
-                                            "₹${fmtIn(realInvested)}",
+                                            fmtCurrencyOrMasked(realInvested, 2, "", privacyMode),
                                             fontSize = 17.sp,
                                             fontWeight = FontWeight.Bold
                                         )
                                     }
-                                    Column(horizontalAlignment = Alignment.End) {
-                                        Text(
-                                            "Current Value",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        Spacer(modifier = Modifier.height(2.dp))
-                                        Text(
-                                            "₹${fmtIn(realCurrent)}",
-                                            fontSize = 17.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Column(horizontalAlignment = Alignment.End) {
+                                            Text(
+                                                "Current Value",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Spacer(modifier = Modifier.height(2.dp))
+                                            Text(
+                                                fmtCurrencyOrMasked(realCurrent, 2, "", privacyMode),
+                                                fontSize = 17.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        IconButton(
+                                            onClick = {
+                                                privacyMode = !privacyMode
+                                                vcpPrefs.edit().putBoolean("portfolio_privacy_mode", privacyMode).apply()
+                                            },
+                                            modifier = Modifier.size(30.dp)
+                                        ) {
+                                            Icon(
+                                                if (privacyMode) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                                contentDescription = if (privacyMode) "Show Amounts" else "Hide Amounts",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
                                     }
                                 }
 
@@ -504,41 +528,65 @@ fun PortfolioScreen(
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
                                 Spacer(modifier = Modifier.height(8.dp))
 
+                                val pnlPrefix = if (realPnl >= 0) "+" else ""
+                                val pnlTextColor = if (realPnl >= 0) greenColor else redColor
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Column(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .padding(end = 8.dp)
-                                    ) {
-                                        Text("Realized / Open P&L", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("P&L", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Text(
-                                            "Cap ₹${fmtIn(realCapital, 0)} · ${String.format("%.0f", realDeployedPct)}% deployed · Free ₹${fmtIn(realAvailCash, 0)}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = if (realDeployedPct >= 85.0) Color(0xFFFAB219) else MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                    val pnlPrefix = if (realPnl >= 0) "+" else ""
-                                    val pnlTextColor = if (realPnl >= 0) greenColor else redColor
-                                    Column(horizontalAlignment = Alignment.End) {
-                                        Text(
-                                            "$pnlPrefix₹${fmtIn(realPnl)}",
-                                            fontSize = 15.5.sp,
+                                            fmtCurrencyOrMasked(realPnl, 2, pnlPrefix, privacyMode),
+                                            fontSize = 16.sp,
                                             fontWeight = FontWeight.Bold,
                                             maxLines = 1,
                                             softWrap = false,
                                             color = pnlTextColor
                                         )
+                                        Surface(
+                                            color = pnlTextColor.copy(alpha = 0.14f),
+                                            shape = RoundedCornerShape(6.dp)
+                                        ) {
+                                            Text(
+                                                "$pnlPrefix${String.format("%.2f", realPnlPct)}%",
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                color = pnlTextColor,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(6.dp))
+                                val dayPrefix = if (realDayPnl >= 0) "+" else ""
+                                val dayColor = if (realDayPnl >= 0) greenColor else redColor
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("Day's P&L", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Text(
-                                            "$pnlPrefix${String.format("%.2f", realPnlPct)}%",
-                                            fontSize = 12.sp,
+                                            fmtCurrencyOrMasked(realDayPnl, 2, dayPrefix, privacyMode),
+                                            fontSize = 13.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             maxLines = 1,
                                             softWrap = false,
-                                            color = pnlTextColor
+                                            color = dayColor
+                                        )
+                                        Text(
+                                            "$dayPrefix${String.format("%.2f", realDayPnlPct)}%",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            color = dayColor
                                         )
                                     }
                                 }
@@ -735,11 +783,52 @@ fun PortfolioScreen(
                                     Text("📰 Breaking News on Holdings (Today)", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                                     for (i in 0 until minOf(4, realNews.length())) {
                                         val nw = realNews.getJSONObject(i)
-                                        val hi = nw.optInt("is_high_impact", 0) == 1
-                                        Text(
-                                            "${if (hi) "🚨 " else "• "}${nw.optString("symbol")}: ${nw.optString("title").substringBeforeLast(" - ")} (${nw.optString("pub_date")})",
-                                            fontSize = 11.sp
-                                        )
+                                        val sent = nw.optString("sentiment", "NEUTRAL").uppercase()
+                                        val link = nw.optString("link", "").trim()
+                                        val src = nw.optString("source", "").ifBlank { nw.optString("pub_date", "") }
+                                        val (tagLabel, tagColor) = when (sent) {
+                                            "NEGATIVE" -> "▼ NEG" to if (isDark) Color(0xFFEB5757) else Color(0xFFC62828)
+                                            "POSITIVE" -> "▲ POS" to if (isDark) Color(0xFF00C087) else Color(0xFF2E7D32)
+                                            else -> "• NEWS" to MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .then(
+                                                    if (link.startsWith("http")) {
+                                                        Modifier.clickable {
+                                                            runCatching {
+                                                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)))
+                                                            }
+                                                        }
+                                                    } else Modifier
+                                                )
+                                                .padding(vertical = 2.dp),
+                                            verticalAlignment = Alignment.Top,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Surface(
+                                                color = tagColor.copy(alpha = 0.16f),
+                                                shape = RoundedCornerShape(4.dp)
+                                            ) {
+                                                Text(
+                                                    tagLabel,
+                                                    color = tagColor,
+                                                    fontSize = 9.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                            Text(
+                                                "${nw.optString("symbol")}: ${nw.optString("title").substringBeforeLast(" - ")}${if (src.isNotBlank()) " ($src)" else ""}${if (link.startsWith("http")) " ↗" else ""}",
+                                                fontSize = 11.5.sp,
+                                                lineHeight = 15.sp,
+                                                color = if (link.startsWith("http")) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -763,7 +852,7 @@ fun PortfolioScreen(
                         }
                     } else {
                         items((0 until realHoldings.length()).map { realHoldings.getJSONObject(it) }) { item ->
-                            HoldingItemRow(item = item, isDark = isDark) {
+                            HoldingItemRow(item = item, isDark = isDark, privacyMode = privacyMode) {
                                 selectedHolding = item
                             }
                             HorizontalDivider(
@@ -1909,6 +1998,7 @@ fun ShadowHoldingItemRow(
 fun HoldingItemRow(
     item: JSONObject,
     isDark: Boolean,
+    privacyMode: Boolean = false,
     onClick: () -> Unit
 ) {
     val greenColor = if (isDark) Color(0xFF00C087) else Color(0xFF2E7D32)
@@ -1921,6 +2011,7 @@ fun HoldingItemRow(
     val invested = item.optDouble("invested", 0.0)
     val pnl = item.optDouble("pnl", 0.0)
     val pnlPct = item.optDouble("pnl_pct", 0.0)
+    val dayPnlPct = item.optDouble("day_pnl_pct", 0.0)
     val stop = item.optDouble("stop", 0.0)
     val isReal = item.optString("account", "") == "REAL"
     val days = item.optInt("days", 0)
@@ -1948,10 +2039,10 @@ fun HoldingItemRow(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                if (isReal) {
+                if (isReal && rs > 0) {
                     Spacer(modifier = Modifier.width(6.dp))
                     Badge(containerColor = Color(0xFF00C087).copy(alpha = 0.2f)) {
-                        Text(if (rs > 0) "REAL · RS ${rs.toInt()}" else "REAL", color = Color(0xFF00C087), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        Text("RS ${rs.toInt()}", color = Color(0xFF00C087), fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -1977,7 +2068,7 @@ fun HoldingItemRow(
                 color = MaterialTheme.colorScheme.onSurface
             )
             Text(
-                "$prefix₹${fmtIn(pnl)}",
+                fmtCurrencyOrMasked(pnl, 2, prefix, privacyMode),
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Bold,
                 color = pnlColor
@@ -1986,20 +2077,31 @@ fun HoldingItemRow(
 
         Spacer(modifier = Modifier.height(3.dp))
 
+        val dayPrefix = if (dayPnlPct >= 0) "+" else ""
+        val dayColor = if (dayPnlPct >= 0) greenColor else redColor
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                "Invested ${fmtIn(invested)}",
+                "${if (privacyMode) "Invested ₹•••••" else "Invested ${fmtIn(invested)}"}  •  SL ₹${fmtIn(stop, 1)}",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Text(
-                "Stop ₹${fmtIn(stop, 1)}  (LTP ₹${fmtIn(ltp)})",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    "LTP ${fmtIn(ltp)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    "($dayPrefix${String.format("%.2f", dayPnlPct)}%)",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = dayColor
+                )
+            }
         }
         if (advice.isNotBlank()) {
             Spacer(modifier = Modifier.height(4.dp))

@@ -29,28 +29,8 @@ function jsonResponse_(obj) {
     .setMimeType(ContentService.MimeType.JSON);
 }
 
-function doGet(e) {
-  const secret = (e && e.parameter && e.parameter.secret) ? e.parameter.secret : "";
-  if (secret !== SYNC_SECRET) {
-    return jsonResponse_({ ok: false, error: "Unauthorized: invalid secret" });
-  }
-  const folder = getOrCreateSyncFolder_();
-  const files = [];
-  const it = folder.getFiles();
-  while (it.hasNext()) {
-    const f = it.next();
-    files.push({
-      name: f.getName(),
-      size: f.getSize(),
-      updated: f.getLastUpdated().toISOString()
-    });
-  }
-  return jsonResponse_({
-    ok: true,
-    service: "vcp-drive-sync",
-    folder: FOLDER_NAME,
-    files: files
-  });
+function doGet() {
+  return jsonResponse_({ ok: false, error: "Method not allowed. Use POST with JSON body." });
 }
 
 function doPost(e) {
@@ -65,9 +45,16 @@ function doPost(e) {
 
     const folder = getOrCreateSyncFolder_();
     const filename = payload.filename || "paper.db";
+    if (filename !== "paper.db") {
+      return jsonResponse_({ ok: false, error: "Invalid filename: only paper.db is permitted" });
+    }
     const bytes = Utilities.base64Decode(payload.content_b64 || "");
     if (!bytes || bytes.length < 100) {
       return jsonResponse_({ ok: false, error: "Invalid or empty database payload" });
+    }
+    const magic = Utilities.newBlob(bytes.slice(0, 15)).getDataAsString("ASCII");
+    if (magic !== "SQLite format 3") {
+      return jsonResponse_({ ok: false, error: "Invalid SQLite database header" });
     }
 
     // Remove previous snapshots of the same filename to prevent "paper (1).db" duplicates on Drive Desktop

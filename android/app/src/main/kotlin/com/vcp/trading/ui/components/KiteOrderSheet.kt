@@ -27,6 +27,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.chaquo.python.Python
 import com.vcp.trading.VcpApp
+import com.vcp.trading.service.BiometricAuthHelper
 import com.vcp.trading.service.KiteConnectService
 import com.vcp.trading.sync.DriveSyncManager
 import kotlinx.coroutines.Dispatchers
@@ -253,9 +254,17 @@ fun KiteOrderConfirmDialog(
                             val stopLimit = stopLimitText.toDoubleOrNull() ?: 0.0
                             val effectiveLimit = if (stopLimit > 0.0) kotlin.math.round(stopLimit * 10.0) / 10.0
                             else kotlin.math.round((stop * 0.995) * 10.0) / 10.0
-                            isSubmitting = true
-                            statusError = null
-                            scope.launch {
+                            val authTitle = if (prefill.gttOnly) "Confirm Kite GTT: ${prefill.symbol}" else "Confirm Kite $txType: ${prefill.symbol}"
+                            val authSub = if (prefill.gttOnly) "Qty $qty • Trigger ₹$stop • Limit ₹$effectiveLimit" else "Qty $qty @ ₹$price"
+                            BiometricAuthHelper.authenticateForOrder(
+                                context = context,
+                                title = authTitle,
+                                subtitle = authSub,
+                                onError = { msg -> statusError = msg },
+                                onAuthorized = {
+                                    isSubmitting = true
+                                    statusError = null
+                                    scope.launch {
                                 if (prefill.gttOnly) {
                                     if (stop <= 0) {
                                         isSubmitting = false
@@ -316,6 +325,8 @@ fun KiteOrderConfirmDialog(
                                     }
                                 }
                             }
+                                }
+                            )
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {

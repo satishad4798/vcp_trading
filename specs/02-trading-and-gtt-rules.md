@@ -19,6 +19,7 @@
 - **Single-Leg Stop-Loss GTT:** Orders from the app place single-leg (`single`) SELL GTTs for downside protection (no upper OCO target leg, preserving manual trailing flexibility).
 - **Trigger & Limit Price:** Stop-loss GTTs specify a **GTT Trigger** and a **GTT Limit Price** (defaulting to `-0.5%` below Trigger, snapped to `0.10` tick).
 - **Portfolio Stop-Loss Source:** The **GTT Limit Price** is stored and displayed as the active stop-loss (`current_stop`) on Portfolio cards and synced from active Kite SELL GTTs.
+- **Biometric / Device PIN Gate:** Submitting a live Kite order or GTT modification requires Android Biometric / Device PIN confirmation (`BiometricPrompt`) when a screen lock is enrolled.
 
 ### Acceptance Criteria
 - **Given** a GTT Trigger of `₹1000.00` without a manual Limit override, **When** the GTT Limit Price is computed, **Then** it defaults to `₹995.00` (`-0.5%` snapped to `0.10` tick).

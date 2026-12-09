@@ -301,6 +301,21 @@ def build_web_status(force_sync: bool = False) -> dict:
     return data
 
 
+def is_safe_report_path(url_path: str) -> bool:
+    """Allow static GETs only inside reports/ (prevents reading paper.db, config/, .git/)."""
+    clean = urlparse(url_path).path
+    if not clean.startswith("/reports/"):
+        return False
+    rel = clean[len("/reports/"):].lstrip("/")
+    if not rel:
+        return False
+    try:
+        resolved = (REPORTS / rel).resolve()
+        return resolved.is_relative_to(REPORTS.resolve())
+    except Exception:
+        return False
+
+
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *a, **kw):
         super().__init__(*a, directory=str(REPORTS), **kw)
@@ -327,6 +342,8 @@ class Handler(SimpleHTTPRequestHandler):
         self.wfile.write(body)
 
     def end_headers(self):
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "SAMEORIGIN")
         if self.path.endswith(".html") or self.path == "/":
             self.send_header("Cache-Control", "no-store")
         super().end_headers()
@@ -358,7 +375,9 @@ class Handler(SimpleHTTPRequestHandler):
                 "today": datetime.now(IST).strftime("%Y-%m-%d"),
                 "sync": sync_info,
             })
-        return super().do_GET()
+        if is_safe_report_path(self.path):
+            return super().do_GET()
+        return self._json({"error": "not found"}, 404)
 
     def do_POST(self):
         origin = self.headers.get("Origin")

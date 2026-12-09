@@ -19,3 +19,10 @@ fun fmtIn(value: Double, decimals: Int = 2): String {
     val prefix = if (neg && grouped != "0" || (neg && parts.getOrNull(1)?.any { it != '0' } == true)) "-" else ""
     return if (parts.size == 2) "$prefix$grouped.${parts[1]}" else "$prefix$grouped"
 }
+
+fun fmtCurrencyOrMasked(
+    value: Double,
+    decimals: Int = 2,
+    prefix: String = "",
+    privacyMode: Boolean = false
+): String = if (privacyMode) "₹•••••" else "$prefix₹${fmtIn(value, decimals)}"

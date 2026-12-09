@@ -49,53 +49,99 @@ val TOUR_STEPS = listOf(
     TourStep(
         targetKey = "scan",
         title = "1. Run Your First Scan",
-        description = "Start here! Without running Scan first, Plan, Watchlist, and Shadow remain empty. Tap Scan (or Run Scan Now below) to fetch today's VCP setups.",
+        description = "Start here! Without running Scan first, Plan, Watchlist, and Shadow remain empty. Tap Scan (or Run Scan Now) to fetch today's VCP setups.",
         actionLabel = "Run Scan Now"
     ),
     TourStep(
+        targetKey = "gemini_ai",
+        title = "2. Gemini AI Shortlist Review",
+        description = "Grades today's Actionable Plan setups (A+ to PASS) automatically using your free Gemini API key.",
+        actionLabel = "Run Gemini AI"
+    ),
+    TourStep(
+        targetKey = "claude_ai",
+        title = "3. Claude AI Prompt (Free)",
+        description = "No Gemini key? Tap Claude to copy & share a ready-made VCP prompt to Claude or ChatGPT.",
+        actionLabel = "Copy Prompt"
+    ),
+    TourStep(
+        targetKey = "card_ai_report",
+        title = "4. Per-Stock AI Report",
+        description = "Tap ✨AI Report on any stock card to generate or view deep volume/price, earnings, and failure-risk analysis."
+    ),
+    TourStep(
+        targetKey = "card_chart",
+        title = "5. In-App Candlestick Chart",
+        description = "Tap 📊Chart to inspect VCP contractions, pivot breakout level, and stop-loss directly inside the app."
+    ),
+    TourStep(
+        targetKey = "card_live_chart",
+        title = "6. Live TradingView Chart",
+        description = "Tap ↗Live to open the stock's live chart directly on TradingView."
+    ),
+    TourStep(
         targetKey = "market_badge",
-        title = "2. Market Regime & Index",
+        title = "7. Market Regime & Index",
         description = "Shows NIFTY 500 and Market State (STRONG = full 1.0x sizing, WEAK = 0.5x defensive sizing)."
     ),
     TourStep(
         targetKey = "search",
-        title = "3. Instant Stock Search",
+        title = "8. Instant Stock Search",
         description = "Search any NSE symbol to see immediately if it's in Real Holdings, Actionable Plan, Watchlist, or Shadow Book.",
         actionLabel = "Try Search"
     ),
     TourStep(
         targetKey = "notifications",
-        title = "4. Action Alerts & News",
+        title = "9. Action Alerts & News",
         description = "Read Stop Hits, +10%/+20% targets, Breaking News (with article links), and AI action alerts.",
         actionLabel = "Open Alerts"
     ),
     TourStep(
         targetKey = "settings",
-        title = "5. Setup Keys & Preferences",
-        description = "Add your Gemini API Key, Zerodha Kite credentials/TOTP (Keystore-encrypted), Google Drive sync, and notification preferences.",
-        actionLabel = "Open Settings"
+        title = "10. Settings Overview",
+        description = "Next, let's look inside Settings to configure alerts, Gemini AI, Google Drive sync, and Zerodha Kite."
+    ),
+    TourStep(
+        targetKey = "settings_alerts",
+        title = "11. Notification Noise Controls",
+        description = "Choose Intraday Move step (Off / ±1% / ±2% / ±3%), suppress noisy AI HOLD notifications, and toggle Breaking News."
+    ),
+    TourStep(
+        targetKey = "settings_gemini",
+        title = "12. Gemini API Key (Optional)",
+        description = "Paste a free Google AI Studio key here for 1-tap automated AI reviews (link included right on the card)."
+    ),
+    TourStep(
+        targetKey = "settings_drive",
+        title = "13. Google Drive Sync (Optional)",
+        description = "Connect your Google Apps Script URL & secret to mirror paper.db 1:1 with your Mac web dashboard."
+    ),
+    TourStep(
+        targetKey = "settings_kite",
+        title = "14. Zerodha Kite & TOTP Setup",
+        description = "Add Kite API Key, Secret, and optional External TOTP (stored Keystore-encrypted) to sync holdings & GTT stops. Reference links are on the card."
     ),
     TourStep(
         targetKey = "nav_portfolio",
-        title = "6. Portfolio & Kite GTT",
+        title = "15. Portfolio & Kite GTT",
         description = "Tap ↻ Sync Kite to import Zerodha holdings, place single-leg Stop-Loss GTTs, and track Real P&L.",
         actionLabel = "Go to Portfolio"
     ),
     TourStep(
         targetKey = "nav_shadow",
-        title = "7. Shadow Book",
+        title = "16. Shadow Book",
         description = "Tracks every triggered VCP setup with standardized ₹1,00,000 sizing, R-multiples, and noise-pullback flags.",
         actionLabel = "Go to Shadow"
     ),
     TourStep(
         targetKey = "nav_watch",
-        title = "8. Watchlist & Ad-Hoc Check",
+        title = "17. Watchlist & Ad-Hoc Check",
         description = "Monitor setups approaching pivot and run on-demand VCP checks on any stock.",
         actionLabel = "Go to Watch"
     ),
     TourStep(
         targetKey = "nav_orders",
-        title = "9. Orders & Lifecycle",
+        title = "18. Orders & Lifecycle",
         description = "View open buy-stops and full chronological trade/strategy history.",
         actionLabel = "Go to Orders"
     )

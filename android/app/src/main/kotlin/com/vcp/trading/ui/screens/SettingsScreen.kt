@@ -24,7 +24,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -50,7 +54,9 @@ import java.io.FileOutputStream
 fun SettingsScreen(
     currentThemeMode: String = "system",
     onThemeModeChanged: (String) -> Unit = {},
-    onShowDemo: () -> Unit = {}
+    onShowDemo: () -> Unit = {},
+    activeTourTarget: String? = null,
+    onRegisterTourTarget: (String, Rect) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -138,12 +144,20 @@ fun SettingsScreen(
             )
         }
     ) { padding ->
+        val scrollState = rememberScrollState()
+        val cardOffsets = remember { mutableStateMapOf<String, Int>() }
+        LaunchedEffect(activeTourTarget) {
+            val y = activeTourTarget?.let { cardOffsets[it] }
+            if (y != null) {
+                scrollState.animateScrollTo((y - 40).coerceAtLeast(0))
+            }
+        }
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
                 .padding(16.dp)
-                .verticalScroll(rememberScrollState()),
+                .verticalScroll(scrollState),
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
             fun openUrl(url: String) {
@@ -199,7 +213,14 @@ fun SettingsScreen(
             }
 
             // Section 1: Execution Schedule & Action Alerts
-            Card(modifier = Modifier.fillMaxWidth()) {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onGloballyPositioned {
+                        cardOffsets["settings_alerts"] = it.positionInParent().y.toInt()
+                        onRegisterTourTarget("settings_alerts", it.boundsInRoot())
+                    }
+            ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text("Daily Schedule & Action Alerts", fontWeight = FontWeight.Bold)
                     Spacer(modifier = Modifier.height(6.dp))
@@ -312,7 +333,14 @@ fun SettingsScreen(
             }
 
             // Section 2: AI Review API Key
-            Card(modifier = Modifier.fillMaxWidth()) {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onGloballyPositioned {
+                        cardOffsets["settings_gemini"] = it.positionInParent().y.toInt()
+                        onRegisterTourTarget("settings_gemini", it.boundsInRoot())
+                    }
+            ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Row {
                         Icon(Icons.Filled.Key, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
@@ -394,7 +422,14 @@ fun SettingsScreen(
             }
 
             // Section 2.5: Google Drive Auto-Sync (Mobile -> Mac Webview)
-            Card(modifier = Modifier.fillMaxWidth()) {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onGloballyPositioned {
+                        cardOffsets["settings_drive"] = it.positionInParent().y.toInt()
+                        onRegisterTourTarget("settings_drive", it.boundsInRoot())
+                    }
+            ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Filled.CloudUpload, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
@@ -592,7 +627,14 @@ fun SettingsScreen(
             }
 
             // Section 4.5: Zerodha Kite Connect
-            Card(modifier = Modifier.fillMaxWidth()) {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onGloballyPositioned {
+                        cardOffsets["settings_kite"] = it.positionInParent().y.toInt()
+                        onRegisterTourTarget("settings_kite", it.boundsInRoot())
+                    }
+            ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Filled.AccountBalanceWallet, contentDescription = null, tint = Color(0xFFFF5722))

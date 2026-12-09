@@ -29,6 +29,7 @@ android/.idea/
 *.aab
 *.jks
 *.keystore
+keystore.properties
 *.pem
 *.p12
 google-services.json

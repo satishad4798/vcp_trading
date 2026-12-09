@@ -113,6 +113,8 @@ fun DashboardScreen(
                                 allowFileAccess = true
                                 allowContentAccess = true
                                 cacheMode = WebSettings.LOAD_NO_CACHE
+                                allowFileAccessFromFileURLs = false
+                                allowUniversalAccessFromFileURLs = false
                                 builtInZoomControls = true
                                 displayZoomControls = false
                                 useWideViewPort = true

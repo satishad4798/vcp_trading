@@ -20,7 +20,11 @@ Mac Local Dashboard (http://127.0.0.1:8765, Read-Only Mirror)
 
 ### Invariants
 - **Single Source of Truth (Data):** Android owns all writes to `paper.db`. Mac `com.vcp.papertrade` scanner and write endpoints remain disabled while Mobile is active.
-- **Credential Security:** API keys, Kite login/TOTP secrets, and Drive sync secrets are stored in Android Keystore-backed `EncryptedSharedPreferences` (never in `paper.db` or Drive), with `android:allowBackup="false"`.
+- **Credential Security:** API keys, Kite login/TOTP secrets, and Drive sync secrets are stored in Android Keystore-backed `EncryptedSharedPreferences` (never in `paper.db` or Drive), with `android:allowBackup="false"` and `android:usesCleartextTraffic="false"`.
+- **Attack Surface Hardening:**
+  - `dashboard_server.py` binds to `127.0.0.1` and serves only `/`, `/api/*`, and `/reports/*` (never `/data/`, `/config/`, `/scripts/`, or `/.git/`).
+  - Android alarm execution receivers (`DailyAlarmReceiver`) are `exported="false"`; Kite OAuth runs inside the in-app WebView without unvalidated external deep links.
+  - Google Drive Apps Script accepts `POST` only (no URL-query secrets), restricts uploads to `paper.db`, and validates the SQLite file header.
 - **Single Source of Truth (Logic):** All analytics, ranking, sizing, P&L, and lifecycle state live in `scripts/app_entry.py` (`get_status()`). Kotlin and browser JS are thin renderers over that JSON contract.
 - **Chaquopy Bundle Parity:** Every `.py` file in `android/app/src/main/python/` must be byte-for-byte identical to `scripts/`, enforced by `scripts/check_sync_parity.py`.
 
@@ -44,7 +48,7 @@ Top-level required keys (verified by `scripts/check_sync_parity.py`):
 
 Android top bar displays the benchmark index + market state badge (`STRONG`/`WEAK`/`RECOVERING`) on the left, and Search (across Plan, Watchlist, Shadow, and Real holdings), Notifications, and Settings actions on the right.
 
-Android bottom navigation has 5 tabs (`MainActivity.kt`):
+Android bottom navigation has 5 tabs (`MainActivity.kt`), defaulting to **Portfolio** (`tab 1`) on launch (switching to **Plan** `tab 0` during first-time onboarding):
 1. **Plan** (`TradePlanScreen.kt`) ↔ `renderTradePlan()`
 2. **Portfolio** (`PortfolioScreen.kt`) ↔ `renderPortfolio()` (Shadow Book, Real Trades, Capital & Stats)
 3. **Shadow** (`PortfolioScreen.kt` / Shadow view) ↔ `renderPortfolio("shadow")`
@@ -60,9 +64,11 @@ Android bottom navigation has 5 tabs (`MainActivity.kt`):
 ## 4. First-Time User Walkthrough (Android)
 
 - **Spotlight Coachmark Tour:** An interactive hover overlay highlights live UI controls with a darkened scrim + glowing cutout and floating tooltip:
-  1. **`Scan` button (Step 1):** Prompts new users to run their first scan (`Run Scan Now` action) so the app populates.
-  2. **Top Bar:** `NIFTY 500 + Market State` badge, `Search`, `Notifications`, and `Settings` (`Open Settings` action).
-  3. **Bottom Tabs:** `Portfolio`, `Shadow`, `Watch`, `Orders`.
+  1. **Plan & AI Actions:** `Scan` (Step 1, `Run Scan Now`), `Gemini AI`, `Claude`.
+  2. **Card Tools:** `AI Report`, `Chart`, and `Live` (TradingView).
+  3. **Top Bar:** `NIFTY 500 + Market State` badge, `Search`, `Notifications`, and `Settings`.
+  4. **Inside Settings:** `Daily Schedule & Action Alerts`, `Gemini API Key`, `Google Drive Sync`, and `Zerodha Kite Connect` (auto-opens and scrolls Settings on those steps).
+  5. **Bottom Tabs:** `Portfolio`, `Shadow`, `Watch`, `Orders`.
 - **Auto First Scan:** When a fresh user opens the app (`initialized == false`) and no first auto-scan has run yet, the app automatically triggers `runToday()` once so tabs populate immediately (daily 12:00/15:05 IST `AlarmScheduler` schedules continue normally from the next trading day).
 - **Auto-Show Rule:** Auto-opens on the `Plan` tab only for fresh users (`initialized == false` and not yet dismissed).
 - **Replay Anytime:** Reopens from **Settings → View App Demo / Walkthrough Guide** (switching to `Plan` tab first).

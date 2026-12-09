@@ -22,7 +22,10 @@ class OnboardingLogicTest {
         assertEquals("scan", TOUR_STEPS.first().targetKey)
         val keys = TOUR_STEPS.map { it.targetKey }
         assertTrue(keys.containsAll(listOf(
-            "scan", "market_badge", "search", "notifications", "settings",
+            "scan", "gemini_ai", "claude_ai",
+            "card_ai_report", "card_chart", "card_live_chart",
+            "market_badge", "search", "notifications", "settings",
+            "settings_alerts", "settings_gemini", "settings_drive", "settings_kite",
             "nav_portfolio", "nav_shadow", "nav_watch", "nav_orders"
         )))
     }

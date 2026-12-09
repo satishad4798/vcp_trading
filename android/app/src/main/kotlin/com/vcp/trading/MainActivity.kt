@@ -10,8 +10,9 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.fragment.app.FragmentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
@@ -39,6 +40,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.lifecycleScope
@@ -48,6 +50,7 @@ import com.vcp.trading.service.KiteConnectService
 import com.vcp.trading.service.TradingService
 import com.vcp.trading.ui.components.SpotlightTourOverlay
 import com.vcp.trading.ui.components.StockSearchDialog
+import com.vcp.trading.ui.components.TOUR_STEPS
 import com.vcp.trading.ui.components.shouldAutoRunFirstScan
 import com.vcp.trading.ui.components.shouldShowOnboarding
 import com.vcp.trading.ui.screens.NotificationReaderDialog
@@ -63,7 +66,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
 
     private lateinit var bridge: VcpBridge
     private var refreshTrigger by mutableIntStateOf(0)
@@ -72,33 +75,6 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIntentExtras(intent: Intent?) {
         if (intent == null) return
-        val data = intent.data
-        if (data != null && data.scheme == "vcptrading" && data.host == "kite-callback") {
-            val reqToken = data.getQueryParameter("request_token").orEmpty()
-            val status = data.getQueryParameter("status").orEmpty()
-            if (reqToken.isNotBlank() && status != "cancelled") {
-                lifecycleScope.launch {
-                    val res = KiteConnectService.exchangeSessionToken(this@MainActivity, reqToken)
-                    res.onSuccess { userName ->
-                        android.widget.Toast.makeText(
-                            this@MainActivity,
-                            "Kite Connected (${userName.ifBlank { "Active today" }})!",
-                            android.widget.Toast.LENGTH_LONG
-                        ).show()
-                        refreshTrigger++
-                    }.onFailure { err ->
-                        android.widget.Toast.makeText(
-                            this@MainActivity,
-                            "Kite login failed: ${err.message}",
-                            android.widget.Toast.LENGTH_LONG
-                        ).show()
-                    }
-                }
-            } else {
-                android.widget.Toast.makeText(this, "Kite login cancelled.", android.widget.Toast.LENGTH_SHORT).show()
-            }
-            return
-        }
         val tab = intent.getIntExtra("open_tab", -1)
         if (tab in 0..4) requestedTab = tab
         val nTitle = intent.getStringExtra("notif_title").orEmpty()
@@ -187,8 +163,8 @@ fun MainAppScaffold(
 ) {
     val context = LocalContext.current
     val dataDir = remember { VcpApp.getDataDir(context) }
-    // Default to Actionable Plan (tab 0 -> Plan), matching Mac Webview
-    var selectedTab by remember { mutableIntStateOf(if (requestedTab in 0..4) requestedTab else 0) }
+    // Default to Portfolio (tab 1 -> Portfolio)
+    var selectedTab by remember { mutableIntStateOf(if (requestedTab in 0..4) requestedTab else 1) }
     var statusJson by remember { mutableStateOf<JSONObject?>(null) }
     var loading by remember { mutableStateOf(true) }
     var showNotificationsSheet by remember { mutableStateOf(false) }
@@ -229,6 +205,7 @@ fun MainAppScaffold(
                             bridge.runToday()
                         }
                         if (shouldShowOnboarding(isInit, dismissed)) {
+                            selectedTab = 0
                             showOnboardingDemo = true
                         }
                     }
@@ -506,54 +483,70 @@ fun MainAppScaffold(
                 )
             }
 
-            if (showSettingsModal) {
-                Dialog(
-                    onDismissRequest = { showSettingsModal = false },
-                    properties = DialogProperties(usePlatformDefaultWidth = false)
-                ) {
-                    Scaffold(
-                        topBar = {
-                            TopAppBar(
-                                title = { Text("Settings", fontWeight = FontWeight.Bold) },
-                                navigationIcon = {
-                                    IconButton(onClick = { showSettingsModal = false }) {
-                                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Close Settings")
-                                    }
+        }
+    }
+
+        if (showSettingsModal) {
+            BackHandler { showSettingsModal = false }
+            Surface(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(50f),
+                color = MaterialTheme.colorScheme.background
+            ) {
+                val activeTourKey = if (showOnboardingDemo) TOUR_STEPS.getOrNull(tourStepIndex)?.targetKey else null
+                Scaffold(
+                    topBar = {
+                        TopAppBar(
+                            title = { Text("Settings", fontWeight = FontWeight.Bold) },
+                            navigationIcon = {
+                                IconButton(onClick = { showSettingsModal = false }) {
+                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Close Settings")
                                 }
-                            )
-                        }
-                    ) { settingsPadding ->
-                        Box(modifier = Modifier.fillMaxSize().padding(settingsPadding)) {
-                            SettingsScreen(
-                                currentThemeMode = themeMode,
-                                onThemeModeChanged = onThemeModeChanged,
-                                onShowDemo = {
-                                    showSettingsModal = false
-                                    selectedTab = 0
-                                    tourStepIndex = 0
-                                    showOnboardingDemo = true
-                                }
-                            )
-                        }
+                            }
+                        )
+                    }
+                ) { settingsPadding ->
+                    Box(modifier = Modifier.fillMaxSize().padding(settingsPadding)) {
+                        SettingsScreen(
+                            currentThemeMode = themeMode,
+                            onThemeModeChanged = onThemeModeChanged,
+                            onShowDemo = {
+                                showSettingsModal = false
+                                selectedTab = 0
+                                tourStepIndex = 0
+                                showOnboardingDemo = true
+                            },
+                            activeTourTarget = activeTourKey,
+                            onRegisterTourTarget = { key, rect -> tourTargets[key] = rect }
+                        )
                     }
                 }
             }
         }
-    }
 
-        if (showOnboardingDemo && !showSettingsModal && !showSearchDialog && !showNotificationsSheet) {
+        val currentStepKey = TOUR_STEPS.getOrNull(tourStepIndex)?.targetKey
+        val isSettingsStep = currentStepKey?.startsWith("settings_") == true
+        if (showOnboardingDemo && !showSearchDialog && !showNotificationsSheet && (!showSettingsModal || isSettingsStep)) {
             fun markOnboardingDismissed() {
                 showOnboardingDemo = false
+                if (isSettingsStep) showSettingsModal = false
                 context.getSharedPreferences("vcp_prefs", Context.MODE_PRIVATE)
                     .edit().putBoolean("onboarding_dismissed", true).apply()
             }
             SpotlightTourOverlay(
                 targets = tourTargets,
                 stepIndex = tourStepIndex,
-                onStepChange = { tourStepIndex = it },
+                onStepChange = { nextIdx ->
+                    tourStepIndex = nextIdx
+                    val nextKey = TOUR_STEPS.getOrNull(nextIdx)?.targetKey
+                    showSettingsModal = nextKey?.startsWith("settings_") == true
+                },
                 onTriggerAction = { key ->
                     when (key) {
                         "scan" -> bridge.runToday()
+                        "gemini_ai" -> bridge.aiReview()
+                        "claude_ai" -> bridge.exportPromptAndShare()
                         "search" -> showSearchDialog = true
                         "notifications" -> showNotificationsSheet = true
                         "settings" -> showSettingsModal = true

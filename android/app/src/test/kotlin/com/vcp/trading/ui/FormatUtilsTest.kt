@@ -17,4 +17,10 @@ class FormatUtilsTest {
         assertEquals("0.00", fmtIn(Double.POSITIVE_INFINITY, 2))
         assertEquals("0.00", fmtIn(Double.NEGATIVE_INFINITY, 2))
     }
+
+    @Test
+    fun fmtCurrencyOrMasked_masksOnlyWhenPrivacyEnabled() {
+        assertEquals("₹•••••", fmtCurrencyOrMasked(125000.0, 2, "+", privacyMode = true))
+        assertEquals("+₹1,25,000.00", fmtCurrencyOrMasked(125000.0, 2, "+", privacyMode = false))
+    }
 }

@@ -246,7 +246,13 @@ fun TradePlanScreen(
                     OutlinedButton(
                         onClick = { bridge.aiReview() },
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                        modifier = Modifier.height(32.dp)
+                        modifier = Modifier
+                            .height(32.dp)
+                            .onGloballyPositioned { coords ->
+                                if (mode == "actionable") {
+                                    onRegisterTourTarget("gemini_ai", coords.boundsInRoot())
+                                }
+                            }
                     ) {
                         Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(13.dp))
                         Spacer(modifier = Modifier.width(4.dp))
@@ -257,7 +263,13 @@ fun TradePlanScreen(
                     OutlinedButton(
                         onClick = { bridge.exportPromptAndShare() },
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                        modifier = Modifier.height(32.dp)
+                        modifier = Modifier
+                            .height(32.dp)
+                            .onGloballyPositioned { coords ->
+                                if (mode == "actionable") {
+                                    onRegisterTourTarget("claude_ai", coords.boundsInRoot())
+                                }
+                            }
                     ) {
                         Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(13.dp))
                         Spacer(modifier = Modifier.width(4.dp))
@@ -390,6 +402,7 @@ fun TradePlanScreen(
                     }
                     items(displayList) { signal ->
                         val sym = signal.optString("symbol")
+                        val isFirstCard = (mode == "actionable" && displayList.firstOrNull() === signal)
                         val cardDeepAi = signal.optJSONObject("deep_ai") ?: deepAiReviewsMap?.optJSONObject(sym)
                         RankedSignalCard(
                             signal = signal,
@@ -422,7 +435,8 @@ fun TradePlanScreen(
                                     stopPrice = stop,
                                     orderType = if (act == "WAIT-TRIGGER") "SL-M" else "LIMIT"
                                 )
-                            }
+                            },
+                            onRegisterTourTarget = if (isFirstCard) onRegisterTourTarget else { _, _ -> }
                         )
                     }
                 }
@@ -848,7 +862,8 @@ fun RankedSignalCard(
     onOpenTradingView: (String) -> Unit,
     onDeepAiAnalyzeSingle: () -> Unit,
     onLogRealTrade: () -> Unit,
-    onOpenKiteOrder: () -> Unit = {}
+    onOpenKiteOrder: () -> Unit = {},
+    onRegisterTourTarget: (String, Rect) -> Unit = { _, _ -> }
 ) {
     var showCautions by remember { mutableStateOf(false) }
 
@@ -964,6 +979,7 @@ fun RankedSignalCard(
                     val deepGrade = deepAiReview?.optString("grade", "") ?: ""
                     Surface(
                         onClick = { if (!isRunningDeepAi) onDeepAiAnalyzeSingle() },
+                        modifier = Modifier.onGloballyPositioned { onRegisterTourTarget("card_ai_report", it.boundsInRoot()) },
                         shape = RoundedCornerShape(8.dp),
                         color = if (hasDeep) Color(0xFF00C087).copy(alpha = 0.16f) else Color(0xFFFAB219).copy(alpha = 0.16f),
                         border = BorderStroke(
@@ -1009,6 +1025,7 @@ fun RankedSignalCard(
 
                     Surface(
                         onClick = onOpenLiveChart,
+                        modifier = Modifier.onGloballyPositioned { onRegisterTourTarget("card_chart", it.boundsInRoot()) },
                         shape = RoundedCornerShape(8.dp),
                         color = Color.Transparent,
                         border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant)
@@ -1026,6 +1043,7 @@ fun RankedSignalCard(
 
                     Surface(
                         onClick = { onOpenTradingView(symbol) },
+                        modifier = Modifier.onGloballyPositioned { onRegisterTourTarget("card_live_chart", it.boundsInRoot()) },
                         shape = RoundedCornerShape(8.dp),
                         color = Color.Transparent,
                         border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))

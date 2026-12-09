@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.compose.compiler)
@@ -20,10 +22,25 @@ android {
     }
   }
 
+  signingConfigs {
+    val ksPropsFile = rootProject.file("keystore.properties")
+    if (ksPropsFile.exists()) {
+      val ksProps = Properties().apply { ksPropsFile.inputStream().use { load(it) } }
+      create("release") {
+        storeFile = rootProject.file(ksProps.getProperty("storeFile"))
+        storePassword = ksProps.getProperty("storePassword")
+        keyAlias = ksProps.getProperty("keyAlias")
+        keyPassword = ksProps.getProperty("keyPassword")
+      }
+    }
+  }
+
   buildTypes {
     release {
-      isMinifyEnabled = false
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+      signingConfigs.findByName("release")?.let { signingConfig = it }
     }
   }
   compileOptions {
@@ -82,6 +99,8 @@ dependencies {
   implementation(libs.androidx.compose.material3)
   implementation("androidx.compose.material:material-icons-extended")
   implementation("androidx.security:security-crypto:1.1.0-alpha06")
+  implementation("androidx.biometric:biometric:1.1.0")
+  implementation("androidx.fragment:fragment-ktx:1.8.5")
   // Tooling
   debugImplementation(libs.androidx.compose.ui.tooling)
   // Instrumented tests
@@ -110,4 +129,6 @@ dependencies {
   implementation("androidx.webkit:webkit:1.12.1")
   implementation("androidx.browser:browser:1.8.0")
   implementation("androidx.security:security-crypto:1.1.0-alpha06")
+  implementation("androidx.biometric:biometric:1.1.0")
+  implementation("androidx.fragment:fragment-ktx:1.8.5")
 }

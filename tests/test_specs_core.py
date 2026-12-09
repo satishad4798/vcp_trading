@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import app_entry  # noqa: E402
+import dashboard_server  # noqa: E402
 import paper_db as db  # noqa: E402
 import real_monitor  # noqa: E402
 
@@ -115,6 +116,32 @@ class RealTradesAndGttSpecTest(unittest.TestCase):
         after_all = json.loads(app_entry.get_notifications(str(self.data_dir)))
         self.assertEqual(after_all["unread_count"], 0)
 
+    def test_real_portfolio_and_holdings_compute_day_pnl_and_pct(self):
+        app_entry.add_real_trade(str(self.data_dir), "MARINE", "2026-12-01", 95.0, 10, 88.0)
+        today = app_entry.datetime.now(app_entry.IST).strftime("%Y-%m-%d")
+        conn = db.connect(self.data_dir / "data" / "paper" / "paper.db")
+        conn.execute(
+            "INSERT INTO runs(run_date, ts, mode, strategy_version, market_state, bench_close, universe, status) "
+            "VALUES('2026-12-08', '2026-12-08 12:00:00', 'live', 'v2', 'STRONG', 24000, 50, 'OK')"
+        )
+        conn.execute(
+            "INSERT INTO signals(run_date, symbol, action, close, pivot, stop) VALUES('2026-12-08', 'MARINE', 'BUY', 100.0, 95.0, 88.0)"
+        )
+        conn.execute(
+            "INSERT INTO real_monitor_state(run_date, symbol, last_price, updated_at) VALUES(?, 'MARINE', 105.0, '2026-12-09 11:00:00')",
+            (today,),
+        )
+        conn.commit()
+        conn.close()
+
+        status = json.loads(app_entry.get_status(str(self.data_dir)))
+        rp = status["real_portfolio"]
+        rh = status["real_holdings"][0]
+        self.assertAlmostEqual(rh["day_pnl"], 50.0)
+        self.assertAlmostEqual(rh["day_pnl_pct"], 5.0)
+        self.assertAlmostEqual(rp["day_pnl"], 50.0)
+        self.assertAlmostEqual(rp["day_pnl_pct"], 5.0)
+
 
 class NewsMonitorSpecTest(unittest.TestCase):
     def test_norm_title_hash_deduplicates_across_publishers(self):
@@ -152,6 +179,43 @@ class NewsMonitorSpecTest(unittest.TestCase):
             body = news_alerts[0]["body"]
             self.assertIn("Source: Mint", body)
             self.assertIn("https://news.google.com/rss/articles/abc123", body)
+
+    def test_news_sentiment_classification_and_real_news_fields(self):
+        self.assertEqual(real_monitor.classify_news_sentiment("ABC wins major ₹200 Cr order - Mint"), "POSITIVE")
+        self.assertEqual(real_monitor.classify_news_sentiment("SEBI issues penalty notice to ABC - ET"), "NEGATIVE")
+        self.assertEqual(real_monitor.classify_news_sentiment("ABC schedules board meeting next week - Mint"), "NEUTRAL")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            (data_dir / "data" / "paper").mkdir(parents=True, exist_ok=True)
+            conn = db.connect(data_dir / "data" / "paper" / "paper.db")
+            conn.execute(
+                "INSERT INTO runs(run_date, ts, mode, strategy_version, market_state, bench_close, universe, status) "
+                "VALUES('2026-12-09', '2026-12-09 12:00:00', 'live', 'v2', 'STRONG', 24000, 50, 'OK')"
+            )
+            conn.execute(
+                "INSERT INTO seen_news(title_hash, symbol, title, link, pub_date, is_high_impact, first_seen) "
+                "VALUES('h1', 'MARINE', 'Marine wins ₹50 Cr defence order - Mint', 'https://news.google.com/rss/articles/1', '2026-12-09 10:00 IST', 1, '2026-12-09 10:05:00')"
+            )
+            conn.commit()
+            conn.close()
+            app_entry.add_real_trade(str(data_dir), "MARINE", "2026-12-08", 450.0, 10, 420.0)
+            status = json.loads(app_entry.get_status(str(data_dir)))
+            rn = status["real_news"]
+            self.assertEqual(len(rn), 1)
+            self.assertEqual(rn[0]["sentiment"], "POSITIVE")
+            self.assertEqual(rn[0]["source"], "Mint")
+            self.assertEqual(rn[0]["link"], "https://news.google.com/rss/articles/1")
+
+
+class SecurityHardeningSpecTest(unittest.TestCase):
+    def test_dashboard_blocks_sensitive_repo_paths(self):
+        self.assertTrue(dashboard_server.is_safe_report_path("/reports/latest.html"))
+        self.assertTrue(dashboard_server.is_safe_report_path("/reports/2026-12-09.md"))
+        self.assertFalse(dashboard_server.is_safe_report_path("/data/paper/paper.db"))
+        self.assertFalse(dashboard_server.is_safe_report_path("/config/paper.json"))
+        self.assertFalse(dashboard_server.is_safe_report_path("/.git/config"))
+        self.assertFalse(dashboard_server.is_safe_report_path("/reports/../../data/paper/paper.db"))
 
 
 class NotificationPrefsSpecTest(unittest.TestCase):

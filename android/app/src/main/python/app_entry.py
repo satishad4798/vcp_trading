@@ -790,6 +790,13 @@ def get_status(data_dir: str) -> str:
 
     # Overlay freshest intraday quotes from hourly real_monitor_state for today
     today_ist = datetime.now(IST).strftime("%Y-%m-%d")
+    prev_sig_rows = conn.execute(
+        "SELECT s.symbol, s.close FROM signals s "
+        "WHERE s.run_date = (SELECT MAX(s2.run_date) FROM signals s2 WHERE s2.symbol=s.symbol AND s2.run_date < ?)",
+        (today_ist,),
+    ).fetchall()
+    prev_prices = {r["symbol"]: float(r["close"]) for r in prev_sig_rows if r["close"]}
+
     mon_rows = conn.execute(
         "SELECT symbol, last_price FROM real_monitor_state WHERE run_date=? AND last_price IS NOT NULL",
         (today_ist,),
@@ -810,17 +817,24 @@ def get_status(data_dir: str) -> str:
         items = []
         tot_inv = 0.0
         tot_cur = 0.0
+        tot_prev_cur = 0.0
+        tot_day_pnl = 0.0
         for t in rows:
             sym = t["symbol"]
             qty = t["qty_open"]
             entry = t["entry_price"]
             ltp = prices.get(sym, entry)
+            prev_c = float(prev_prices.get(sym) or ltp)
             inv = qty * entry
             cur = qty * ltp
             pnl = cur - inv
             pnl_pct = (ltp / entry - 1) * 100 if entry else 0
+            day_pnl = (ltp - prev_c) * qty
+            day_pnl_pct = ((ltp / prev_c) - 1.0) * 100.0 if prev_c > 0 else 0.0
             tot_inv += inv
             tot_cur += cur
+            tot_prev_cur += prev_c * qty
+            tot_day_pnl += day_pnl
             stop_val = round(t["current_stop"], 2) if t["current_stop"] else None
 
             # Calculate holding days dynamically if holding_days wasn't incremented by mock engine
@@ -892,6 +906,8 @@ def get_status(data_dir: str) -> str:
                 "ltp": round(ltp, 2),
                 "pnl": round(pnl, 2),
                 "pnl_pct": round(pnl_pct, 2),
+                "day_pnl": round(day_pnl, 2),
+                "day_pnl_pct": round(day_pnl_pct, 2),
                 "stop": stop_val,
                 "target_pct": round(float(target_pct), 1) if target_pct is not None else None,
                 "stop_type": t["stop_reason"],
@@ -905,11 +921,14 @@ def get_status(data_dir: str) -> str:
             })
         pnl_tot = tot_cur - tot_inv
         pnl_pct_tot = (pnl_tot / tot_inv * 100) if tot_inv else 0.0
+        day_pnl_pct_tot = (tot_day_pnl / tot_prev_cur * 100.0) if tot_prev_cur > 0 else 0.0
         summary = {
             "total_invested": round(tot_inv, 2),
             "total_current": round(tot_cur, 2),
             "total_pnl": round(pnl_tot, 2),
             "total_pnl_pct": round(pnl_pct_tot, 2),
+            "day_pnl": round(tot_day_pnl, 2),
+            "day_pnl_pct": round(day_pnl_pct_tot, 2),
             "open_positions": len(items)
         }
         return items, summary
@@ -1245,7 +1264,12 @@ def get_status(data_dir: str) -> str:
             f"WHERE symbol IN ({placeholders}) ORDER BY first_seen DESC LIMIT 12",
             tuple(held_real_syms),
         ).fetchall()
-        real_news = [dict(nr) for nr in news_rows]
+        for nr in news_rows:
+            item = dict(nr)
+            raw_t = str(item.get("title") or "")
+            item["sentiment"] = real_monitor.classify_news_sentiment(raw_t)
+            item["source"] = raw_t.rsplit(" - ", 1)[1].strip() if " - " in raw_t else ""
+            real_news.append(item)
 
     # Recent single-stock ad-hoc checks
     adhoc_rows = conn.execute("SELECT symbol, checked_at, payload_json FROM ad_hoc_checks ORDER BY checked_at DESC LIMIT 10").fetchall()
