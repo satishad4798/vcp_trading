@@ -19,6 +19,10 @@
   - **Tier 2 (Once-Daily 9:00 PM IST Gemini Batch):** At most **1 batched Gemini Flash call per day** (triggered at the `20:45+ IST` night news run when `gemini_api_key` is set and unscored headlines exist), re-scoring today's `seen_news` rows and caching `sentiment`, `is_critical`, and `ai_scored = 1` in SQLite.
   - **Night Digest & Plan/Watchlist Critical Scan:** Runs hourly (`09:20–15:40 IST`) on open Real holdings, plus a once-nightly (`20:45+ IST`) news-only digest covering open holdings **and** critical (`is_critical = 1`) news on Actionable Plan & Watchlist stocks.
   - **Grouped & Expandable News Cards:** Both **Critical News Alerts** (sticky until dismissed, tagged `HOLDING`/`PLAN`/`WATCH`) and **Breaking News on Holdings** are grouped by stock, show up to 2 stock groups by default, and expand into a bounded scrollable box (`~240dp`/`240px`) on tap (1:1 parity across Android and Mac Webview).
+- **AI Review & Notification Logs:**
+  - Holdings AI Review notifications use `🤖 AI Review: {SYMBOL} → {ACTION} ({pnl:+.1f}%)` (omitting `"Real"`), put **Stop Plan** & **Hold Till** first, and skip routine/normal filler.
+  - Holdings AI Review cards render color-coded action badges, bold section headers, thin section dividers, highlighted **🛡 Stop Plan**, and omit routine `Vol & Price` noise.
+  - Notification Logs open as a dedicated **full-screen page** (1:1 Android & Mac Webview) with an **`Unread`** section pinned above date-grouped read items.
 
 ## 3. Number Formatting
 

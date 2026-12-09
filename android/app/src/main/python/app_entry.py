@@ -2068,16 +2068,16 @@ Check live web search if available for any fresh today/upcoming earnings, corpor
 Active Real Holdings:
 {holdings_text}
 
-For EACH active holding, give a thorough, practical position-management review grounded in the user's exact Buy Price, current LTP, P&L, Stop Loss, and the current Volume & Price Action:
+For EACH active holding, give a crisp, high-signal position-management review (NO generic filler, NO repeating Buy/Current prices unless tied to a stop/target level, and omit routine "everything looks normal" commentary):
 1. "action": HOLD | RAISE_STOP | PARTIAL_TRIM | EXIT
-2. "hold_horizon": Exactly how long / under what price/MA conditions to keep holding (e.g. "Hold 2-4 weeks while daily closes stay above 21-EMA ₹985; target ₹1,150" or "Trim 50% at +20% / exit if 50-SMA breaks").
-3. "volume_price_action": Clear 1-2 sentence read on whether current volume & price action show healthy accumulation / tight consolidation or distribution / weakening momentum.
-4. "stop_plan": Exact stop-loss adjustment based on their buy price ₹ and current stop ₹.
-5. "detailed_review": Good 4-6 sentence detailed review explicitly mentioning their Buy Price, Current Price, Volume trend, Price Action near key moving averages, and any earnings/news catalysts or risks.
+2. "hold_horizon": 1 short line with exit/hold condition (e.g. "Hold while daily closes > 21-EMA ₹985; target ₹1,150").
+3. "volume_price_action": 1 short line ONLY if notable (accumulation, tight VCP, distribution, breakdown); otherwise write "Normal".
+4. "stop_plan": 1 crisp actionable line with exact ₹ stop level/rule.
+5. "detailed_review": 2-3 short bullet points ("• ...") covering ONLY key risks, earnings/news catalysts, or action triggers.
 
 Output ONE valid JSON block enclosed in ```json and ``` matching this schema:
 {{
-  "portfolio_summary": "2-3 sentence overall assessment of active real holdings and capital safety.",
+  "portfolio_summary": "1-2 crisp sentences on overall portfolio risk and action items.",
   "holdings": [
     {{
       "symbol": "SYMBOL",
@@ -2141,17 +2141,16 @@ def record_real_ai_review(data_dir: str, review_text: str) -> str:
 
             should_notify = (action != "HOLD") or notify_hold
             if should_notify:
-                notif_title = f"🤖 Real AI Review: {sym} → {action} ({pnl_pct:+.1f}%)"
+                notif_title = f"🤖 AI Review: {sym} → {action} ({pnl_pct:+.1f}%)"
                 parts = []
-                if entry > 0:
-                    parts.append(f"Buy ₹{entry:,.2f} • LTP ₹{ltp:,.2f} ({pnl_pct:+.1f}%)")
-                if horizon:
-                    parts.append(f"Hold Till: {horizon}")
-                if vp:
-                    parts.append(f"Vol/Price: {vp}")
                 if stop_plan:
-                    parts.append(f"Stop Plan: {stop_plan}")
+                    parts.append(f"🛡 Stop Plan: {stop_plan}")
+                if horizon:
+                    parts.append(f"⏱ Hold Till: {horizon}")
+                if vp and vp.lower() not in ("normal", "normal / no anomaly", "healthy", "none", "n/a"):
+                    parts.append(f"📊 Vol/Price: {vp}")
                 if detail:
+                    parts.append("———")
                     parts.append(detail)
                 notif_body = "\n".join(parts)
 

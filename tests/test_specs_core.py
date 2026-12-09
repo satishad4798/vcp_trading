@@ -307,6 +307,8 @@ class NewsMonitorSpecTest(unittest.TestCase):
         )
 
     def test_cross_source_priority_deduplicates_google_fallback_after_direct_rss(self):
+        from datetime import datetime
+        pub_now = datetime.now(real_monitor.IST).strftime("%Y-%m-%d %H:%M IST")
         with tempfile.TemporaryDirectory() as tmp:
             data_dir = Path(tmp)
             (data_dir / "data" / "paper").mkdir(parents=True, exist_ok=True)
@@ -316,7 +318,7 @@ class NewsMonitorSpecTest(unittest.TestCase):
                 "MARINE",
                 "Marine Electricals wins ₹393.52 crore order bundle from four clients - CNBC-TV18",
                 "https://www.cnbctv18.com/market/marine-order.htm",
-                "2026-12-09 10:00 IST",
+                pub_now,
                 scope="HOLDING",
                 company_name="Marine Electricals",
             )
@@ -325,7 +327,7 @@ class NewsMonitorSpecTest(unittest.TestCase):
                 "MARINE",
                 "Marine Electricals bags Rs 393 cr order - Moneycontrol",
                 "https://news.google.com/rss/articles/xyz",
-                "2026-12-09 10:15 IST",
+                pub_now,
                 scope="HOLDING",
                 company_name="Marine Electricals",
             )
@@ -353,13 +355,17 @@ class NewsMonitorSpecTest(unittest.TestCase):
         )
 
     def test_critical_news_persists_until_dismissed_and_gemini_runs_once_daily(self):
+        from datetime import datetime
+        pub_now = datetime.now(real_monitor.IST).strftime("%Y-%m-%d %H:%M IST")
+        first_seen_now = datetime.now(real_monitor.IST).strftime("%Y-%m-%d %H:%M:%S")
         with tempfile.TemporaryDirectory() as tmp:
             data_dir = Path(tmp)
             (data_dir / "data" / "paper").mkdir(parents=True, exist_ok=True)
             conn = db.connect(data_dir / "data" / "paper" / "paper.db")
             conn.execute(
                 "INSERT INTO seen_news(title_hash, symbol, title, link, pub_date, is_high_impact, first_seen, sentiment, is_critical, ai_scored, dismissed, scope) "
-                "VALUES('crit1', 'MARINE', 'Marine gets SEBI notice - ET', 'https://example.com/1', '2026-12-08 21:00 IST', 1, '2026-12-08 21:01:00', 'NEUTRAL', 1, 0, 0, 'HOLDING')"
+                "VALUES('crit1', 'MARINE', 'Marine gets SEBI notice - ET', 'https://example.com/1', ?, 1, ?, 'NEUTRAL', 1, 0, 0, 'HOLDING')",
+                (pub_now, first_seen_now),
             )
             conn.commit()
             conn.close()
@@ -445,6 +451,8 @@ class NotificationPrefsSpecTest(unittest.TestCase):
         posted = res["notifications_to_post"]
         self.assertEqual(len(posted), 1)
         self.assertEqual(posted[0]["symbol"], "INFY")
+        self.assertTrue(posted[0]["title"].startswith("🤖 AI Review: INFY"))
+        self.assertNotIn("Real AI Review", posted[0]["title"])
 
         notifs = json.loads(app_entry.get_notifications(str(self.data_dir)))
         self.assertEqual(notifs["unread_count"], 1)

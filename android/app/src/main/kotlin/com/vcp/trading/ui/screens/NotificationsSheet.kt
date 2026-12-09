@@ -13,6 +13,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -109,141 +110,185 @@ fun NotificationsSheet(
     val unreadCount = notificationsJson?.optInt("unread_count", 0) ?: 0
     val grouped = notificationsJson?.optJSONObject("grouped")
 
-    ModalBottomSheet(
+    Dialog(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .fillMaxHeight(0.85f)
-                .padding(horizontal = 16.dp)
-        ) {
-            // Header Row
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "Notification Logs",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    if (unreadCount > 0) {
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Badge(containerColor = MaterialTheme.colorScheme.primary) {
-                            Text("$unreadCount new", color = MaterialTheme.colorScheme.onPrimary, fontSize = 11.sp)
-                        }
-                    }
-                }
-
-                if (unreadCount > 0) {
-                    TextButton(onClick = { markAllRead() }) {
-                        Text("Mark all read", fontSize = 12.sp)
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-            LazyRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(
-                    listOf(
-                        "ALL" to "All",
-                        "NEGATIVE" to "🚨 Negative",
-                        "REAL_AI" to "🤖 AI Review",
-                        "POSITIVE" to "📈 Picks & Up"
-                    ).size
-                ) { idx ->
-                    val (key, label) = listOf(
-                        "ALL" to "All",
-                        "NEGATIVE" to "🚨 Negative",
-                        "REAL_AI" to "🤖 AI Review",
-                        "POSITIVE" to "📈 Picks & Up"
-                    )[idx]
-                    FilterChip(
-                        selected = selectedFilter == key,
-                        onClick = { selectedFilter = key },
-                        label = { Text(label, fontSize = 11.5.sp, maxLines = 1, softWrap = false) }
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.height(4.dp))
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-            if (loading) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(modifier = Modifier.size(36.dp))
-                }
-            } else if (grouped == null || grouped.length() == 0) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("No notifications yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            } else {
-                val dateKeys = remember(grouped) {
-                    val list = mutableListOf<String>()
-                    val it = grouped.keys()
-                    while (it.hasNext()) {
-                        list.add(it.next())
-                    }
-                    list.sortedDescending()
-                }
-
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    for (dateKey in dateKeys) {
-                        val rawItems = grouped.optJSONArray(dateKey) ?: continue
-                        val filteredItems = (0 until rawItems.length()).map { rawItems.getJSONObject(it) }.filter { n ->
-                            val cat = n.optString("category", "")
-                            val t = n.optString("title", "")
-                            val isNeg = cat in listOf("SELL", "LOSS_MOVE", "NEG_NEWS") ||
-                                (cat == "PRICE_MOVE" && t.contains("down", ignoreCase = true)) ||
-                                t.startsWith("🚨")
-                            when (selectedFilter) {
-                                "NEGATIVE" -> isNeg
-                                "REAL_AI" -> cat == "REAL_AI"
-                                "POSITIVE" -> !isNeg && cat != "REAL_AI"
-                                else -> true
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Notifications", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            if (unreadCount > 0) {
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Badge(containerColor = MaterialTheme.colorScheme.primary) {
+                                    Text("$unreadCount new", color = MaterialTheme.colorScheme.onPrimary, fontSize = 11.sp)
+                                }
                             }
                         }
-                        if (filteredItems.isNotEmpty()) {
-                            item {
-                                // Date Header
-                                Surface(
-                                    color = if (isDark) Color(0xFF1E2225) else Color(0xFFE9ECEF),
-                                    shape = RoundedCornerShape(6.dp),
-                                    modifier = Modifier.padding(vertical = 4.dp)
-                                ) {
-                                    Text(
-                                        text = dateKey,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                    )
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = onDismiss) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        }
+                    },
+                    actions = {
+                        if (unreadCount > 0) {
+                            TextButton(onClick = { markAllRead() }) {
+                                Text("Mark all read", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                )
+            }
+        ) { innerPadding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .padding(horizontal = 16.dp)
+            ) {
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(
+                        listOf(
+                            "ALL" to "All",
+                            "NEGATIVE" to "🚨 Negative",
+                            "REAL_AI" to "🤖 AI Review",
+                            "POSITIVE" to "📈 Picks & Up"
+                        ).size
+                    ) { idx ->
+                        val (key, label) = listOf(
+                            "ALL" to "All",
+                            "NEGATIVE" to "🚨 Negative",
+                            "REAL_AI" to "🤖 AI Review",
+                            "POSITIVE" to "📈 Picks & Up"
+                        )[idx]
+                        FilterChip(
+                            selected = selectedFilter == key,
+                            onClick = { selectedFilter = key },
+                            label = { Text(label, fontSize = 12.sp, maxLines = 1, softWrap = false) }
+                        )
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                if (loading) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(modifier = Modifier.size(36.dp))
+                    }
+                } else if (grouped == null || grouped.length() == 0) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text("No notifications yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                } else {
+                    val dateKeys = remember(grouped) {
+                        val list = mutableListOf<String>()
+                        val it = grouped.keys()
+                        while (it.hasNext()) {
+                            list.add(it.next())
+                        }
+                        list.sortedDescending()
+                    }
+                    val (unreadItems, readByDate) = remember(grouped, dateKeys, selectedFilter) {
+                        val unreadList = mutableListOf<JSONObject>()
+                        val readListByDate = mutableListOf<Pair<String, List<JSONObject>>>()
+                        for (dk in dateKeys) {
+                            val rawItems = grouped.optJSONArray(dk) ?: continue
+                            val filtered = (0 until rawItems.length()).map { rawItems.getJSONObject(it) }.filter { n ->
+                                val cat = n.optString("category", "")
+                                val t = n.optString("title", "")
+                                val isNeg = cat in listOf("SELL", "LOSS_MOVE", "NEG_NEWS") ||
+                                    (cat == "PRICE_MOVE" && t.contains("down", ignoreCase = true)) ||
+                                    t.startsWith("🚨")
+                                when (selectedFilter) {
+                                    "NEGATIVE" -> isNeg
+                                    "REAL_AI" -> cat == "REAL_AI"
+                                    "POSITIVE" -> !isNeg && cat != "REAL_AI"
+                                    else -> true
+                                }
+                            }
+                            val unreadForDate = filtered.filter { it.optInt("is_read", 0) == 0 }
+                            val readForDate = filtered.filter { it.optInt("is_read", 0) == 1 }
+                            unreadList.addAll(unreadForDate)
+                            if (readForDate.isNotEmpty()) {
+                                readListByDate.add(dk to readForDate)
+                            }
+                        }
+                        unreadList.toList() to readListByDate.toList()
+                    }
+
+                    if (unreadItems.isEmpty() && readByDate.isEmpty()) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text("No notifications in this filter.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            if (unreadItems.isNotEmpty()) {
+                                item {
+                                    Surface(
+                                        color = Color(0xFFEB5757).copy(alpha = 0.16f),
+                                        shape = RoundedCornerShape(6.dp),
+                                        modifier = Modifier.padding(vertical = 2.dp)
+                                    ) {
+                                        Text(
+                                            text = "🔴 Unread (${unreadItems.size})",
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isDark) Color(0xFFFF7B7B) else Color(0xFFC62828),
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                                for (notif in unreadItems) {
+                                    item(key = "u_${notif.optInt("id", notif.hashCode())}") {
+                                        NotificationItemCard(
+                                            notif = notif,
+                                            isDark = isDark,
+                                            onClick = {
+                                                readingNotif = notif
+                                                val notifId = notif.optInt("id", 0)
+                                                if (notif.optInt("is_read", 0) == 0 && notifId > 0) {
+                                                    markRead(notifId)
+                                                }
+                                            }
+                                        )
+                                    }
                                 }
                             }
 
-                            for (notif in filteredItems) {
+                            for ((dateKey, readItems) in readByDate) {
                                 item {
-                                    NotificationItemCard(
-                                        notif = notif,
-                                        isDark = isDark,
-                                        onClick = {
-                                            readingNotif = notif
-                                            val notifId = notif.optInt("id", 0)
-                                            if (notif.optInt("is_read", 0) == 0 && notifId > 0) {
-                                                markRead(notifId)
-                                            }
-                                        }
-                                    )
+                                    Surface(
+                                        color = if (isDark) Color(0xFF1E2225) else Color(0xFFE9ECEF),
+                                        shape = RoundedCornerShape(6.dp),
+                                        modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)
+                                    ) {
+                                        Text(
+                                            text = dateKey,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                                for (notif in readItems) {
+                                    item(key = "r_${notif.optInt("id", notif.hashCode())}") {
+                                        NotificationItemCard(
+                                            notif = notif,
+                                            isDark = isDark,
+                                            onClick = { readingNotif = notif }
+                                        )
+                                    }
                                 }
                             }
                         }

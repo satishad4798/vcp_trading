@@ -2117,12 +2117,18 @@ fun HoldingItemRow(
         }
         val aiRev = item.optJSONObject("ai_review")
         if (aiRev != null) {
-            val aiAct = aiRev.optString("action", "HOLD")
-            val horizon = aiRev.optString("hold_horizon", "")
-            val vp = aiRev.optString("volume_price_action", "")
-            val stopPlan = aiRev.optString("stop_plan", "")
-            val detail = aiRev.optString("detailed_review", "")
-            val revDate = aiRev.optString("review_date", "")
+            val aiAct = aiRev.optString("action", "HOLD").uppercase()
+            val horizon = aiRev.optString("hold_horizon", "").trim()
+            val vp = aiRev.optString("volume_price_action", "").trim()
+            val stopPlan = aiRev.optString("stop_plan", "").trim()
+            val detail = aiRev.optString("detailed_review", "").trim()
+            val revDate = aiRev.optString("review_date", "").trim()
+            val vpIsNormal = vp.isBlank() || vp.lowercase() in setOf("normal", "normal / no anomaly", "healthy", "none", "n/a")
+            val actColor = when (aiAct) {
+                "EXIT" -> redColor
+                "RAISE_STOP", "PARTIAL_TRIM" -> Color(0xFFFAB219)
+                else -> greenColor
+            }
             var aiExpanded by remember(symbol) { mutableStateOf(false) }
             Spacer(modifier = Modifier.height(6.dp))
             Surface(
@@ -2132,42 +2138,83 @@ fun HoldingItemRow(
                 shape = RoundedCornerShape(8.dp),
                 color = if (isDark) Color(0xFF141E2B) else Color(0xFFEAF2FD)
             ) {
-                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            "${if (aiExpanded) "▼" else "▶"} 🤖 AI Review: $aiAct",
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (aiAct == "EXIT") redColor else MaterialTheme.colorScheme.primary
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                "${if (aiExpanded) "▼" else "▶"} 🤖 AI Review",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Surface(
+                                color = actColor.copy(alpha = 0.18f),
+                                shape = RoundedCornerShape(4.dp)
+                            ) {
+                                Text(
+                                    aiAct,
+                                    color = actColor,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
                         if (revDate.isNotBlank()) {
                             Text(revDate, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
-                    if (!aiExpanded && horizon.isNotBlank()) {
+                    if (!aiExpanded && (stopPlan.isNotBlank() || horizon.isNotBlank())) {
                         Text(
-                            "⏱ $horizon",
+                            if (stopPlan.isNotBlank()) "🛡 $stopPlan" else "⏱ $horizon",
                             fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.Medium,
+                            color = if (stopPlan.isNotBlank()) Color(0xFFFAB219) else MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1
                         )
                     }
                     if (aiExpanded) {
-                        if (horizon.isNotBlank()) {
-                            Text("⏱ Hold Till: $horizon", fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
-                        }
-                        if (vp.isNotBlank()) {
-                            Text("📊 Vol & Price: $vp", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
                         if (stopPlan.isNotBlank()) {
-                            Text("🛡 Stop Plan: $stopPlan", fontSize = 11.5.sp, color = Color(0xFFFAB219))
+                            Surface(
+                                color = (if (aiAct == "EXIT") redColor else Color(0xFFFAB219)).copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(6.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        "🛡 STOP PLAN",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (aiAct == "EXIT") redColor else Color(0xFFFAB219)
+                                    )
+                                    Text(stopPlan, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                        if (horizon.isNotBlank()) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("⏱ HOLD TILL", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = greenColor)
+                                Text(horizon, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+                            }
+                        }
+                        if (!vpIsNormal) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("📊 VOL & PRICE", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                Text(vp, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
                         if (detail.isNotBlank()) {
-                            Text(detail, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurface)
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("📌 KEY NOTES", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(detail, fontSize = 11.5.sp, lineHeight = 16.sp, color = MaterialTheme.colorScheme.onSurface)
+                            }
                         }
                     }
                 }

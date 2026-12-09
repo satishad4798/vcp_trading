@@ -779,17 +779,22 @@
     }
 
     let _notifFilterState = 'ALL';
+    let _prevPageBeforeNotifs = 'actionable';
 
     function openNotificationsModal(filter = _notifFilterState) {
       _notifFilterState = filter;
-      const list = DATA?.notifications || [];
-      const unread = list.filter(n => !_isNotifRead(n)).length;
+      if (STATE.page !== 'notifications') {
+        _prevPageBeforeNotifs = STATE.page || 'actionable';
+        STATE.page = 'notifications';
+      }
+      document.getElementById('modal-backdrop').classList.remove('open');
+      render();
+    }
 
-      document.getElementById('modal-title').innerHTML = `🔔 Notification Logs ${unread > 0 ? `<span class="pill pill-blue">${unread} new</span>` : ''}`;
-      document.getElementById('modal-actions').innerHTML = `
-        ${unread > 0 ? `<button onclick="_markAllNotifsReadLocal()">Mark all read</button>` : ''}
-        <button onclick="closeModal()">✕</button>
-      `;
+    function renderNotificationsPage() {
+      const filter = _notifFilterState;
+      const list = DATA?.notifications || [];
+      const unreadCount = list.filter(n => !_isNotifRead(n)).length;
 
       const filtered = list.filter(n => {
         const cat = n.category || '';
@@ -803,15 +808,47 @@
         return true;
       });
 
+      const unreadItems = filtered.filter(n => !_isNotifRead(n));
+      const readItems = filtered.filter(n => _isNotifRead(n));
       const byDate = {};
-      filtered.forEach(n => {
+      readItems.forEach(n => {
         const d = n.date_group || (n.created_at || '').slice(0, 10) || 'Recent';
         if (!byDate[d]) byDate[d] = [];
         byDate[d].push(n);
       });
       const dateKeys = Object.keys(byDate).sort().reverse();
 
-      const chipsHtml = `
+      const renderNotifRow = (n) => {
+        const read = _isNotifRead(n);
+        const cat = n.category || 'SYSTEM';
+        const catCls = ['BUY', 'GAIN_MOVE'].includes(cat) ? 'pill-green'
+          : (['SELL', 'LOSS_MOVE', 'NEG_NEWS'].includes(cat) ? 'pill-red'
+          : (cat === 'PARTIAL_SELL' ? 'pill-amber' : 'pill-blue'));
+        return `
+          <div class="row-item" onclick="openNotificationReaderModal(${Number(n.id)})" style="${!read ? 'border-color:var(--primary);' : ''}">
+            <div class="row-line">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <span class="pill ${catCls}">${esc(cat)}</span>
+                ${n.symbol ? `<span class="pill pill-blue">${esc(n.symbol)}</span>` : ''}
+                ${!read ? `<span class="pill pill-red">NEW</span>` : ''}
+              </div>
+              <span class="muted">${esc(n.created_at || '')}</span>
+            </div>
+            <div style="font-weight:${!read ? '700' : '600'};font-size:14px;margin-bottom:4px;">${esc(n.title || '')}</div>
+            <div class="muted" style="font-size:12.5px;white-space:pre-line;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;">${esc(n.body || '')}</div>
+          </div>
+        `;
+      };
+
+      const headerHtml = `
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
+          <div style="display:flex;align-items:center;gap:10px;">
+            <button onclick="STATE.page=_prevPageBeforeNotifs || 'actionable';render();">← Back</button>
+            <span style="font-size:18px;font-weight:700;">🔔 Notifications</span>
+            ${unreadCount > 0 ? `<span class="pill pill-blue">${unreadCount} new</span>` : ''}
+          </div>
+          ${unreadCount > 0 ? `<button onclick="_markAllNotifsReadLocal()">Mark all read</button>` : ''}
+        </div>
         <div class="chip-row" style="margin-bottom:14px;">
           <div class="chip ${filter === 'ALL' ? 'active' : ''}" onclick="openNotificationsModal('ALL')">All (${list.length})</div>
           <div class="chip ${filter === 'NEGATIVE' ? 'active' : ''}" onclick="openNotificationsModal('NEGATIVE')">🚨 Negative</div>
@@ -820,35 +857,20 @@
         </div>
       `;
 
-      const bodyHtml = dateKeys.length ? dateKeys.map(dk => `
+      const unreadHtml = unreadItems.length ? `
+        <div style="margin-bottom:18px;">
+          <div style="display:inline-block;padding:4px 10px;border-radius:6px;background:rgba(235,87,87,0.16);font-size:12px;font-weight:700;color:var(--red);margin-bottom:8px;">🔴 Unread (${unreadItems.length})</div>
+          ${unreadItems.map(renderNotifRow).join('')}
+        </div>` : '';
+
+      const readHtml = dateKeys.map(dk => `
         <div style="margin-bottom:16px;">
           <div style="display:inline-block;padding:4px 10px;border-radius:6px;background:var(--surface-alt);font-size:12px;font-weight:700;color:var(--muted);margin-bottom:8px;">${esc(dk)}</div>
-          ${byDate[dk].map(n => {
-            const read = _isNotifRead(n);
-            const cat = n.category || 'SYSTEM';
-            const catCls = ['BUY', 'GAIN_MOVE'].includes(cat) ? 'pill-green'
-              : (['SELL', 'LOSS_MOVE', 'NEG_NEWS'].includes(cat) ? 'pill-red'
-              : (cat === 'PARTIAL_SELL' ? 'pill-amber' : 'pill-blue'));
-            return `
-              <div class="row-item" onclick="openNotificationReaderModal(${Number(n.id)})" style="${!read ? 'border-color:var(--primary);' : ''}">
-                <div class="row-line">
-                  <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                    <span class="pill ${catCls}">${esc(cat)}</span>
-                    ${n.symbol ? `<span class="pill pill-blue">${esc(n.symbol)}</span>` : ''}
-                    ${!read ? `<span class="pill pill-red">NEW</span>` : ''}
-                  </div>
-                  <span class="muted">${esc(n.created_at || '')}</span>
-                </div>
-                <div style="font-weight:${!read ? '700' : '600'};font-size:14px;margin-bottom:4px;">${esc(n.title || '')}</div>
-                <div class="muted" style="font-size:12.5px;white-space:pre-line;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;">${esc(n.body || '')}</div>
-              </div>
-            `;
-          }).join('')}
+          ${byDate[dk].map(renderNotifRow).join('')}
         </div>
-      `).join('') : `<div class="empty">No notifications in this filter.</div>`;
+      `).join('');
 
-      document.getElementById('modal-body').innerHTML = chipsHtml + bodyHtml;
-      document.getElementById('modal-backdrop').classList.add('open');
+      return headerHtml + ((unreadHtml || readHtml) ? (unreadHtml + readHtml) : `<div class="empty">No notifications in this filter.</div>`);
     }
 
     function openNotificationReaderModal(notifId) {
@@ -1337,18 +1359,27 @@
               </div>
               <div class="row-line muted"><span>Invested ${maskAmt(h.invested)} • SL ₹${fmtNum(h.stop, 1)}</span><span>LTP ₹${fmtNum(h.ltp)} <span class="${cls(h.day_pnl_pct || 0)}" style="font-weight:600;">(${sign(h.day_pnl_pct || 0)}${fmtNum(h.day_pnl_pct || 0)}%)</span></span></div>
               ${h.advice ? `<div style="font-size:12px;font-weight:600;color:${h.advice_type === 'EXIT' ? 'var(--red)' : 'var(--amber)'};margin-top:4px;">${esc(h.advice)}</div>` : ''}
-              ${h.ai_review ? `
-                <details style="margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--surface-alt);border-left:3px solid ${h.ai_review.action === 'EXIT' ? 'var(--red)' : 'var(--primary)'};">
+              ${h.ai_review ? (() => {
+                const ar = h.ai_review;
+                const act = (ar.action || 'HOLD').toUpperCase();
+                const actPill = act === 'EXIT' ? 'pill-red' : (['RAISE_STOP', 'PARTIAL_TRIM'].includes(act) ? 'pill-amber' : 'pill-green');
+                const borderClr = act === 'EXIT' ? 'var(--red)' : (['RAISE_STOP', 'PARTIAL_TRIM'].includes(act) ? 'var(--amber)' : 'var(--green)');
+                const vp = (ar.volume_price_action || '').trim();
+                const vpNormal = !vp || ['normal', 'normal / no anomaly', 'healthy', 'none', 'n/a'].includes(vp.toLowerCase());
+                return `
+                <details style="margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--surface-alt);border-left:3px solid ${borderClr};">
                   <summary style="display:flex;justify-content:space-between;align-items:center;">
-                    <span style="font-size:12px;font-weight:700;color:${h.ai_review.action === 'EXIT' ? 'var(--red)' : 'var(--primary)'};">🤖 AI Review: ${esc(h.ai_review.action || 'HOLD')} (${esc(h.ai_review.review_date || '')})</span>
+                    <span style="font-size:12px;font-weight:700;">🤖 AI Review <span class="pill ${actPill}" style="margin-left:4px;">${esc(act)}</span></span>
+                    <span class="muted" style="font-size:11px;">${esc(ar.review_date || '')}</span>
                   </summary>
-                  <div style="margin-top:6px;display:flex;flex-direction:column;gap:4px;">
-                    ${h.ai_review.hold_horizon ? `<div style="font-size:12px;"><b>⏱ Hold Till:</b> ${esc(h.ai_review.hold_horizon)}</div>` : ''}
-                    ${h.ai_review.volume_price_action ? `<div style="font-size:12px;" class="muted"><b>📊 Vol &amp; Price:</b> ${esc(h.ai_review.volume_price_action)}</div>` : ''}
-                    ${h.ai_review.stop_plan ? `<div style="font-size:12px;color:var(--amber);"><b>🛡 Stop Plan:</b> ${esc(h.ai_review.stop_plan)}</div>` : ''}
-                    ${h.ai_review.detailed_review ? `<div style="font-size:12px;margin-top:2px;">${esc(h.ai_review.detailed_review)}</div>` : ''}
+                  <div style="margin-top:8px;display:flex;flex-direction:column;gap:8px;">
+                    ${ar.stop_plan ? `<div style="padding:7px 9px;border-radius:6px;background:rgba(250,178,25,0.12);"><div style="font-size:10px;font-weight:700;color:var(--amber);">🛡 STOP PLAN</div><div style="font-size:12px;font-weight:600;margin-top:2px;">${esc(ar.stop_plan)}</div></div>` : ''}
+                    ${ar.hold_horizon ? `<div style="border-top:1px solid var(--border);padding-top:6px;"><div style="font-size:10px;font-weight:700;color:var(--green);">⏱ HOLD TILL</div><div style="font-size:12px;font-weight:500;margin-top:2px;">${esc(ar.hold_horizon)}</div></div>` : ''}
+                    ${!vpNormal ? `<div style="border-top:1px solid var(--border);padding-top:6px;"><div style="font-size:10px;font-weight:700;color:var(--primary);">📊 VOL &amp; PRICE</div><div style="font-size:12px;margin-top:2px;" class="muted">${esc(vp)}</div></div>` : ''}
+                    ${ar.detailed_review ? `<div style="border-top:1px solid var(--border);padding-top:6px;"><div style="font-size:10px;font-weight:700;" class="muted">📌 KEY NOTES</div><div style="font-size:12px;white-space:pre-line;line-height:1.45;margin-top:2px;">${esc(ar.detailed_review)}</div></div>` : ''}
                   </div>
-                </details>` : ''}
+                </details>`;
+              })() : ''}
             </div>`).join('') : `<div class="empty">No open Real Trades synced from Mobile. Log trades directly in the Android app.</div>`}
         `;
       } else {
@@ -1515,6 +1546,7 @@
       else if (STATE.page === 'real') root.innerHTML = renderPortfolio('real');
       else if (STATE.page === 'shadow') root.innerHTML = renderPortfolio('shadow');
       else if (STATE.page === 'watchlist') root.innerHTML = renderTradePlan('watchlist');
+      else if (STATE.page === 'notifications') root.innerHTML = renderNotificationsPage();
       else root.innerHTML = renderOrders();
     }
 
