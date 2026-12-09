@@ -35,6 +35,7 @@
 - **Given** `NaN` or `Infinity`, **When** formatted, **Then** it renders as `"0.00"`.
 - **Given** `privacyMode = true`, **When** `fmtCurrencyOrMasked(125000.0, 2, "+", true)` is called, **Then** it returns `"₹•••••"`, while `%` metrics remain unmasked.
 - **Given** an open real holding (`qty = 10`, `prev_close = 100.0`, `ltp = 105.0`), **When** `get_status()` runs, **Then** `real_holdings[0]` and `real_portfolio` report `day_pnl = 50.0` and `day_pnl_pct = 5.0`.
+- **Given** a non-Nifty-500 Kite holding with `real_monitor_state` from the previous day (`794.50`) or `setup.last_ltp` (`794.50`), **When** `get_status()` runs after midnight, **Then** `ltp` remains `794.50` (not `entry_price`) and does not trigger false stop alerts.
 - **Given** a closed real trade (`entry = 100`, `initial_stop = 90`, `qty = 10`, `exit = 120`), **When** closed, **Then** `realized_pnl = 200.0` and `r_multiple = 2.0`.
 - **Given** a `real_news` item in `get_status()`, **When** classified, **Then** it includes `sentiment` (`"POSITIVE"`, `"NEGATIVE"`, or `"NEUTRAL"`), `is_critical`, `source`, and `link`.
 - **Given** headlines `"JSWSTEEL narrows loss by 60% - Mint"` and `"RBLBANK profit falls 20% - ET"`, **When** scored by Tier 1 rules, **Then** the first is not `NEGATIVE` (`POSITIVE`/`NEUTRAL`) and the second is `NEGATIVE`.

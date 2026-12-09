@@ -798,8 +798,9 @@ def get_status(data_dir: str) -> str:
     prev_prices = {r["symbol"]: float(r["close"]) for r in prev_sig_rows if r["close"]}
 
     mon_rows = conn.execute(
-        "SELECT symbol, last_price FROM real_monitor_state WHERE run_date=? AND last_price IS NOT NULL",
-        (today_ist,),
+        "SELECT r.symbol, r.last_price FROM real_monitor_state r "
+        "WHERE r.last_price IS NOT NULL "
+        "AND r.run_date = (SELECT MAX(r2.run_date) FROM real_monitor_state r2 WHERE r2.symbol=r.symbol AND r2.last_price IS NOT NULL)"
     ).fetchall()
     for mr in mon_rows:
         if mr["last_price"]:
@@ -823,7 +824,13 @@ def get_status(data_dir: str) -> str:
             sym = t["symbol"]
             qty = t["qty_open"]
             entry = t["entry_price"]
-            ltp = prices.get(sym, entry)
+            try:
+                setup_d = json.loads(t["setup_json"] or "{}") if t["setup_json"] else {}
+                if not isinstance(setup_d, dict):
+                    setup_d = {}
+            except Exception:
+                setup_d = {}
+            ltp = float(prices.get(sym) or setup_d.get("last_ltp") or entry)
             prev_c = float(prev_prices.get(sym) or ltp)
             inv = qty * entry
             cur = qty * ltp
@@ -1625,6 +1632,7 @@ def sync_kite_holdings(data_dir: str, holdings_json: str, gtts_json: str = "[]")
             except Exception:
                 setup = {}
             setup["source"] = setup.get("source") or "KITE"
+            setup["last_ltp"] = kd["ltp"]
             if ginfo:
                 setup["kite_gtt_id"] = ginfo["gtt_id"]
                 setup["kite_gtt_stop"] = ginfo["stop"]
@@ -1646,7 +1654,7 @@ def sync_kite_holdings(data_dir: str, holdings_json: str, gtts_json: str = "[]")
                 updated.append(sym)
         else:
             init_stop = ginfo["stop"] if (ginfo and 0 < ginfo["stop"] < kd["avg"] * 1.05) else round(kd["avg"] * 0.92, 2)
-            setup = {"source": "KITE", "synced_at": today}
+            setup = {"source": "KITE", "synced_at": today, "last_ltp": kd["ltp"]}
             if ginfo:
                 setup["kite_gtt_id"] = ginfo["gtt_id"]
                 setup["kite_gtt_stop"] = ginfo["stop"]

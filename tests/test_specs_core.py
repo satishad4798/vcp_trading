@@ -142,6 +142,34 @@ class RealTradesAndGttSpecTest(unittest.TestCase):
         self.assertAlmostEqual(rp["day_pnl"], 50.0)
         self.assertAlmostEqual(rp["day_pnl_pct"], 5.0)
 
+    def test_non_nifty500_kite_holding_preserves_last_ltp_across_midnight(self):
+        holdings = [{
+            "tradingsymbol": "MANIPALHOS",
+            "quantity": 62,
+            "t1_quantity": 0,
+            "average_price": 686.0,
+            "last_price": 794.50,
+        }]
+        gtts = [{
+            "id": 9902,
+            "status": "active",
+            "condition": {"tradingsymbol": "MANIPALHOS", "trigger_values": [752.0]},
+            "orders": [{"transaction_type": "SELL", "price": 750.0}],
+        }]
+        app_entry.sync_kite_holdings(str(self.data_dir), json.dumps(holdings), json.dumps(gtts))
+        conn = db.connect(self.data_dir / "data" / "paper" / "paper.db")
+        conn.execute(
+            "INSERT INTO real_monitor_state(run_date, symbol, last_move_bucket, last_alert_types, last_price, updated_at) "
+            "VALUES('2020-01-01', 'MANIPALHOS', 0, '', 796.0, '2020-01-01 15:30:00')"
+        )
+        conn.commit()
+        conn.close()
+
+        s = json.loads(app_entry.get_status(str(self.data_dir)))
+        h = s["real_holdings"][0]
+        self.assertAlmostEqual(h["ltp"], 796.0)
+        self.assertNotEqual(h["advice_type"], "EXIT")
+
 
 class NewsMonitorSpecTest(unittest.TestCase):
     def test_norm_title_hash_deduplicates_across_publishers(self):
