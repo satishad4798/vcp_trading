@@ -92,7 +92,7 @@ def check_python_sync(fix: bool = False) -> list[str]:
                 issues.append(f"Python drift detected: scripts/{src.name} != android/app/src/main/python/{dst.name}")
 
     # Ensure critical entrypoints exist in both
-    for core in ("app_entry.py", "paper_db.py", "paper_trader.py", "real_monitor.py", "trade_plan.py", "vcp_analyzer.py", "yahoo_fetch.py"):
+    for core in ("app_entry.py", "paper_db.py", "paper_trader.py", "prompt_loader.py", "real_monitor.py", "trade_plan.py", "vcp_analyzer.py", "yahoo_fetch.py"):
         dst = ANDROID_PY_DIR / core
         src = SCRIPTS_DIR / core
         if not dst.exists():
@@ -101,6 +101,20 @@ def check_python_sync(fix: bool = False) -> list[str]:
                 print(f"[FIXED] Copied missing {core} to Android bundle")
             else:
                 issues.append(f"Missing core Python file in Android bundle: {core}")
+
+    # Sync editable Markdown prompt templates (prompts/*.md -> android/app/src/main/python/prompts/*.md)
+    prompts_src = ROOT / "prompts"
+    prompts_dst = ANDROID_PY_DIR / "prompts"
+    if prompts_src.is_dir():
+        for src in sorted(prompts_src.glob("*.md")):
+            dst = prompts_dst / src.name
+            if not dst.exists() or src.read_bytes() != dst.read_bytes():
+                if fix:
+                    prompts_dst.mkdir(parents=True, exist_ok=True)
+                    dst.write_bytes(src.read_bytes())
+                    print(f"[FIXED] Copied prompts/{src.name} -> android/app/src/main/python/prompts/{src.name}")
+                else:
+                    issues.append(f"Prompt drift/missing: prompts/{src.name} != android/app/src/main/python/prompts/{src.name}")
     return issues
 
 

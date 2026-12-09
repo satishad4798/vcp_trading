@@ -29,6 +29,7 @@ import chartink_fetch
 import paper_db as db
 import paper_report
 import paper_trader as pt
+import prompt_loader
 import real_monitor
 import trade_plan
 import vcp_analyzer as va
@@ -1834,46 +1835,15 @@ def export_ai_prompt(data_dir: str, symbols_csv: str = "") -> str:
     market_state = port.get("market_state", "UNKNOWN")
     bench_close = port.get("bench_close", 0.0)
     scope_label = f"selected stock(s): {', '.join(sorted(req_syms))}" if req_syms else "today's Actionable Plan shortlist"
-    prompt = f"""You are an expert Mark Minervini SEPA / Volatility Contraction Pattern (VCP) & CANSLIM institutional trader reviewing NSE stocks ({today}).
-Market Regime: {market_state} (Nifty 500 @ {bench_close}).
-Review {scope_label}. Use web search if available to check upcoming quarterly results/earnings dates, recent NSE news, YoY sales & EPS acceleration, FII/DII or mutual fund sponsorship, sector tailwinds, or red flags (promoter pledge, SEBI/auditor notice, block deals).
-
-Candidates:
-{stocks_text}
-
-{real_text}
-
-Strict SEPA & Institutional Rubric:
-1. Pre-Mortem First: Before assigning a grade, identify the #1 way each breakout could fail in the next 5 trading days (overhead supply near 52W high, wide/loose base, weak volume, earnings gap risk) and put it in "risks".
-2. Hard Kill-Switches (Auto-PASS or Downgrade to C):
-   - Earnings results within 7 days (binary gap risk) unless strictly flagged as WAIT.
-   - Promoter pledge > 10%, SEBI/regulatory/auditor red flag, or price > 5% extended above pivot.
-   - Right-side VolDryUp > 1.0x (supply not exhausted).
-3. Strict A+ Gate (rare, 0-2 per week): Requires TT=8/8, RS>=80, final pullback <=10%, VolDryUp<=0.65x, strong earnings/sector tailwind, and >=2.5R room to resistance.
-4. Regime Discipline: If Market Regime is RECOVERING or WEAK, tighten grades by 1 tier and recommend 0.5x size or cash unless RS>=85 institutional leader.
-5. Verdict: BUY_NOW (valid breakout in buy zone), BUY_STOP (set buy-stop at pivot), WAIT (needs tighter right side), or PASS.
-6. Keep commentary concise.
-
-At the very end of your response, output ONE valid JSON block enclosed in ```json and ``` matching this schema:
-{{
-  "market_brief": "Max 3 short lines separated by newlines: market/sector tone + key upcoming earnings or news highlights across shortlist.",
-  "portfolio_advice": "Max 2-3 short lines on Open Real Holdings (hold, raise stop, trim, or swap into top shortlist), or empty string if none.",
-  "stocks": [
-    {{
-      "symbol": "SYMBOL",
-      "grade": "A+|A|B|C|PASS",
-      "verdict": "BUY_NOW|BUY_STOP|WAIT|PASS",
-      "conviction": 1,
-      "entry": 0.0,
-      "stop": 0.0,
-      "target": 0.0,
-      "catalyst": "1 concise line (<=120 chars) highlighting upcoming earnings date & recent news",
-      "thesis": "Concise 1-2 sentence technical + fundamental thesis",
-      "risks": "Pre-mortem #1 failure mode in next 5 days"
-    }}
-  ]
-}}
-"""
+    prompt = prompt_loader.load_prompt(
+        "plan_review",
+        today=today,
+        market_state=market_state,
+        bench_close=bench_close,
+        scope_label=scope_label,
+        stocks_text=stocks_text,
+        real_text=real_text,
+    )
     return prompt
 
 
@@ -2070,34 +2040,11 @@ def export_real_ai_prompt(data_dir: str, symbols_csv: str = "") -> str:
     conn.commit()
     conn.close()
     holdings_text = "\n".join(holding_blocks)
-    return f"""You are an expert Mark Minervini SEPA / Swing Trading Portfolio Manager reviewing active REAL-MONEY NSE holdings on {today}.
-Check live web search if available for any fresh today/upcoming earnings, corporate news, block deals, or sector news on these symbols.
-
-Active Real Holdings:
-{holdings_text}
-
-For EACH active holding, give a crisp, high-signal position-management review (NO generic filler, NO repeating Buy/Current prices unless tied to a stop/target level, and omit routine "everything looks normal" commentary):
-1. "action": HOLD | RAISE_STOP | PARTIAL_TRIM | EXIT
-2. "hold_horizon": 1 short line with exit/hold condition (e.g. "Hold while daily closes > 21-EMA ₹985; target ₹1,150").
-3. "volume_price_action": 1 short line ONLY if notable (accumulation, tight VCP, distribution, breakdown); otherwise write "Normal".
-4. "stop_plan": 1 crisp actionable line with exact ₹ stop level/rule.
-5. "detailed_review": 2-3 short bullet points ("• ...") covering ONLY key risks, earnings/news catalysts, or action triggers.
-
-Output ONE valid JSON block enclosed in ```json and ``` matching this schema:
-{{
-  "portfolio_summary": "1-2 crisp sentences on overall portfolio risk and action items.",
-  "holdings": [
-    {{
-      "symbol": "SYMBOL",
-      "action": "HOLD|RAISE_STOP|PARTIAL_TRIM|EXIT",
-      "hold_horizon": "...",
-      "volume_price_action": "...",
-      "stop_plan": "...",
-      "detailed_review": "..."
-    }}
-  ]
-}}
-"""
+    return prompt_loader.load_prompt(
+        "holdings_review",
+        today=today,
+        holdings_text=holdings_text,
+    )
 
 
 def record_real_ai_review(data_dir: str, review_text: str) -> str:
@@ -2251,34 +2198,24 @@ def export_deep_ai_prompt(data_dir: str, symbol: str) -> str:
     stop_pct = sig_info.get("stop_pct") or (round((pivot - stop) / pivot * 100, 1) if pivot else 8.0)
 
     news_str = "; ".join(cached_news) if cached_news else "Fetch fresh corporate/NSE news via web search."
-    return f"""You are a Senior Institutional NSE Swing-Trading Analyst conducting a DEEP SINGLE-STOCK RESEARCH REPORT on {sym} ({today}).
-Market Regime (Nifty 500): {market_state}.
-Use web search to check:
-1. Previous 2-4 quarterly results (Revenue YoY %, Net Profit / EPS YoY %, margins, management commentary) and next upcoming quarterly results date.
-2. Recent corporate announcements, order wins, FII/DII/Mutual Fund holding trend, promoter pledge %, or any SEBI/regulatory red flags.
-3. Sector tailwinds and peer strength in India.
-
-Live Technical Snapshot for {sym}:
-- Current LTP: ₹{ltp:,.2f} (Today {q.get('intraday_pct', 0):+.2f}%), Pivot: ₹{pivot:,.2f}, Stop: ₹{stop:,.2f} (-{stop_pct}%)
-- VCP Detector: Score={sig_info.get('vcp_score') or vcp.get('score', '-')}/5, RS={sig_info.get('rs', '-')}, TT={sig_info.get('tt', '-')}, Contractions={sig_info.get('contractions') or vcp.get('contractions', [])}%, VolDryUp={sig_info.get('vol_dryup') or vcp.get('vol_dryup', '-')}x
-- Price & Volume Action: {vol_line}
-- Cached Headlines: {news_str}
-
-Output ONE valid JSON block enclosed in ```json and ``` matching this schema (make every field thorough, specific, and grounded in numbers):
-{{
-  "symbol": "{sym}",
-  "grade": "A+|A|B|C|PASS",
-  "verdict": "BUY_NOW|BUY_STOP|WAIT|PASS",
-  "target": "₹1,250 (2.8R swing target)",
-  "setup_summary": "Detailed 2-3 sentence analysis of VCP structure, contraction tightening, pivot zone, and moving-average alignment.",
-  "volume_price_analysis": "Detailed 2-3 sentence analysis of institutional accumulation vs distribution, volume spikes, and supply dry-up.",
-  "earnings_financials": "Detailed 2-3 sentence summary of previous quarterly Revenue/EPS YoY growth, margins, and next earnings date.",
-  "news_catalysts": "Detailed 2-3 sentence summary of latest company news, order book, FII/DII/promoter holding, and sector drivers.",
-  "hold_exit_plan": "Exact entry trigger ₹, stop-loss ₹, partial-profit plan, and realistic holding horizon (e.g., hold 3-6 weeks above 21-EMA).",
-  "failure_risk": "Pre-mortem #1 failure mode in next 5-10 trading days (earnings gap risk, overhead resistance, red flags).",
-  "detailed_report": "Comprehensive 4-6 sentence institutional conviction verdict tying chart + volume + earnings + news together."
-}}
-"""
+    return prompt_loader.load_prompt(
+        "deep_stock_report",
+        sym=sym,
+        today=today,
+        market_state=market_state,
+        ltp_str=f"{ltp:,.2f}",
+        intraday_pct_str=f"{q.get('intraday_pct', 0):+.2f}%",
+        pivot_str=f"{pivot:,.2f}",
+        stop_str=f"{stop:,.2f}",
+        stop_pct=stop_pct,
+        vcp_score=sig_info.get("vcp_score") or vcp.get("score", "-"),
+        rs=sig_info.get("rs", "-"),
+        tt=sig_info.get("tt", "-"),
+        contractions=sig_info.get("contractions") or vcp.get("contractions", []),
+        vol_dryup=sig_info.get("vol_dryup") or vcp.get("vol_dryup", "-"),
+        vol_line=vol_line,
+        news_str=news_str,
+    )
 
 
 def record_deep_ai_review(data_dir: str, symbol: str, review_text: str) -> str:

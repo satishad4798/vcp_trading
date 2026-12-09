@@ -459,6 +459,30 @@ class SecurityHardeningSpecTest(unittest.TestCase):
         self.assertFalse(dashboard_server.is_safe_report_path("/.git/config"))
         self.assertFalse(dashboard_server.is_safe_report_path("/reports/../../data/paper/paper.db"))
 
+    def test_markdown_prompts_load_and_render_without_unresolved_placeholders(self):
+        import prompt_loader
+        import re
+
+        cases = [
+            ("plan_review", {
+                "today": "2026-12-10", "market_state": "STRONG", "bench_close": 24200,
+                "scope_label": "today's shortlist", "stocks_text": "- MARINE", "real_text": "",
+            }),
+            ("holdings_review", {"today": "2026-12-10", "holdings_text": "- MARINE"}),
+            ("deep_stock_report", {
+                "sym": "MARINE", "today": "2026-12-10", "market_state": "STRONG",
+                "ltp_str": "470.00", "intraday_pct_str": "+1.20%", "pivot_str": "460.00",
+                "stop_str": "430.00", "stop_pct": "6.5", "vcp_score": 4, "rs": 82,
+                "tt": "8/8", "contractions": [18, 8], "vol_dryup": 0.6,
+                "vol_line": "Tight", "news_str": "Order win",
+            }),
+            ("news_sentiment", {"headlines_json": '[{"title_hash":"h1","symbol":"MARINE","title":"Order"}]'}),
+        ]
+        for name, kwargs in cases:
+            rendered = prompt_loader.load_prompt(name, **kwargs)
+            self.assertEqual(re.findall(r"\{\{[a-zA-Z0-9_]+\}\}", rendered), [], f"Unresolved placeholder in {name}")
+            self.assertIn("{", rendered)
+
 
 class NotificationPrefsSpecTest(unittest.TestCase):
     def setUp(self):

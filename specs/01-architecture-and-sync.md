@@ -26,7 +26,7 @@ Mac Local Dashboard (http://127.0.0.1:8765, Read-Only Mirror)
   - Android alarm execution receivers (`DailyAlarmReceiver`) are `exported="false"`; Kite OAuth runs inside the in-app WebView without unvalidated external deep links.
   - Google Drive Apps Script accepts `POST` only (no URL-query secrets), restricts uploads to `paper.db`, and validates the SQLite file header.
 - **Single Source of Truth (Logic):** All analytics, ranking, sizing, P&L, and lifecycle state live in `scripts/app_entry.py` (`get_status()`). Kotlin and browser JS are thin renderers over that JSON contract.
-- **Chaquopy Bundle Parity:** Every `.py` file in `android/app/src/main/python/` must be byte-for-byte identical to `scripts/`, enforced by `scripts/check_sync_parity.py`.
+- **Chaquopy Bundle Parity:** Every `.py` file in `android/app/src/main/python/` must be byte-for-byte identical to `scripts/`, and every Markdown prompt template in `prompts/*.md` must be mirrored to `android/app/src/main/python/prompts/*.md`, enforced by `scripts/check_sync_parity.py`.
 
 ---
 

@@ -27,6 +27,7 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 import paper_db as db  # noqa: E402
+import prompt_loader  # noqa: E402
 import yahoo_fetch  # noqa: E402
 from paper_trader import IST  # noqa: E402
 
@@ -616,13 +617,9 @@ def fetch_stock_news_today(
 def _call_gemini_news_batch(api_key: str, items: list[dict]) -> str:
     """Call Gemini Flash once for a batch of today's headlines."""
     prompt_items = [{"title_hash": x["title_hash"], "symbol": x["symbol"], "title": x["title"]} for x in items]
-    prompt = (
-        "Classify each Indian stock news headline for an equity swing trader. "
-        "Return ONLY a JSON array of objects with keys: "
-        "`title_hash` (exact string), `sentiment` (POSITIVE, NEGATIVE, or NEUTRAL), "
-        "and `is_critical` (boolean: true ONLY for +/-5% price-moving catalysts like SEBI action/fraud, "
-        "USFDA warning/approval, debt default, CEO/auditor exit, major order win/cancellation, M&A, or big earnings shock).\n\n"
-        f"Headlines:\n{json.dumps(prompt_items, ensure_ascii=False)}"
+    prompt = prompt_loader.load_prompt(
+        "news_sentiment",
+        headlines_json=json.dumps(prompt_items, ensure_ascii=False),
     )
     url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
     resp = requests.post(
