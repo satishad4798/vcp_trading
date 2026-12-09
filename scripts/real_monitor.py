@@ -111,6 +111,24 @@ def _strip_publisher(title: str) -> str:
     return title.rsplit(" - ", 1)[0].strip() if " - " in title else title.strip()
 
 
+def _headline_matches_symbol(symbol: str, title: str) -> bool:
+    """Verify the stock ticker actually appears in the headline (not just webpage sidebar links)."""
+    sym_clean = re.sub(r"[^a-z0-9]", "", (symbol or "").lower())
+    if not sym_clean:
+        return False
+    headline = _strip_publisher(title).lower()
+    if len(sym_clean) <= 5:
+        return bool(re.search(rf"\b{re.escape(sym_clean)}\b", headline))
+    headline_alnum = re.sub(r"[^a-z0-9]", "", headline)
+    if sym_clean in headline_alnum:
+        return True
+    # Handle truncated 9+ char NSE tickers like MANIPALHOS -> "Manipal Hospitals"
+    if len(sym_clean) >= 9:
+        prefix = sym_clean[:6]
+        return bool(re.search(rf"\b{re.escape(prefix)}", headline))
+    return False
+
+
 def previous_trading_close_cutoff(now_ist: datetime) -> datetime:
     """Return previous trading day's 15:30 IST close (Friday 15:30 on Sat/Sun/Mon)."""
     wd = now_ist.weekday()  # Mon=0 .. Sun=6
@@ -233,6 +251,8 @@ def fetch_stock_news_today(
                 continue
 
             sym_clean = symbol.upper()
+            if not _headline_matches_symbol(sym_clean, title):
+                continue
             t_hash = _norm_title_hash(sym_clean, title)
             exists = conn.execute("SELECT 1 FROM seen_news WHERE title_hash=?", (t_hash,)).fetchone()
             if exists:

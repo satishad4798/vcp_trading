@@ -231,6 +231,29 @@ class NewsMonitorSpecTest(unittest.TestCase):
         self.assertTrue(real_monitor.is_critical_headline("MARINE wins Rs 500 Cr defence order"))
         self.assertFalse(real_monitor.is_critical_headline("MARINE shares trade flat in early deals"))
 
+    def test_headline_matches_symbol_rejects_sidebar_and_sibling_company_noise(self):
+        # Sidebar-only Google News match (Odin/Huntsman merger returned for YATHARTH)
+        self.assertFalse(
+            real_monitor._headline_matches_symbol(
+                "YATHARTH",
+                "Competition Commission of India approves merger of Odin Corporation, Huntsman Corporation - LiveLawBiz",
+            )
+        )
+        # Sibling Tata company must NOT match TATAMOTORS
+        self.assertFalse(
+            real_monitor._headline_matches_symbol(
+                "TATAMOTORS",
+                "Tata Electronics signs semiconductor fab deal - ET",
+            )
+        )
+        # Short ticker must not match substrings
+        self.assertFalse(real_monitor._headline_matches_symbol("BEL", "Shares trade below 50 DMA - Mint"))
+        # Valid matches (normalized spaces & truncated 9+ char symbols)
+        self.assertTrue(real_monitor._headline_matches_symbol("YATHARTH", "Yatharth Hospital opens new wing - Mint"))
+        self.assertTrue(real_monitor._headline_matches_symbol("JSWSTEEL", "JSW Steel Q3 profit jumps 25% - ET"))
+        self.assertTrue(real_monitor._headline_matches_symbol("MANIPALHOS", "Manipal Hospitals expands bed capacity - BL"))
+        self.assertTrue(real_monitor._headline_matches_symbol("TATAMOTORS", "Tata Motors EV sales rise 18% - ET"))
+
     def test_previous_trading_close_cutoff_handles_monday_and_weekday(self):
         from datetime import datetime
         # Monday 2026-12-07 09:25 IST -> Friday 2026-12-04 15:30 IST

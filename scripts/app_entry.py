@@ -1269,6 +1269,8 @@ def get_status(data_dir: str) -> str:
         for nr in news_rows:
             item = dict(nr)
             raw_t = str(item.get("title") or "")
+            if not real_monitor._headline_matches_symbol(str(item.get("symbol") or ""), raw_t):
+                continue
             item["sentiment"] = item.get("sentiment") or real_monitor.classify_news_sentiment(raw_t)
             item["is_critical"] = bool(item.get("is_critical"))
             item["ai_scored"] = bool(item.get("ai_scored"))
@@ -1286,6 +1288,8 @@ def get_status(data_dir: str) -> str:
     for cr in crit_rows:
         citem = dict(cr)
         raw_t = str(citem.get("title") or "")
+        if not real_monitor._headline_matches_symbol(str(citem.get("symbol") or ""), raw_t):
+            continue
         citem["sentiment"] = citem.get("sentiment") or real_monitor.classify_news_sentiment(raw_t)
         citem["ai_scored"] = bool(citem.get("ai_scored"))
         citem["source"] = raw_t.rsplit(" - ", 1)[1].strip() if " - " in raw_t else ""
