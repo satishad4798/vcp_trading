@@ -118,6 +118,8 @@ def fetch_live_quote(symbol: str, session: requests.Session | None = None) -> tu
             "prev_close": round(float(prev_close), 2) if prev_close else round(float(ltp), 2),
             "intraday_pct": round(float(pct), 2),
             "market_date": market_date,
+            "long_name": str(meta.get("longName") or "").strip(),
+            "short_name": str(meta.get("shortName") or "").strip(),
         }
     except Exception as e:  # noqa: BLE001
         print(f"[yahoo_fetch] {symbol} live quote error: {e}", file=sys.stderr)

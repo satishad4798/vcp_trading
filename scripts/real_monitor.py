@@ -9,6 +9,7 @@ Runs lightweight checks (only on open REAL trades, ~1-3 seconds):
 """
 from __future__ import annotations
 
+import concurrent.futures
 import email.utils
 import hashlib
 import json
@@ -107,25 +108,138 @@ POSITIVE_NEWS_KEYWORDS = (
 )
 
 
+MARKET_RSS_FEEDS = (
+    ("CNBC-TV18", "https://www.cnbctv18.com/commonfeeds/v1/cne/rss/market.xml"),
+    ("BusinessLine", "https://www.thehindubusinessline.com/markets/feeder/default.rss"),
+    ("Economic Times", "https://economictimes.indiatimes.com/markets/stocks/rssfeeds/2146842.cms"),
+    ("LiveMint", "https://www.livemint.com/rss/markets"),
+    ("Moneycontrol", "https://www.moneycontrol.com/rss/MCtopnews.xml"),
+)
+
+_NEWS_STOPWORDS = frozenset({
+    "the", "a", "an", "to", "for", "of", "in", "on", "by", "with", "from", "at", "as",
+    "and", "or", "its", "it", "is", "are", "was", "were", "be", "has", "have", "had",
+    "will", "may", "after", "amid", "over", "up", "down", "into", "out", "about",
+    "ltd", "limited", "pvt", "private", "india", "indian", "company", "corp", "inc",
+    "share", "shares", "stock", "stocks", "price", "prices", "today", "market", "markets",
+    "rs", "inr", "cr", "crore", "crores", "lakh", "lakhs", "million", "billion", "bn", "mn",
+    "pct", "percent", "yoy", "qoq", "target", "ratings", "rating", "buy", "sell", "hold",
+    "view", "updates", "update", "news", "report", "reports", "reporting", "informs",
+    "informed", "exchange", "press", "release", "regarding", "dated", "four", "clients",
+    "crude", "steel", "hospital", "hospitals", "electricals", "motors", "nse", "bse",
+})
+
+_VERB_STEMS = {
+    "rises": "rise", "rising": "rise", "rose": "rise",
+    "wins": "win", "winning": "win", "won": "win",
+    "bags": "bag", "bagging": "bag", "bagged": "bag",
+    "falls": "fall", "falling": "fall", "fell": "fall",
+    "drops": "drop", "dropping": "drop", "dropped": "drop",
+    "jumps": "jump", "jumping": "jump", "jumped": "jump",
+    "cuts": "cut", "cutting": "cut",
+    "approves": "approve", "approved": "approve",
+    "expands": "expand", "expanded": "expand",
+    "raises": "raise", "raised": "raise",
+    "posts": "post", "posted": "post",
+}
+
+
 def _strip_publisher(title: str) -> str:
     return title.rsplit(" - ", 1)[0].strip() if " - " in title else title.strip()
 
 
-def _headline_matches_symbol(symbol: str, title: str) -> bool:
-    """Verify the stock ticker actually appears in the headline (not just webpage sidebar links)."""
+def extract_company_name(raw_name: str) -> str:
+    """Turn Yahoo longName like 'Marine Electricals (India) Limited' into 'Marine Electricals'."""
+    if not raw_name:
+        return ""
+    s = re.sub(r"\([^)]*\)", " ", raw_name).strip()
+    # Keep text before '&' when at least two words already precede it
+    if "&" in s:
+        left = s.split("&", 1)[0].strip()
+        if len(left.split()) >= 2:
+            s = left
+    words = s.split()
+    legal = {"limited", "ltd", "ltd.", "pvt", "pvt.", "private", "llp", "plc", "inc", "inc.", "corp", "corporation", "india", "co", "co."}
+    while len(words) > 1 and words[-1].lower().rstrip(".,") in legal:
+        words.pop()
+    while len(words) > 2 and words[-1].lower() in {"services", "solutions", "care", "trauma"}:
+        words.pop()
+    # Trim trailing dangling conjunctions if any
+    while len(words) > 1 and words[-1].lower() in {"&", "and", "of"}:
+        words.pop()
+    return " ".join(words).strip()
+
+
+def _headline_matches_symbol(symbol: str, title: str, company_name: str = "") -> bool:
+    """Verify stock ticker or company name appears in the headline (not webpage sidebar links)."""
     sym_clean = re.sub(r"[^a-z0-9]", "", (symbol or "").lower())
     if not sym_clean:
         return False
     headline = _strip_publisher(title).lower()
+    headline_alnum = re.sub(r"[^a-z0-9]", "", headline)
+
+    cn_clean = (company_name or "").strip().lower()
+    cn_words = [w for w in re.split(r"[^a-z0-9]+", cn_clean) if w]
+    if cn_words:
+        cn_alnum = "".join(cn_words)
+        if len(cn_alnum) >= 5 and cn_alnum in headline_alnum:
+            return True
+        if len(cn_words) >= 2 and re.search(rf"\b{re.escape(' '.join(cn_words[:2]))}\b", re.sub(r"[^a-z0-9]+", " ", headline)):
+            return True
+
+    # If a 2+ word company starts with the exact short symbol (e.g., MARINE -> "Marine Electricals"),
+    # avoid matching unrelated names like "Tokio Marine" or "Knowledge Marine" unless explicit exchange tag exists.
+    if len(cn_words) >= 2 and cn_words[0] == sym_clean and len(sym_clean) <= 7:
+        return bool(re.search(rf"(?:nse|bse)\s*[:\-]\s*{re.escape(sym_clean)}\b", headline))
+
     if len(sym_clean) <= 5:
         return bool(re.search(rf"\b{re.escape(sym_clean)}\b", headline))
-    headline_alnum = re.sub(r"[^a-z0-9]", "", headline)
     if sym_clean in headline_alnum:
         return True
-    # Handle truncated 9+ char NSE tickers like MANIPALHOS -> "Manipal Hospitals"
     if len(sym_clean) >= 9:
         prefix = sym_clean[:6]
         return bool(re.search(rf"\b{re.escape(prefix)}", headline))
+    return False
+
+
+def _event_tokens(symbol: str, title: str, company_name: str = "") -> set[str]:
+    clean = _strip_publisher(title).lower().replace("₹", " rs ")
+    # Collapse decimals like 393.52 -> 393 so headline variants share numeric anchor
+    clean = re.sub(r"(\d+)\.\d+", r"\1", clean)
+    raw_toks = re.findall(r"[a-z0-9]+", clean)
+    sym_low = (symbol or "").lower()
+    cn_words = {w for w in re.findall(r"[a-z0-9]+", (company_name or "").lower()) if len(w) > 1}
+    out: set[str] = set()
+    for t in raw_toks:
+        t = _VERB_STEMS.get(t, t)
+        if t == sym_low or t in cn_words or t in _NEWS_STOPWORDS:
+            continue
+        if len(t) == 1 and not t.isdigit():
+            continue
+        out.add(t)
+    return out
+
+
+def is_near_duplicate_news(
+    symbol: str, title: str, existing_titles: list[str], company_name: str = ""
+) -> bool:
+    """Detect syndicated/reworded duplicates across NSE filings, direct RSS, and Google News."""
+    new_toks = _event_tokens(symbol, title, company_name)
+    if not new_toks:
+        return False
+    for prev_t in existing_titles:
+        old_toks = _event_tokens(symbol, prev_t, company_name)
+        if not old_toks:
+            continue
+        common = new_toks & old_toks
+        if not common:
+            continue
+        ratio = len(common) / min(len(new_toks), len(old_toks))
+        if ratio >= 0.55 and len(common) >= 2:
+            return True
+        has_num_anchor = any(t.isdigit() or bool(re.match(r"^q[1-4]$", t)) for t in common)
+        if has_num_anchor and len(common) >= 2:
+            return True
     return False
 
 
@@ -198,20 +312,251 @@ def is_critical_headline(title: str) -> bool:
 
 
 def _norm_title_hash(symbol: str, raw_title: str) -> str:
-    # Strip trailing " - Publisher" from Google News titles before hashing
+    # Strip trailing " - Publisher" from titles before hashing
     base = raw_title.rsplit(" - ", 1)[0]
     norm = re.sub(r"[^a-z0-9]+", " ", base.lower()).strip()
     return hashlib.sha256(f"{symbol.upper()}:{norm}".encode("utf-8")).hexdigest()[:24]
 
 
-def fetch_stock_news_today(
-    conn, symbol: str, scope: str = "HOLDING", critical_only: bool = False
-) -> list[dict]:
-    """Fetch fresh news since previous trading day's 15:30 IST close, deduplicated via seen_news."""
+def _get_or_update_company_names(conn, symbols: list[str], quotes: dict | None = None) -> dict[str, str]:
+    """Resolve clean company names from live quotes / symbol_meta cache, fetching missing lazily."""
+    now_str = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S")
+    names: dict[str, str] = {}
+    if quotes:
+        for sym, q in quotes.items():
+            raw = (q or {}).get("long_name") or (q or {}).get("short_name") or ""
+            cname = extract_company_name(raw)
+            if cname:
+                names[sym.upper()] = cname
+                conn.execute(
+                    "INSERT OR REPLACE INTO symbol_meta(symbol, company_name, updated_at) VALUES(?,?,?)",
+                    (sym.upper(), cname, now_str),
+                )
+    missing = [s.upper() for s in symbols if s.upper() not in names]
+    if missing:
+        ph = ",".join("?" for _ in missing)
+        for row in conn.execute(f"SELECT symbol, company_name FROM symbol_meta WHERE symbol IN ({ph})", tuple(missing)).fetchall():
+            if row["company_name"]:
+                names[row["symbol"].upper()] = row["company_name"]
+    already_queried = {s.upper() for s in (quotes or {}).keys()}
+    still_missing = [s for s in missing if s not in names and s not in already_queried]
+    if still_missing:
+        try:
+            fetched = yahoo_fetch.fetch_live_quotes(still_missing[:8])
+            for sym, q in fetched.items():
+                raw = (q or {}).get("long_name") or (q or {}).get("short_name") or ""
+                cname = extract_company_name(raw)
+                if cname:
+                    names[sym.upper()] = cname
+                    conn.execute(
+                        "INSERT OR REPLACE INTO symbol_meta(symbol, company_name, updated_at) VALUES(?,?,?)",
+                        (sym.upper(), cname, now_str),
+                    )
+        except Exception:
+            pass
+    conn.commit()
+    return names
+
+
+def _insert_news_if_unique(
+    conn,
+    symbol: str,
+    title: str,
+    link: str,
+    pub_ist_str: str,
+    scope: str = "HOLDING",
+    critical_only: bool = False,
+    company_name: str = "",
+) -> dict | None:
+    """Apply 3-layer deduplication (exact hash + cross-outlet token similarity) before saving."""
+    sym_clean = symbol.upper()
+    t_hash = _norm_title_hash(sym_clean, title)
+    if conn.execute("SELECT 1 FROM seen_news WHERE title_hash=?", (t_hash,)).fetchone():
+        return None
+
+    cutoff_str = previous_trading_close_cutoff(datetime.now(IST)).strftime("%Y-%m-%d %H:%M")
+    recent_rows = conn.execute(
+        "SELECT title FROM seen_news WHERE symbol=? AND pub_date >= ? ORDER BY first_seen DESC LIMIT 20",
+        (sym_clean, cutoff_str),
+    ).fetchall()
+    if is_near_duplicate_news(sym_clean, title, [r["title"] for r in recent_rows], company_name=company_name):
+        return None
+
+    lower_t = title.lower()
+    is_high = int(any(kw in lower_t for kw in HIGH_IMPACT_KEYWORDS))
+    sentiment = classify_news_sentiment(title)
+    is_crit = int(is_critical_headline(title))
+    if critical_only and not is_crit:
+        return None
+
+    now_str = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S")
+    conn.execute(
+        "INSERT OR IGNORE INTO seen_news"
+        "(title_hash, symbol, title, link, pub_date, is_high_impact, first_seen, sentiment, is_critical, ai_scored, dismissed, scope) "
+        "VALUES(?,?,?,?,?,?,?,?,?,0,0,?)",
+        (t_hash, sym_clean, title, link, pub_ist_str, is_high, now_str, sentiment, is_crit, scope),
+    )
+    return {
+        "title_hash": t_hash,
+        "symbol": sym_clean,
+        "title": title,
+        "link": link,
+        "pub_date": pub_ist_str,
+        "is_high_impact": bool(is_high),
+        "is_critical": bool(is_crit),
+        "sentiment": sentiment,
+        "scope": scope,
+    }
+
+
+def fetch_nse_announcements(
+    conn,
+    symbols: list[str],
+    scope_map: dict[str, str],
+    critical_only_syms: set[str],
+    company_names: dict[str, str],
+) -> dict[str, list[dict]]:
+    """Source 1: Official NSE Corporate Announcements JSON feed (returns empty safely if throttled)."""
+    out: dict[str, list[dict]] = {}
+    if not symbols:
+        return out
     now_ist = datetime.now(IST)
     cutoff = previous_trading_close_cutoff(now_ist)
+    from_d = cutoff.strftime("%d-%m-%Y")
+    to_d = now_ist.strftime("%d-%m-%Y")
+    hdrs = {
+        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36",
+        "Accept": "application/json, text/plain, */*",
+        "Referer": "https://www.nseindia.com/companies-listing/corporate-filings-announcements",
+    }
+    try:
+        sess = requests.Session()
+        sess.get("https://www.nseindia.com", headers=hdrs, timeout=6)
+        for sym in symbols:
+            sym_u = sym.upper()
+            r = sess.get(
+                "https://www.nseindia.com/api/corporate-announcements",
+                params={"index": "equities", "symbol": sym_u, "from_date": from_d, "to_date": to_d},
+                headers=hdrs,
+                timeout=6,
+            )
+            if r.status_code != 200 or not r.text.strip().startswith("["):
+                continue
+            for row in r.json()[:5]:
+                dt_raw = (row.get("an_dt") or "").strip()
+                try:
+                    dt_ist = datetime.strptime(dt_raw, "%d-%b-%Y %H:%M:%S").replace(tzinfo=IST)
+                except Exception:
+                    continue
+                if dt_ist < cutoff:
+                    continue
+                desc = (row.get("desc") or "").strip()
+                txt = (row.get("attchmntText") or "").strip()
+                if not (desc or txt):
+                    continue
+                headline = f"{desc}: {txt}" if (desc and txt and desc.lower() not in txt.lower()) else (txt or desc)
+                title = f"{sym_u} {headline[:180]} - NSE Filing"
+                link = (row.get("attchmntFile") or "").strip()
+                saved = _insert_news_if_unique(
+                    conn,
+                    sym_u,
+                    title,
+                    link,
+                    dt_ist.strftime("%Y-%m-%d %H:%M IST"),
+                    scope=scope_map.get(sym_u, "HOLDING"),
+                    critical_only=(sym_u in critical_only_syms),
+                    company_name=company_names.get(sym_u, ""),
+                )
+                if saved:
+                    out.setdefault(sym_u, []).append(saved)
+    except Exception as e:  # noqa: BLE001
+        print(f"[real_monitor] NSE announcements skipped: {e}", file=sys.stderr)
+    return out
 
-    query = quote_plus(f'"{symbol}" (NSE OR BSE OR stock OR shares OR results) when:3d')
+
+def _fetch_one_rss_feed(pub_name: str, feed_url: str, cutoff: datetime) -> list[tuple[str, str, str]]:
+    items_out: list[tuple[str, str, str]] = []
+    try:
+        resp = requests.get(feed_url, headers={"User-Agent": "Mozilla/5.0 (compatible; VCPMonitor/1.0)"}, timeout=8)
+        if resp.status_code != 200 or "<item" not in resp.text:
+            return items_out
+        root = ET.fromstring(resp.text)
+        for item in root.findall(".//item"):
+            raw_title = (item.findtext("title") or "").strip()
+            link = (item.findtext("link") or "").strip()
+            pub_raw = (item.findtext("pubDate") or "").strip()
+            if not raw_title or not pub_raw:
+                continue
+            try:
+                dt = email.utils.parsedate_to_datetime(pub_raw)
+                dt_ist = dt.replace(tzinfo=IST) if dt.tzinfo is None else dt.astimezone(IST)
+            except Exception:
+                continue
+            if dt_ist < cutoff:
+                continue
+            full_title = raw_title if " - " in raw_title else f"{raw_title} - {pub_name}"
+            items_out.append((full_title, link, dt_ist.strftime("%Y-%m-%d %H:%M IST")))
+    except Exception as e:  # noqa: BLE001
+        print(f"[real_monitor] RSS {pub_name} error: {e}", file=sys.stderr)
+    return items_out
+
+
+def fetch_market_rss_pool(
+    conn,
+    symbols: list[str],
+    scope_map: dict[str, str],
+    critical_only_syms: set[str],
+    company_names: dict[str, str],
+) -> dict[str, list[dict]]:
+    """Source 2: Fetch 5 curated Indian market RSS feeds in parallel once and match against all symbols."""
+    out: dict[str, list[dict]] = {}
+    if not symbols:
+        return out
+    cutoff = previous_trading_close_cutoff(datetime.now(IST))
+    collected: list[tuple[str, str, str]] = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(MARKET_RSS_FEEDS)) as pool:
+        futs = [pool.submit(_fetch_one_rss_feed, name, url, cutoff) for name, url in MARKET_RSS_FEEDS]
+        for f in concurrent.futures.as_completed(futs):
+            collected.extend(f.result())
+
+    for full_title, link, pub_str in collected:
+        for sym in symbols:
+            sym_u = sym.upper()
+            cname = company_names.get(sym_u, "")
+            if _headline_matches_symbol(sym_u, full_title, company_name=cname):
+                saved = _insert_news_if_unique(
+                    conn,
+                    sym_u,
+                    full_title,
+                    link,
+                    pub_str,
+                    scope=scope_map.get(sym_u, "HOLDING"),
+                    critical_only=(sym_u in critical_only_syms),
+                    company_name=cname,
+                )
+                if saved:
+                    out.setdefault(sym_u, []).append(saved)
+    return out
+
+
+def fetch_stock_news_today(
+    conn, symbol: str, scope: str = "HOLDING", critical_only: bool = False, company_name: str = ""
+) -> list[dict]:
+    """Source 3: Google News RSS using symbol + clean company name, gated by relevance & dedup."""
+    now_ist = datetime.now(IST)
+    cutoff = previous_trading_close_cutoff(now_ist)
+    sym_u = symbol.upper()
+    cname = (company_name or "").strip()
+    if cname and cname.lower() != sym_u.lower():
+        if cname.lower().split()[0] == sym_u.lower():
+            subj = f'("{cname}" OR "NSE:{sym_u}" OR "BSE:{sym_u}")'
+        else:
+            subj = f'("{sym_u}" OR "{cname}")'
+    else:
+        subj = f'"{sym_u}"'
+    query = quote_plus(
+        f'{subj} (NSE OR BSE OR stock OR shares OR results OR profit OR earnings OR SEBI OR USFDA OR dividend OR ltd OR "order win" OR "block deal") when:3d'
+    )
     url = f"https://news.google.com/rss/search?q={query}&hl=en-IN&gl=IN&ceid=IN:en"
 
     new_items: list[dict] = []
@@ -229,7 +574,6 @@ def fetch_stock_news_today(
         if channel is None:
             return []
 
-        now_str = now_ist.strftime("%Y-%m-%d %H:%M:%S")
         for item in channel.findall("item"):
             title = (item.findtext("title") or "").strip()
             link = (item.findtext("link") or "").strip()
@@ -237,52 +581,29 @@ def fetch_stock_news_today(
             if not title or not pub_raw:
                 continue
 
-            # Strict date validation: never accept old news
             try:
                 dt = email.utils.parsedate_to_datetime(pub_raw)
-                if dt.tzinfo is None:
-                    dt_ist = dt.replace(tzinfo=IST)
-                else:
-                    dt_ist = dt.astimezone(IST)
+                dt_ist = dt.replace(tzinfo=IST) if dt.tzinfo is None else dt.astimezone(IST)
             except Exception:
                 continue
-
             if dt_ist < cutoff:
                 continue
 
-            sym_clean = symbol.upper()
-            if not _headline_matches_symbol(sym_clean, title):
-                continue
-            t_hash = _norm_title_hash(sym_clean, title)
-            exists = conn.execute("SELECT 1 FROM seen_news WHERE title_hash=?", (t_hash,)).fetchone()
-            if exists:
+            if not _headline_matches_symbol(sym_u, title, company_name=cname):
                 continue
 
-            lower_t = title.lower()
-            is_high = int(any(kw in lower_t for kw in HIGH_IMPACT_KEYWORDS))
-            sentiment = classify_news_sentiment(title)
-            is_crit = int(is_critical_headline(title))
-            if critical_only and not is_crit:
-                continue
-            pub_ist_str = dt_ist.strftime("%Y-%m-%d %H:%M IST")
-
-            conn.execute(
-                "INSERT OR IGNORE INTO seen_news"
-                "(title_hash, symbol, title, link, pub_date, is_high_impact, first_seen, sentiment, is_critical, ai_scored, dismissed, scope) "
-                "VALUES(?,?,?,?,?,?,?,?,?,0,0,?)",
-                (t_hash, sym_clean, title, link, pub_ist_str, is_high, now_str, sentiment, is_crit, scope),
+            saved = _insert_news_if_unique(
+                conn,
+                sym_u,
+                title,
+                link,
+                dt_ist.strftime("%Y-%m-%d %H:%M IST"),
+                scope=scope,
+                critical_only=critical_only,
+                company_name=cname,
             )
-            new_items.append({
-                "title_hash": t_hash,
-                "symbol": sym_clean,
-                "title": title,
-                "link": link,
-                "pub_date": pub_ist_str,
-                "is_high_impact": bool(is_high),
-                "is_critical": bool(is_crit),
-                "sentiment": sentiment,
-                "scope": scope,
-            })
+            if saved:
+                new_items.append(saved)
 
         new_items.sort(key=lambda x: (x["is_critical"], x["is_high_impact"], x["pub_date"]), reverse=True)
         conn.commit()
@@ -642,17 +963,35 @@ def run_hourly_real_monitor(
                 (today, sym, new_bucket, ",".join(sorted(sent_types)), ltp, now_ts),
             )
 
-    # 3. Fresh Breaking News Watchdog on Holdings (hourly + night)
+    # 3. 3-Source News Watchdog (Priority: NSE Official Filings -> Direct Stock RSS -> Google News)
     if effective_news:
-        for sym in syms:
-            fresh_news = fetch_stock_news_today(conn, sym, scope="HOLDING", critical_only=False)
-            _emit_news_alert(conn, today, sym, fresh_news, notifications_to_post, scope="HOLDING")
+        plan_watch = _get_plan_watch_symbols(conn, set(syms), limit=15) if night_mode else []
+        all_news_syms = list(syms) + [pw_sym for pw_sym, _ in plan_watch]
+        if all_news_syms:
+            scope_map = {s: "HOLDING" for s in syms}
+            scope_map.update({pw_sym: pw_scope for pw_sym, pw_scope in plan_watch})
+            crit_only_syms = {pw_sym for pw_sym, _ in plan_watch}
+            company_names = _get_or_update_company_names(conn, all_news_syms, quotes=quotes)
 
-        # 4. Critical-only news on Plan + Watchlist stocks during Night Digest
-        if night_mode:
-            for pw_sym, pw_scope in _get_plan_watch_symbols(conn, set(syms), limit=15):
-                crit_news = fetch_stock_news_today(conn, pw_sym, scope=pw_scope, critical_only=True)
-                _emit_news_alert(conn, today, pw_sym, crit_news, notifications_to_post, scope=pw_scope)
+            nse_by_sym = fetch_nse_announcements(conn, all_news_syms, scope_map, crit_only_syms, company_names)
+            rss_by_sym = fetch_market_rss_pool(conn, all_news_syms, scope_map, crit_only_syms, company_names)
+
+            for news_sym in all_news_syms:
+                sc = scope_map[news_sym]
+                g_items = fetch_stock_news_today(
+                    conn,
+                    news_sym,
+                    scope=sc,
+                    critical_only=(news_sym in crit_only_syms),
+                    company_name=company_names.get(news_sym, ""),
+                )
+                merged = nse_by_sym.get(news_sym, []) + rss_by_sym.get(news_sym, []) + g_items
+                if merged:
+                    merged.sort(
+                        key=lambda x: (bool(x.get("is_critical")), bool(x.get("is_high_impact")), x.get("pub_date", "")),
+                        reverse=True,
+                    )
+                    _emit_news_alert(conn, today, news_sym, merged[:3], notifications_to_post, scope=sc)
 
     conn.commit()
     conn.close()

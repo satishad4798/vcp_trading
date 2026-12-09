@@ -93,6 +93,8 @@ fun PortfolioScreen(
     val realNews = statusJson?.optJSONArray("real_news") ?: JSONArray()
     val criticalNewsAlerts = statusJson?.optJSONArray("critical_news_alerts") ?: JSONArray()
     var dismissedCriticalHashes by remember { mutableStateOf(emptySet<String>()) }
+    var critExpanded by remember { mutableStateOf(false) }
+    var newsExpanded by remember { mutableStateOf(false) }
     val swapSuggestions = statusJson?.optJSONArray("swap_suggestions") ?: JSONArray()
     val realCapital = realPortfolio?.optDouble("capital", 1000000.0) ?: 1000000.0
     val realDeployedPct = realPortfolio?.optDouble("deployed_pct", 0.0) ?: 0.0
@@ -693,90 +695,44 @@ fun PortfolioScreen(
                         }
                     }
 
-                    // Sticky Critical News Alerts (persists across days until dismissed)
+                    // Sticky Critical News Alerts (grouped by stock, expandable & bounded scroll)
                     val visibleCritNews = (0 until criticalNewsAlerts.length())
                         .map { criticalNewsAlerts.getJSONObject(it) }
                         .filter { it.optString("title_hash", "") !in dismissedCriticalHashes }
                     if (visibleCritNews.isNotEmpty()) {
                         item {
-                            Card(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 4.dp),
-                                shape = RoundedCornerShape(10.dp),
-                                colors = CardDefaults.cardColors(
-                                    containerColor = if (isDark) Color(0xFF2B1619) else Color(0xFFFFEBEE)
-                                )
-                            ) {
-                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text("🚨 Critical News Alerts (±5% Catalysts)", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = redColor)
-                                    visibleCritNews.forEach { cn ->
-                                        val th = cn.optString("title_hash", "")
-                                        val sym = cn.optString("symbol", "")
-                                        val scopeTag = cn.optString("scope", "HOLDING")
-                                        val sent = cn.optString("sentiment", "NEUTRAL").uppercase()
-                                        val link = cn.optString("link", "").trim()
-                                        val src = cn.optString("source", "").ifBlank { cn.optString("pub_date", "") }
-                                        val (sLabel, sColor) = when (sent) {
-                                            "NEGATIVE" -> "▼ NEG" to redColor
-                                            "POSITIVE" -> "▲ POS" to greenColor
-                                            else -> "• CRIT" to Color(0xFFFAB219)
-                                        }
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.Top
-                                        ) {
-                                            Column(
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .padding(end = 6.dp)
-                                                    .let { m ->
-                                                        if (link.startsWith("http")) {
-                                                            m.clickable {
-                                                                runCatching {
-                                                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)))
-                                                                }
-                                                            }
-                                                        } else m
-                                                    }
-                                            ) {
-                                                Text(
-                                                    "$sLabel · [$scopeTag] $sym: ${cn.optString("title", "")}",
-                                                    fontSize = 11.5.sp,
-                                                    fontWeight = FontWeight.Medium,
-                                                    color = sColor
-                                                )
-                                                Text(
-                                                    if (link.isNotBlank()) "$src · Tap to read ↗" else src,
-                                                    fontSize = 10.sp,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
+                            GroupedNewsCard(
+                                titlePrefix = "🚨 Critical News Alerts (±5%)",
+                                items = visibleCritNews,
+                                expanded = critExpanded,
+                                onToggleExpand = { critExpanded = !critExpanded },
+                                containerColor = if (isDark) Color(0xFF2B1619) else Color(0xFFFFEBEE),
+                                titleColor = redColor,
+                                greenColor = greenColor,
+                                redColor = redColor,
+                                showScopeBadge = true,
+                                neutralTag = "• CRIT",
+                                neutralColor = Color(0xFFFAB219),
+                                onDismissItem = { th ->
+                                    if (th.isNotBlank()) {
+                                        dismissedCriticalHashes = dismissedCriticalHashes + th
+                                        scope.launch {
+                                            withContext(Dispatchers.IO) {
+                                                runCatching {
+                                                    Python.getInstance().getModule("app_entry")
+                                                        .callAttr("dismiss_critical_news", VcpApp.getDataDir(context).absolutePath, th)
+                                                }
                                             }
-                                            TextButton(
-                                                onClick = {
-                                                    if (th.isNotBlank()) {
-                                                        dismissedCriticalHashes = dismissedCriticalHashes + th
-                                                        scope.launch {
-                                                            withContext(Dispatchers.IO) {
-                                                                runCatching {
-                                                                    Python.getInstance().getModule("app_entry")
-                                                                        .callAttr("dismiss_critical_news", VcpApp.getDataDir(context).absolutePath, th)
-                                                                }
-                                                            }
-                                                            onRefresh()
-                                                        }
-                                                    }
-                                                },
-                                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
-                                                modifier = Modifier.height(22.dp)
-                                            ) {
-                                                Text("✕", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                            }
+                                            onRefresh()
                                         }
                                     }
+                                },
+                                onOpenLink = { link ->
+                                    if (link.startsWith("http")) {
+                                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link))) }
+                                    }
                                 }
-                            }
+                            )
                         }
                     }
 
@@ -856,71 +812,29 @@ fun PortfolioScreen(
                         }
                     }
 
-                    // Today's Holding News Feed
-                    if (realNews.length() > 0) {
+                    // Today's Holding News Feed (grouped by stock, expandable & bounded scroll)
+                    val realNewsList = (0 until realNews.length()).map { realNews.getJSONObject(it) }
+                    if (realNewsList.isNotEmpty()) {
                         item {
-                            Card(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 4.dp),
-                                shape = RoundedCornerShape(10.dp),
-                                colors = CardDefaults.cardColors(
-                                    containerColor = if (isDark) Color(0xFF17202A) else Color(0xFFEAF2F8)
-                                )
-                            ) {
-                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text("📰 Breaking News on Holdings (Today)", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                                    for (i in 0 until minOf(4, realNews.length())) {
-                                        val nw = realNews.getJSONObject(i)
-                                        val sent = nw.optString("sentiment", "NEUTRAL").uppercase()
-                                        val link = nw.optString("link", "").trim()
-                                        val src = nw.optString("source", "").ifBlank { nw.optString("pub_date", "") }
-                                        val (tagLabel, tagColor) = when (sent) {
-                                            "NEGATIVE" -> "▼ NEG" to if (isDark) Color(0xFFEB5757) else Color(0xFFC62828)
-                                            "POSITIVE" -> "▲ POS" to if (isDark) Color(0xFF00C087) else Color(0xFF2E7D32)
-                                            else -> "• NEWS" to MaterialTheme.colorScheme.onSurfaceVariant
-                                        }
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .then(
-                                                    if (link.startsWith("http")) {
-                                                        Modifier.clickable {
-                                                            runCatching {
-                                                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)))
-                                                            }
-                                                        }
-                                                    } else Modifier
-                                                )
-                                                .padding(vertical = 2.dp),
-                                            verticalAlignment = Alignment.Top,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Surface(
-                                                color = tagColor.copy(alpha = 0.16f),
-                                                shape = RoundedCornerShape(4.dp)
-                                            ) {
-                                                Text(
-                                                    tagLabel,
-                                                    color = tagColor,
-                                                    fontSize = 9.5.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    maxLines = 1,
-                                                    softWrap = false,
-                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                                                )
-                                            }
-                                            Text(
-                                                "${nw.optString("symbol")}: ${nw.optString("title").substringBeforeLast(" - ")}${if (src.isNotBlank()) " ($src)" else ""}${if (link.startsWith("http")) " ↗" else ""}",
-                                                fontSize = 11.5.sp,
-                                                lineHeight = 15.sp,
-                                                color = if (link.startsWith("http")) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                        }
+                            GroupedNewsCard(
+                                titlePrefix = "📰 Breaking News on Holdings",
+                                items = realNewsList,
+                                expanded = newsExpanded,
+                                onToggleExpand = { newsExpanded = !newsExpanded },
+                                containerColor = if (isDark) Color(0xFF17202A) else Color(0xFFEAF2F8),
+                                titleColor = MaterialTheme.colorScheme.primary,
+                                greenColor = if (isDark) Color(0xFF00C087) else Color(0xFF2E7D32),
+                                redColor = if (isDark) Color(0xFFEB5757) else Color(0xFFC62828),
+                                showScopeBadge = false,
+                                neutralTag = "• NEWS",
+                                neutralColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                onDismissItem = null,
+                                onOpenLink = { link ->
+                                    if (link.startsWith("http")) {
+                                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link))) }
                                     }
                                 }
-                            }
+                            )
                         }
                     }
 
@@ -2270,5 +2184,171 @@ fun DetailRow(label: String, value: String) {
     ) {
         Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(value, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun GroupedNewsCard(
+    titlePrefix: String,
+    items: List<JSONObject>,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit,
+    containerColor: Color,
+    titleColor: Color,
+    greenColor: Color,
+    redColor: Color,
+    showScopeBadge: Boolean,
+    neutralTag: String,
+    neutralColor: Color,
+    onDismissItem: ((String) -> Unit)?,
+    onOpenLink: (String) -> Unit,
+) {
+    val grouped = remember(items) {
+        val map = LinkedHashMap<String, MutableList<JSONObject>>()
+        for (it in items) {
+            val s = it.optString("symbol", "NEWS").ifBlank { "NEWS" }
+            map.getOrPut(s) { mutableListOf() }.add(it)
+        }
+        map.entries.map { it.key to it.value.toList() }
+    }
+    val hasOverflow = grouped.size > 2 || grouped.any { it.second.size > 1 }
+    val shownGroups = if (expanded) grouped else grouped.take(2)
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 4.dp),
+        shape = RoundedCornerShape(10.dp),
+        colors = CardDefaults.cardColors(containerColor = containerColor)
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "$titlePrefix (${items.size} · ${grouped.size} ${if (grouped.size == 1) "stock" else "stocks"})",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = titleColor,
+                    modifier = Modifier.weight(1f)
+                )
+                if (hasOverflow) {
+                    TextButton(
+                        onClick = onToggleExpand,
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                        modifier = Modifier.height(22.dp)
+                    ) {
+                        Text(
+                            if (expanded) "Collapse ▲" else "Show all (${items.size}) ▼",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = titleColor
+                        )
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (expanded) Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState())
+                        else Modifier
+                    ),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                shownGroups.forEach { (sym, stockItems) ->
+                    val shownItems = if (expanded) stockItems else stockItems.take(1)
+                    val scopeTag = stockItems.firstOrNull()?.optString("scope", "HOLDING") ?: "HOLDING"
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(sym, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                            if (showScopeBadge) {
+                                Surface(
+                                    color = titleColor.copy(alpha = 0.16f),
+                                    shape = RoundedCornerShape(4.dp)
+                                ) {
+                                    Text(
+                                        scopeTag,
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = titleColor,
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                    )
+                                }
+                            }
+                            if (stockItems.size > 1 && !expanded) {
+                                Text(
+                                    "+${stockItems.size - 1} more",
+                                    fontSize = 10.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.clickable(onClick = onToggleExpand)
+                                )
+                            } else if (stockItems.size > 1) {
+                                Text(
+                                    "(${stockItems.size})",
+                                    fontSize = 10.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        shownItems.forEach { item ->
+                            val th = item.optString("title_hash", "")
+                            val sent = item.optString("sentiment", "NEUTRAL").uppercase()
+                            val link = item.optString("link", "").trim()
+                            val src = item.optString("source", "").ifBlank { item.optString("pub_date", "") }
+                            val headline = item.optString("title", "").substringBeforeLast(" - ").trim()
+                            val (tagLabel, tagColor) = when (sent) {
+                                "NEGATIVE" -> "▼ NEG" to redColor
+                                "POSITIVE" -> "▲ POS" to greenColor
+                                else -> neutralTag to neutralColor
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Surface(
+                                    color = tagColor.copy(alpha = 0.16f),
+                                    shape = RoundedCornerShape(4.dp)
+                                ) {
+                                    Text(
+                                        tagLabel,
+                                        color = tagColor,
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                    )
+                                }
+                                Text(
+                                    "$headline${if (src.isNotBlank()) " ($src)" else ""}${if (link.startsWith("http")) " ↗" else ""}",
+                                    fontSize = 11.5.sp,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .let { m -> if (link.startsWith("http")) m.clickable { onOpenLink(link) } else m }
+                                )
+                                if (onDismissItem != null && th.isNotBlank()) {
+                                    TextButton(
+                                        onClick = { onDismissItem(th) },
+                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                                        modifier = Modifier.height(22.dp)
+                                    ) {
+                                        Text("✕", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

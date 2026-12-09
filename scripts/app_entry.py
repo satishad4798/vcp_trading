@@ -1256,6 +1256,11 @@ def get_status(data_dir: str) -> str:
     notifications_list = [dict(nr) for nr in notif_rows]
 
     # Recent news for held REAL stocks (from seen_news)
+    cname_map = {
+        r["symbol"].upper(): r["company_name"]
+        for r in conn.execute("SELECT symbol, company_name FROM symbol_meta").fetchall()
+        if r["company_name"]
+    }
     real_news = []
     if held_real_syms:
         placeholders = ",".join("?" for _ in held_real_syms)
@@ -1263,13 +1268,14 @@ def get_status(data_dir: str) -> str:
             f"SELECT title_hash, symbol, title, link, pub_date, is_high_impact, first_seen, "
             f"sentiment, COALESCE(is_critical,0) AS is_critical, COALESCE(ai_scored,0) AS ai_scored, "
             f"COALESCE(scope,'HOLDING') AS scope "
-            f"FROM seen_news WHERE symbol IN ({placeholders}) ORDER BY first_seen DESC LIMIT 12",
+            f"FROM seen_news WHERE symbol IN ({placeholders}) ORDER BY first_seen DESC LIMIT 30",
             tuple(held_real_syms),
         ).fetchall()
         for nr in news_rows:
             item = dict(nr)
             raw_t = str(item.get("title") or "")
-            if not real_monitor._headline_matches_symbol(str(item.get("symbol") or ""), raw_t):
+            sym_u = str(item.get("symbol") or "").upper()
+            if not real_monitor._headline_matches_symbol(sym_u, raw_t, company_name=cname_map.get(sym_u, "")):
                 continue
             item["sentiment"] = item.get("sentiment") or real_monitor.classify_news_sentiment(raw_t)
             item["is_critical"] = bool(item.get("is_critical"))
@@ -1282,13 +1288,14 @@ def get_status(data_dir: str) -> str:
         "SELECT title_hash, symbol, title, link, pub_date, first_seen, sentiment, "
         "COALESCE(ai_scored,0) AS ai_scored, COALESCE(scope,'HOLDING') AS scope "
         "FROM seen_news WHERE COALESCE(is_critical,0)=1 AND COALESCE(dismissed,0)=0 "
-        "ORDER BY first_seen DESC LIMIT 15"
+        "ORDER BY first_seen DESC LIMIT 30"
     ).fetchall()
     critical_news_alerts = []
     for cr in crit_rows:
         citem = dict(cr)
         raw_t = str(citem.get("title") or "")
-        if not real_monitor._headline_matches_symbol(str(citem.get("symbol") or ""), raw_t):
+        sym_u = str(citem.get("symbol") or "").upper()
+        if not real_monitor._headline_matches_symbol(sym_u, raw_t, company_name=cname_map.get(sym_u, "")):
             continue
         citem["sentiment"] = citem.get("sentiment") or real_monitor.classify_news_sentiment(raw_t)
         citem["ai_scored"] = bool(citem.get("ai_scored"))

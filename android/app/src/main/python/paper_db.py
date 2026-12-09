@@ -171,6 +171,11 @@ CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
     value TEXT
 );
+CREATE TABLE IF NOT EXISTS symbol_meta (
+    symbol TEXT PRIMARY KEY,
+    company_name TEXT,
+    updated_at TEXT
+);
 """
 
 

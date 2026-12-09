@@ -170,8 +170,10 @@ class NewsMonitorSpecTest(unittest.TestCase):
                 "is_high_impact": True,
             }]
             with patch("yahoo_fetch.fetch_live_quotes", return_value={
-                "MARINE": {"ltp": 452.0, "intraday_pct": 0.4, "prev_close": 450.0}
-            }), patch("real_monitor.fetch_stock_news_today", return_value=sample_news):
+                "MARINE": {"ltp": 452.0, "intraday_pct": 0.4, "prev_close": 450.0, "long_name": "Marine Electricals (India) Limited"}
+            }), patch("real_monitor.fetch_nse_announcements", return_value={}), \
+               patch("real_monitor.fetch_market_rss_pool", return_value={}), \
+               patch("real_monitor.fetch_stock_news_today", return_value=sample_news):
                 res = json.loads(real_monitor.run_hourly_real_monitor(str(data_dir), include_news=True))
 
             news_alerts = [n for n in res["notifications_to_post"] if n["kind"] == "NEWS_ALERT"]
@@ -253,6 +255,87 @@ class NewsMonitorSpecTest(unittest.TestCase):
         self.assertTrue(real_monitor._headline_matches_symbol("JSWSTEEL", "JSW Steel Q3 profit jumps 25% - ET"))
         self.assertTrue(real_monitor._headline_matches_symbol("MANIPALHOS", "Manipal Hospitals expands bed capacity - BL"))
         self.assertTrue(real_monitor._headline_matches_symbol("TATAMOTORS", "Tata Motors EV sales rise 18% - ET"))
+        # Company name prevents sibling false positives like Tokio Marine / Knowledge Marine
+        self.assertTrue(
+            real_monitor._headline_matches_symbol(
+                "MARINE", "Marine Electricals wins Rs 393.52 crore order bundle - scanx.trade", company_name="Marine Electricals"
+            )
+        )
+        self.assertFalse(
+            real_monitor._headline_matches_symbol(
+                "MARINE", "Tokio Marine Holdings, Inc. (TKOMY) stock price - Yahoo", company_name="Marine Electricals"
+            )
+        )
+        self.assertFalse(
+            real_monitor._headline_matches_symbol(
+                "MARINE", "Knowledge Marine (NSE:KMEW) Q2 FY27 results - Kalkine", company_name="Marine Electricals"
+            )
+        )
+
+    def test_extract_company_name_and_cross_outlet_dedup(self):
+        self.assertEqual(real_monitor.extract_company_name("Marine Electricals (India) Limited"), "Marine Electricals")
+        self.assertEqual(real_monitor.extract_company_name("Yatharth Hospital & Trauma Care Services Limited"), "Yatharth Hospital")
+        self.assertEqual(real_monitor.extract_company_name("JSW Steel Limited"), "JSW Steel")
+        self.assertEqual(real_monitor.extract_company_name("Tata Motors Limited"), "Tata Motors")
+
+        # Same order event worded differently across outlets -> near duplicate
+        self.assertTrue(
+            real_monitor.is_near_duplicate_news(
+                "MARINE",
+                "Marine Electricals bags Rs 393 cr order - Moneycontrol",
+                ["Marine Electricals wins ₹393.52 crore order bundle from four clients - scanx.trade"],
+                company_name="Marine Electricals",
+            )
+        )
+        # Same production event -> near duplicate
+        self.assertTrue(
+            real_monitor.is_near_duplicate_news(
+                "JSWSTEEL",
+                "JSW Steel’s November output rises 16% to 24.40 lakh tonnes - BusinessLine",
+                ["JSW Steel Reports 16% Rise in November Crude Steel Production - HDFC Sky"],
+                company_name="JSW Steel",
+            )
+        )
+        # Completely different events same stock -> NOT duplicate
+        self.assertFalse(
+            real_monitor.is_near_duplicate_news(
+                "JSWSTEEL",
+                "JSW Steel gets SEBI penalty notice of Rs 10 lakh - ET",
+                ["JSW Steel Q3 profit jumps 25% YoY - Mint"],
+                company_name="JSW Steel",
+            )
+        )
+
+    def test_cross_source_priority_deduplicates_google_fallback_after_direct_rss(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            (data_dir / "data" / "paper").mkdir(parents=True, exist_ok=True)
+            conn = db.connect(data_dir / "data" / "paper" / "paper.db")
+            ok1 = real_monitor._insert_news_if_unique(
+                conn,
+                "MARINE",
+                "Marine Electricals wins ₹393.52 crore order bundle from four clients - CNBC-TV18",
+                "https://www.cnbctv18.com/market/marine-order.htm",
+                "2026-12-09 10:00 IST",
+                scope="HOLDING",
+                company_name="Marine Electricals",
+            )
+            ok2 = real_monitor._insert_news_if_unique(
+                conn,
+                "MARINE",
+                "Marine Electricals bags Rs 393 cr order - Moneycontrol",
+                "https://news.google.com/rss/articles/xyz",
+                "2026-12-09 10:15 IST",
+                scope="HOLDING",
+                company_name="Marine Electricals",
+            )
+            conn.commit()
+            rows = conn.execute("SELECT title, link FROM seen_news WHERE symbol='MARINE'").fetchall()
+            conn.close()
+            self.assertIsNotNone(ok1)
+            self.assertIsNone(ok2)
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["link"], "https://www.cnbctv18.com/market/marine-order.htm")
 
     def test_previous_trading_close_cutoff_handles_monday_and_weekday(self):
         from datetime import datetime
