@@ -443,92 +443,64 @@ private fun FocusChartCarousel(
 
     Column(modifier = Modifier.fillMaxSize()) {
         Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
-            Column(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = if (isLandscape) 3.dp else 6.dp)
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        IconButton(onClick = onExitToWall, modifier = Modifier.size(30.dp)) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to List", modifier = Modifier.size(18.dp))
-                        }
-                        if (curItem != null) {
-                            Text(
-                                "${pagerState.currentPage + 1}/${items.size}",
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                curItem.symbol,
-                                fontSize = 15.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            IconButton(onClick = { onToggleFav(curItem) }, modifier = Modifier.size(26.dp)) {
-                                Icon(
-                                    if (curItem.isFavorite) Icons.Filled.Star else Icons.Filled.StarBorder,
-                                    contentDescription = "Favourite",
-                                    tint = if (curItem.isFavorite) Color(0xFFFAB219) else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(17.dp)
-                                )
-                            }
-                        } else {
-                            Text("Focus Charts", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                        }
-                    }
-
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        if (items.size > 1) {
-                            IconButton(
-                                onClick = {
-                                    scope.launch { pagerState.animateScrollToPage((pagerState.currentPage - 1 + items.size) % items.size) }
-                                },
-                                modifier = Modifier.size(28.dp)
-                            ) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Prev") }
-                            IconButton(
-                                onClick = {
-                                    scope.launch { pagerState.animateScrollToPage((pagerState.currentPage + 1) % items.size) }
-                                },
-                                modifier = Modifier.size(28.dp)
-                            ) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Next") }
-                        }
-                        curItem?.let { ci ->
-                            IconButton(
-                                onClick = { openTradingViewExternal(context, ci.symbol) },
-                                modifier = Modifier.size(28.dp)
-                            ) { Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "TradingView", modifier = Modifier.size(16.dp)) }
-                        }
-                        IconButton(onClick = onClose, modifier = Modifier.size(28.dp)) {
-                            Icon(Icons.Filled.Close, contentDescription = "Close", modifier = Modifier.size(17.dp))
-                        }
+                IconButton(onClick = onExitToWall, modifier = Modifier.size(28.dp)) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to List", modifier = Modifier.size(17.dp))
+                }
+                if (curItem != null) {
+                    Text(
+                        "${pagerState.currentPage + 1}/${items.size}",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold
+                    )
+                    IconButton(onClick = { onToggleFav(curItem) }, modifier = Modifier.size(26.dp)) {
+                        Icon(
+                            if (curItem.isFavorite) Icons.Filled.Star else Icons.Filled.StarBorder,
+                            contentDescription = "Favourite",
+                            tint = if (curItem.isFavorite) Color(0xFFFAB219) else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
                     }
                 }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    FilterChip(selected = sourceKey == "PORTFOLIO", onClick = { onSourceChange("PORTFOLIO") }, label = { Text("Port ($portfolioCount)", fontSize = 10.5.sp) })
-                    FilterChip(selected = sourceKey == "ACTIONABLE", onClick = { onSourceChange("ACTIONABLE") }, label = { Text("Plan ($actionableCount)", fontSize = 10.5.sp) })
-                    FilterChip(selected = sourceKey == "WATCHLIST", onClick = { onSourceChange("WATCHLIST") }, label = { Text("Watch ($watchlistCount)", fontSize = 10.5.sp) })
-                    FilterChip(selected = sourceKey == "FAV", onClick = { onSourceChange("FAV") }, label = { Text("★ ($favCount)", fontSize = 10.5.sp) })
-                    Spacer(modifier = Modifier.width(4.dp))
-                    FilterChip(selected = rangeKey == "6mo", onClick = { onRangeChange("6mo") }, label = { Text("6M", fontSize = 10.5.sp) })
-                    FilterChip(selected = rangeKey == "1y", onClick = { onRangeChange("1y") }, label = { Text("1Y", fontSize = 10.5.sp) })
-                    FilterChip(selected = rangeKey == "max", onClick = { onRangeChange("max") }, label = { Text("All", fontSize = 10.5.sp) })
-                    FilterChip(selected = rangeKey == "1d", onClick = { onRangeChange("1d") }, label = { Text("1D", fontSize = 10.5.sp) })
-                    FilterChip(selected = rangeKey == "5d", onClick = { onRangeChange("5d") }, label = { Text("5D", fontSize = 10.5.sp) })
+                FilterChip(selected = sourceKey == "PORTFOLIO", onClick = { onSourceChange("PORTFOLIO") }, label = { Text("Port ($portfolioCount)", fontSize = 10.5.sp) })
+                FilterChip(selected = sourceKey == "ACTIONABLE", onClick = { onSourceChange("ACTIONABLE") }, label = { Text("Plan ($actionableCount)", fontSize = 10.5.sp) })
+                FilterChip(selected = sourceKey == "WATCHLIST", onClick = { onSourceChange("WATCHLIST") }, label = { Text("Watch ($watchlistCount)", fontSize = 10.5.sp) })
+                FilterChip(selected = sourceKey == "FAV", onClick = { onSourceChange("FAV") }, label = { Text("★ ($favCount)", fontSize = 10.5.sp) })
+                FilterChip(selected = rangeKey == "6mo", onClick = { onRangeChange("6mo") }, label = { Text("6M", fontSize = 10.5.sp) })
+                FilterChip(selected = rangeKey == "1y", onClick = { onRangeChange("1y") }, label = { Text("1Y", fontSize = 10.5.sp) })
+                FilterChip(selected = rangeKey == "max", onClick = { onRangeChange("max") }, label = { Text("All", fontSize = 10.5.sp) })
+                FilterChip(selected = rangeKey == "1d", onClick = { onRangeChange("1d") }, label = { Text("1D", fontSize = 10.5.sp) })
+                FilterChip(selected = rangeKey == "5d", onClick = { onRangeChange("5d") }, label = { Text("5D", fontSize = 10.5.sp) })
+                if (items.size > 1) {
+                    IconButton(
+                        onClick = {
+                            scope.launch { pagerState.animateScrollToPage((pagerState.currentPage - 1 + items.size) % items.size) }
+                        },
+                        modifier = Modifier.size(28.dp)
+                    ) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Prev") }
+                    IconButton(
+                        onClick = {
+                            scope.launch { pagerState.animateScrollToPage((pagerState.currentPage + 1) % items.size) }
+                        },
+                        modifier = Modifier.size(28.dp)
+                    ) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Next") }
+                }
+                curItem?.let { ci ->
+                    IconButton(
+                        onClick = { openTradingViewExternal(context, ci.symbol) },
+                        modifier = Modifier.size(28.dp)
+                    ) { Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "TradingView", modifier = Modifier.size(16.dp)) }
+                }
+                IconButton(onClick = onClose, modifier = Modifier.size(28.dp)) {
+                    Icon(Icons.Filled.Close, contentDescription = "Close", modifier = Modifier.size(17.dp))
                 }
             }
         }
@@ -568,7 +540,8 @@ private fun FocusChartCarousel(
                         privacyMode = privacyMode,
                         compact = false,
                         enableHorizontalScrub = false,
-                        showHud = true
+                        showHud = true,
+                        hudSymbol = item.symbol
                     )
                 }
             }

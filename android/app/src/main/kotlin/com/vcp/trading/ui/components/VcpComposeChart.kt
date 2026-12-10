@@ -221,7 +221,8 @@ fun VcpComposeChart(
     privacyMode: Boolean = false,
     compact: Boolean = false,
     enableHorizontalScrub: Boolean = true,
-    showHud: Boolean = true
+    showHud: Boolean = true,
+    hudSymbol: String = ""
 ) {
     val isDark = LocalIsDarkTheme.current
     val bgColor = if (isDark) Color(0xFF0F1215) else Color(0xFFFFFFFF)
@@ -252,7 +253,9 @@ fun VcpComposeChart(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (compact) {
+                    text = if (hudSymbol.isNotBlank()) {
+                        "$hudSymbol · O ${fmtIn(active.o)} H ${fmtIn(active.h)} L ${fmtIn(active.l)} C ${fmtIn(active.c)} (${if (barPct >= 0) "+" else ""}${String.format("%.1f", barPct)}%)"
+                    } else if (compact) {
                         "${active.t} · ₹${fmtIn(active.c)}"
                     } else {
                         "${active.t} · O ${fmtIn(active.o)} H ${fmtIn(active.h)} L ${fmtIn(active.l)} C ${fmtIn(active.c)} (${if (barPct >= 0) "+" else ""}${String.format("%.1f", barPct)}%)"
