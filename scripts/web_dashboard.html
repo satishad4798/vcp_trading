@@ -804,6 +804,11 @@
         candleSeries.setData(candlePts);
         volSeries.setData(volPts);
 
+        const buyVal = Number(extra.buyPrice || 0);
+        if (buyVal > 0) {
+          candleSeries.createPriceLine({ price: buyVal, color: '#5ea1ff', lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: 'Buy' });
+        }
+
         if ((data.contractions || []).length) {
           const markers = [];
           const cCols = ['#5ea1ff', '#fab219', '#00c087', '#ce93d8'];
@@ -857,6 +862,12 @@
         const curY = yOf(candles[candles.length - 1].c);
         ctx.save(); ctx.setLineDash([4, 4]); ctx.strokeStyle = 'rgba(0, 192, 135, 0.28)'; ctx.lineWidth = 1;
         ctx.beginPath(); ctx.moveTo(padL, curY); ctx.lineTo(W - padR, curY); ctx.stroke(); ctx.restore();
+        const buyVal = Number(extra.buyPrice || 0);
+        if (buyVal > 0 && buyVal >= minP && buyVal <= maxP) {
+          const buyY = yOf(buyVal);
+          ctx.save(); ctx.setLineDash([5, 4]); ctx.strokeStyle = '#5ea1ff'; ctx.lineWidth = 1.2;
+          ctx.beginPath(); ctx.moveTo(padL, buyY); ctx.lineTo(W - padR, buyY); ctx.stroke(); ctx.restore();
+        }
         candles.forEach((c, i) => {
           const x = xOf(i), up = c.c >= c.o, col = up ? '#00c087' : '#eb5757';
           ctx.strokeStyle = col; ctx.beginPath(); ctx.moveTo(x, yOf(c.h)); ctx.lineTo(x, yOf(c.l)); ctx.stroke();
@@ -1014,20 +1025,20 @@
       }
     }
 
-    function openChartModal(sym, chartPath = '', pivot = 0, stop = 0, ltp = 0, mode = '6mo') {
+    function openChartModal(sym, chartPath = '', pivot = 0, stop = 0, ltp = 0, mode = '6mo', buyPrice = 0) {
       const backdrop = document.getElementById('modal-backdrop');
       const title = document.getElementById('modal-title');
       const actions = document.getElementById('modal-actions');
       const body = document.getElementById('modal-body');
 
-      title.innerHTML = `${esc(sym)} <span class="muted" style="margin-left:8px;">LTP ₹${fmtNum(ltp)} • Pivot ₹${fmtNum(pivot)} • Stop ₹${fmtNum(stop, 1)}</span>`;
+      title.innerHTML = `${esc(sym)} <span class="muted" style="margin-left:8px;">LTP ₹${fmtNum(ltp)} • ${buyPrice > 0 ? `Buy ₹${fmtNum(buyPrice)}` : `Pivot ₹${fmtNum(pivot)}`} • Stop ₹${fmtNum(stop, 1)}</span>`;
       actions.innerHTML = `
-        <button onclick="openChartModal('${esc(sym)}','${esc(chartPath)}',${pivot},${stop},${ltp},'6mo')">📐 6M VCP</button>
-        <button onclick="openChartModal('${esc(sym)}','${esc(chartPath)}',${pivot},${stop},${ltp},'1y')">1Y</button>
-        <button onclick="openChartModal('${esc(sym)}','${esc(chartPath)}',${pivot},${stop},${ltp},'max')">All</button>
-        <button onclick="openChartModal('${esc(sym)}','${esc(chartPath)}',${pivot},${stop},${ltp},'1d')">⚡ 1D</button>
-        <button onclick="openChartModal('${esc(sym)}','${esc(chartPath)}',${pivot},${stop},${ltp},'5d')">5D</button>
-        ${chartPath ? `<button onclick="openChartModal('${esc(sym)}','${esc(chartPath)}',${pivot},${stop},${ltp},'dossier')">🖼 Dossier</button>` : ''}
+        <button onclick="openChartModal('${esc(sym)}','${esc(chartPath)}',${pivot},${stop},${ltp},'6mo',${buyPrice})">📐 6M VCP</button>
+        <button onclick="openChartModal('${esc(sym)}','${esc(chartPath)}',${pivot},${stop},${ltp},'1y',${buyPrice})">1Y</button>
+        <button onclick="openChartModal('${esc(sym)}','${esc(chartPath)}',${pivot},${stop},${ltp},'max',${buyPrice})">All</button>
+        <button onclick="openChartModal('${esc(sym)}','${esc(chartPath)}',${pivot},${stop},${ltp},'1d',${buyPrice})">⚡ 1D</button>
+        <button onclick="openChartModal('${esc(sym)}','${esc(chartPath)}',${pivot},${stop},${ltp},'5d',${buyPrice})">5D</button>
+        ${chartPath ? `<button onclick="openChartModal('${esc(sym)}','${esc(chartPath)}',${pivot},${stop},${ltp},'dossier',${buyPrice})">🖼 Dossier</button>` : ''}
         <button onclick="openTvExternal('${esc(sym)}')">TradingView ↗</button>
         <button onclick="closeModal()">✕</button>
       `;
@@ -1048,7 +1059,7 @@
             document.getElementById('vcp-modal-chart-host'),
             document.getElementById('vcp-chart-hud'),
             d,
-            { pivot, stop }
+            { pivot, stop, buyPrice }
           );
         });
       }
@@ -2018,7 +2029,7 @@
                 <div style="display:flex;align-items:center;gap:8px;">
                   ${h.is_favorite ? `<span style="color:var(--amber);font-size:14px;">★</span>` : ''}
                   <span class="sym">${esc(h.symbol)}</span>
-                  <button onclick="openChartModal('${esc(h.symbol)}','',${h.avg},${h.stop || 0},${h.ltp},'tv')">📊</button>
+                  <button onclick="openChartModal('${esc(h.symbol)}','',0,${h.stop || 0},${h.ltp},'6mo',${h.avg || 0})">📊</button>
                   <button onclick="openTvExternal('${esc(h.symbol)}')">TV ↗</button>
                 </div>
                 <span style="font-weight:700;" class="${cls(h.pnl)}">${maskAmt(h.pnl, sign(h.pnl))}</span>
@@ -2275,7 +2286,8 @@
           symbol: h.symbol,
           action: h.ai_effective_action || h.ai_action || 'HOLDING',
           close: h.ltp || 0,
-          pivot: h.avg_price || 0,
+          buy_price: h.avg || 0,
+          pivot: h.avg || 0,
           stop: h.stop || 0,
           stop_pct: h.stop && h.ltp ? Math.abs((h.ltp - h.stop) / h.ltp * 100) : 0,
           vcp_score: h.vcp_score || 0,
@@ -2312,7 +2324,7 @@
                 ${s.is_favorite ? '<span style="color:var(--amber);">★</span>' : ''}
                 <span class="sym" style="font-size:14px;">${esc(sym)}</span>
                 <span class="pill ${actPill}">${esc(act)}</span>
-                <span class="muted">LTP ₹${fmtNum(s.close)} · P ₹${fmtNum(s.pivot)} · SL ₹${fmtNum(s.stop, 1)}</span>
+                <span class="muted">LTP ₹${fmtNum(s.close)} · ${s.buy_price > 0 ? `Buy ₹${fmtNum(s.buy_price)}` : `P ₹${fmtNum(s.pivot)}`} · SL ₹${fmtNum(s.stop, 1)}</span>
                 ${s.vcp_score ? `<span class="muted">· VCP ${s.vcp_score}/5 · RS ${Math.round(s.rs || 0)}</span>` : ''}
               </div>
               <div style="display:flex;gap:5px;align-items:center;">
@@ -2322,7 +2334,7 @@
               </div>
             </div>
             <div class="wall-hud" id="wall-hud-${idx}">Queued ${esc(sym)} (${STATE.chartsRange})...</div>
-            <div class="${hostCls} wall-chart-host" data-sym="${esc(sym)}" data-idx="${idx}" data-pivot="${Number(s.pivot || 0)}" data-stop="${Number(s.stop || 0)}"></div>
+            <div class="${hostCls} wall-chart-host" data-sym="${esc(sym)}" data-idx="${idx}" data-pivot="${Number(s.pivot || 0)}" data-stop="${Number(s.stop || 0)}" data-buy="${Number(s.buy_price || 0)}"></div>
           </div>`;
       }).join('');
 
@@ -2362,11 +2374,12 @@
         const idx = el.dataset.idx;
         const pivot = Number(el.dataset.pivot || 0);
         const stop = Number(el.dataset.stop || 0);
+        const buyPrice = Number(el.dataset.buy || 0);
         const hudEl = document.getElementById(`wall-hud-${idx}`);
         if (hudEl) hudEl.textContent = `Loading ${sym} (${STATE.chartsRange})...`;
         fetchChartDataQueued(sym, STATE.chartsRange).then(d => {
           if (!document.body.contains(el)) return;
-          mountInteractiveVcpChart(el, hudEl, d, { pivot, stop, lockWheel: true });
+          mountInteractiveVcpChart(el, hudEl, d, { pivot, stop, buyPrice, lockWheel: true });
         });
       };
       if (typeof IntersectionObserver !== 'undefined') {
@@ -2447,7 +2460,7 @@
             ${s.is_favorite ? '<span style="color:var(--amber);font-size:15px;">★</span>' : ''}
             <span class="sym" style="font-size:17px;">${esc(sym)}</span>
             <span class="pill ${actPill}">${esc(act)}</span>
-            <span class="muted" style="font-size:12px;">#${showRank} · LTP ₹${fmtNum(s.close)} · P ₹${fmtNum(s.pivot)} · SL ₹${fmtNum(s.stop, 1)}${s.vcp_score ? ` · VCP ${s.vcp_score}/5 · RS ${Math.round(s.rs || 0)}` : ''}</span>
+            <span class="muted" style="font-size:12px;">#${showRank} · LTP ₹${fmtNum(s.close)} · ${s.buy_price > 0 ? `Buy ₹${fmtNum(s.buy_price)}` : `P ₹${fmtNum(s.pivot)}`} · SL ₹${fmtNum(s.stop, 1)}${s.vcp_score ? ` · VCP ${s.vcp_score}/5 · RS ${Math.round(s.rs || 0)}` : ''}</span>
           </div>
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
             <div class="chip ${STATE.chartsRange === '6mo' ? 'active' : ''}" onclick="STATE.chartsRange='6mo';renderFocusOverlay()">6M VCP</div>
@@ -2499,7 +2512,7 @@
           document.getElementById('focus-chart-host'),
           document.getElementById('focus-chart-hud'),
           d,
-          { pivot: Number(s.pivot || 0), stop: Number(s.stop || 0), lockWheel: true }
+          { pivot: Number(s.pivot || 0), stop: Number(s.stop || 0), buyPrice: Number(s.buy_price || 0), lockWheel: true }
         );
       });
       // Prefetch adjacent symbols silently for instant left/right swipe
