@@ -350,22 +350,6 @@ fun MainAppScaffold(
                             )
                         }
 
-                        IconButton(
-                            onClick = {
-                                chartsHubInitialSource = "PORTFOLIO"
-                                chartsHubStartFocus = false
-                                showChartsHub = true
-                            },
-                            modifier = Modifier.size(36.dp)
-                        ) {
-                            Icon(
-                                Icons.Filled.CandlestickChart,
-                                contentDescription = "Charts Wall",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(21.dp)
-                            )
-                        }
-
                         val unreadNotifs = statusJson?.optInt("unread_notifications", 0) ?: 0
                         IconButton(
                             onClick = { showNotificationsSheet = true },
@@ -411,37 +395,47 @@ fun MainAppScaffold(
         bottomBar = {
             NavigationBar {
                 NavigationBarItem(
-                    selected = selectedTab == 0,
+                    selected = !showChartsHub && selectedTab == 0,
                     onClick = { selectedTab = 0 },
                     icon = { Icon(Icons.Filled.AutoAwesome, contentDescription = "Plan") },
-                    label = { Text("Plan", maxLines = 1, softWrap = false, fontSize = 11.sp) }
+                    label = { Text("Plan", maxLines = 1, softWrap = false, fontSize = 10.sp) }
                 )
                 NavigationBarItem(
-                    selected = selectedTab == 1,
+                    selected = !showChartsHub && selectedTab == 1,
                     onClick = { selectedTab = 1 },
                     icon = { Icon(Icons.Filled.AccountBalanceWallet, contentDescription = "Portfolio") },
-                    label = { Text("Portfolio", maxLines = 1, softWrap = false, fontSize = 11.sp) },
+                    label = { Text("Portfolio", maxLines = 1, softWrap = false, fontSize = 10.sp) },
                     modifier = Modifier.onGloballyPositioned { tourTargets["nav_portfolio"] = it.boundsInRoot() }
                 )
                 NavigationBarItem(
-                    selected = selectedTab == 2,
+                    selected = !showChartsHub && selectedTab == 2,
                     onClick = { selectedTab = 2 },
                     icon = { Icon(Icons.Filled.Bookmark, contentDescription = "Shadow") },
-                    label = { Text("Shadow", maxLines = 1, softWrap = false, fontSize = 11.sp) },
+                    label = { Text("Shadow", maxLines = 1, softWrap = false, fontSize = 10.sp) },
                     modifier = Modifier.onGloballyPositioned { tourTargets["nav_shadow"] = it.boundsInRoot() }
                 )
                 NavigationBarItem(
-                    selected = selectedTab == 3,
+                    selected = !showChartsHub && selectedTab == 3,
                     onClick = { selectedTab = 3 },
                     icon = { Icon(Icons.Filled.Visibility, contentDescription = "Watch") },
-                    label = { Text("Watch", maxLines = 1, softWrap = false, fontSize = 11.sp) },
+                    label = { Text("Watch", maxLines = 1, softWrap = false, fontSize = 10.sp) },
                     modifier = Modifier.onGloballyPositioned { tourTargets["nav_watch"] = it.boundsInRoot() }
                 )
                 NavigationBarItem(
-                    selected = selectedTab == 4,
+                    selected = showChartsHub,
+                    onClick = {
+                        chartsHubInitialSource = "PORTFOLIO"
+                        chartsHubStartFocus = false
+                        showChartsHub = true
+                    },
+                    icon = { Icon(Icons.Filled.CandlestickChart, contentDescription = "Charts") },
+                    label = { Text("Charts", maxLines = 1, softWrap = false, fontSize = 10.sp) }
+                )
+                NavigationBarItem(
+                    selected = !showChartsHub && selectedTab == 4,
                     onClick = { selectedTab = 4 },
                     icon = { Icon(Icons.Filled.ReceiptLong, contentDescription = "Orders") },
-                    label = { Text("Orders", maxLines = 1, softWrap = false, fontSize = 11.sp) },
+                    label = { Text("Orders", maxLines = 1, softWrap = false, fontSize = 10.sp) },
                     modifier = Modifier.onGloballyPositioned { tourTargets["nav_orders"] = it.boundsInRoot() }
                 )
             }

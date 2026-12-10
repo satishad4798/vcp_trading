@@ -155,3 +155,25 @@ fun configureTradingViewWebView(web: WebView) {
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
     }
 }
+
+tailrec fun Context.findActivity(): android.app.Activity? = when (this) {
+    is android.app.Activity -> this
+    is android.content.ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+@androidx.compose.runtime.Composable
+fun ChartOrientationEffect(forceLandscape: Boolean) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    androidx.compose.runtime.DisposableEffect(forceLandscape) {
+        val activity = context.findActivity()
+        activity?.requestedOrientation = if (forceLandscape) {
+            android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        } else {
+            android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+        onDispose {
+            activity?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+    }
+}

@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -61,6 +62,9 @@ fun InteractiveChartDialog(
     var isLoading by remember(symbol) { mutableStateOf(true) }
     var loadError by remember(symbol) { mutableStateOf<String?>(null) }
     var webViewRef by remember(symbol) { mutableStateOf<WebView?>(null) }
+    var forceLandscape by remember { mutableStateOf(true) }
+
+    com.vcp.trading.ui.ChartOrientationEffect(forceLandscape)
 
     val hasDossier = remember(chartPath) {
         chartPath.isNotBlank() && File(chartPath).exists()
@@ -153,6 +157,17 @@ fun InteractiveChartDialog(
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = { forceLandscape = !forceLandscape },
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(
+                                Icons.Filled.ScreenRotation,
+                                contentDescription = if (forceLandscape) "Portrait" else "Landscape",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(4.dp))
                         OutlinedButton(
                             onClick = {
                                 com.vcp.trading.ui.openTradingViewExternal(context, symbol)

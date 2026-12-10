@@ -1,16 +1,13 @@
 package com.vcp.trading.ui.screens
 
 import android.content.Context
+import android.content.res.Configuration
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -23,7 +20,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Fullscreen
-import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.ViewAgenda
@@ -32,6 +29,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -42,12 +40,11 @@ import androidx.compose.ui.window.DialogProperties
 import com.chaquo.python.Python
 import com.vcp.trading.VcpApp
 import com.vcp.trading.sync.DriveSyncManager
-import com.vcp.trading.ui.components.VcpChartPayload
+import com.vcp.trading.ui.ChartOrientationEffect
 import com.vcp.trading.ui.components.VcpChartRepository
 import com.vcp.trading.ui.components.VcpComposeChart
 import com.vcp.trading.ui.fmtIn
 import com.vcp.trading.ui.openTradingViewExternal
-import com.vcp.trading.ui.theme.LocalIsDarkTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -133,15 +130,18 @@ fun ChartsHubDialog(
     val context = LocalContext.current
     val dataDir = remember { VcpApp.getDataDir(context) }
     val scope = rememberCoroutineScope()
-    val isDark = LocalIsDarkTheme.current
     val privacyMode = remember {
         context.getSharedPreferences("vcp_prefs", Context.MODE_PRIVATE).getBoolean("portfolio_privacy_mode", false)
     }
 
     var sourceKey by remember { mutableStateOf(initialSource) } // PORTFOLIO | ACTIONABLE | WATCHLIST | FAV
-    var layoutMode by remember { mutableIntStateOf(if (startInFocus) 2 else 0) } // 0=1-Per-Row, 1=2x2 Grid, 2=Focus Carousel
+    var layoutMode by remember { mutableIntStateOf(if (startInFocus) 1 else 0) } // 0=1-Row (default), 1=Focus Carousel (NO 2x2 on mobile)
     var rangeKey by remember { mutableStateOf("6mo") } // 6mo | 1y | max | 1d | 5d
     var focusStartIndex by remember { mutableIntStateOf(0) }
+    var forceLandscape by remember { mutableStateOf(true) }
+
+    ChartOrientationEffect(forceLandscape)
+    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     val portfolioList = remember(statusJson) { buildChartSourceList(statusJson, "PORTFOLIO") }
     val actionableList = remember(statusJson) { buildChartSourceList(statusJson, "ACTIONABLE") }
@@ -189,21 +189,23 @@ fun ChartsHubDialog(
 
     Dialog(
         onDismissRequest = {
-            if (layoutMode == 2 && !startInFocus) layoutMode = 0 else onDismiss()
+            if (layoutMode == 1 && !startInFocus) layoutMode = 0 else onDismiss()
         },
         properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)
     ) {
         BackHandler {
-            if (layoutMode == 2 && !startInFocus) layoutMode = 0 else onDismiss()
+            if (layoutMode == 1 && !startInFocus) layoutMode = 0 else onDismiss()
         }
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            if (layoutMode == 2) {
+            if (layoutMode == 1) {
                 // FULL-SCREEN FOCUS CAROUSEL (HorizontalPager swipe left/right)
                 FocusChartCarousel(
                     items = currentItems,
                     initialPage = focusStartIndex.coerceIn(0, maxOf(0, currentItems.lastIndex)),
                     sourceKey = sourceKey,
                     rangeKey = rangeKey,
+                    forceLandscape = forceLandscape,
+                    isLandscape = isLandscape,
                     privacyMode = privacyMode,
                     dataDirPath = dataDir.absolutePath,
                     portfolioCount = portfolioList.size,
@@ -212,45 +214,52 @@ fun ChartsHubDialog(
                     favCount = favList.size,
                     onSourceChange = { sourceKey = it; focusStartIndex = 0 },
                     onRangeChange = { rangeKey = it },
+                    onToggleOrientation = { forceLandscape = !forceLandscape },
                     onToggleFav = { toggleFav(it) },
                     onExitToWall = { layoutMode = 0 },
                     onClose = onDismiss
                 )
             } else {
-                // SCROLLABLE WALL: 1-PER-ROW (default) OR 2x2 GRID
+                // SCROLLABLE 1-PER-ROW WALL (default, no 2x2 on mobile)
                 Column(modifier = Modifier.fillMaxSize()) {
-                    // Top bar
                     Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
-                        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = if (isLandscape) 4.dp else 8.dp)
+                        ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp)) {
+                                    IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
                                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                                     }
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text("📊 Charts", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                                    Text("📊 Charts", fontWeight = FontWeight.Bold, fontSize = if (isLandscape) 15.sp else 17.sp)
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    OutlinedButton(
+                                        onClick = { forceLandscape = !forceLandscape },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                        modifier = Modifier.height(30.dp)
+                                    ) {
+                                        Icon(Icons.Filled.ScreenRotation, contentDescription = null, modifier = Modifier.size(14.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(if (forceLandscape) "Portrait" else "Landscape", fontSize = 11.sp)
+                                    }
                                     FilterChip(
-                                        selected = layoutMode == 0,
+                                        selected = true,
                                         onClick = { layoutMode = 0 },
                                         leadingIcon = { Icon(Icons.Filled.ViewAgenda, contentDescription = null, modifier = Modifier.size(14.dp)) },
                                         label = { Text("1-Row", fontSize = 11.sp) }
                                     )
-                                    FilterChip(
-                                        selected = layoutMode == 1,
-                                        onClick = { layoutMode = 1 },
-                                        leadingIcon = { Icon(Icons.Filled.GridView, contentDescription = null, modifier = Modifier.size(14.dp)) },
-                                        label = { Text("2×2", fontSize = 11.sp) }
-                                    )
                                     FilledTonalButton(
-                                        onClick = { focusStartIndex = 0; layoutMode = 2 },
+                                        onClick = { focusStartIndex = 0; layoutMode = 1 },
                                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                                        modifier = Modifier.height(32.dp)
+                                        modifier = Modifier.height(30.dp)
                                     ) {
                                         Icon(Icons.Filled.Fullscreen, contentDescription = null, modifier = Modifier.size(15.dp))
                                         Spacer(modifier = Modifier.width(3.dp))
@@ -259,27 +268,20 @@ fun ChartsHubDialog(
                                 }
                             }
 
-                            Spacer(modifier = Modifier.height(4.dp))
-                            // Source Row (Portfolio default)
                             Row(
                                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 FilterChip(selected = sourceKey == "PORTFOLIO", onClick = { sourceKey = "PORTFOLIO" }, label = { Text("Portfolio (${portfolioList.size})", fontSize = 11.sp) })
-                                FilterChip(selected = sourceKey == "ACTIONABLE", onClick = { sourceKey = "ACTIONABLE" }, label = { Text("Actionable (${actionableList.size})", fontSize = 11.sp) })
-                                FilterChip(selected = sourceKey == "WATCHLIST", onClick = { sourceKey = "WATCHLIST" }, label = { Text("Watchlist (${watchlistList.size})", fontSize = 11.sp) })
-                                FilterChip(selected = sourceKey == "FAV", onClick = { sourceKey = "FAV" }, label = { Text("★ Fav (${favList.size})", fontSize = 11.sp) })
-                            }
-
-                            // Range Row
-                            Row(
-                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                FilterChip(selected = rangeKey == "6mo", onClick = { rangeKey = "6mo" }, label = { Text("📐 6M VCP", fontSize = 11.sp) })
+                                FilterChip(selected = sourceKey == "ACTIONABLE", onClick = { sourceKey = "ACTIONABLE" }, label = { Text("Plan (${actionableList.size})", fontSize = 11.sp) })
+                                FilterChip(selected = sourceKey == "WATCHLIST", onClick = { sourceKey = "WATCHLIST" }, label = { Text("Watch (${watchlistList.size})", fontSize = 11.sp) })
+                                FilterChip(selected = sourceKey == "FAV", onClick = { sourceKey = "FAV" }, label = { Text("★ (${favList.size})", fontSize = 11.sp) })
+                                Spacer(modifier = Modifier.width(4.dp))
+                                FilterChip(selected = rangeKey == "6mo", onClick = { rangeKey = "6mo" }, label = { Text("6M", fontSize = 11.sp) })
                                 FilterChip(selected = rangeKey == "1y", onClick = { rangeKey = "1y" }, label = { Text("1Y", fontSize = 11.sp) })
                                 FilterChip(selected = rangeKey == "max", onClick = { rangeKey = "max" }, label = { Text("All", fontSize = 11.sp) })
-                                FilterChip(selected = rangeKey == "1d", onClick = { rangeKey = "1d" }, label = { Text("⚡ 1D", fontSize = 11.sp) })
+                                FilterChip(selected = rangeKey == "1d", onClick = { rangeKey = "1d" }, label = { Text("1D", fontSize = 11.sp) })
                                 FilterChip(selected = rangeKey == "5d", onClick = { rangeKey = "5d" }, label = { Text("5D", fontSize = 11.sp) })
                             }
                         }
@@ -289,11 +291,12 @@ fun ChartsHubDialog(
                         Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                             Text("No stocks in $sourceKey.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                    } else if (layoutMode == 0) {
+                    } else {
+                        val rowHeight = if (isLandscape) 230.dp else 265.dp
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             itemsIndexed(currentItems, key = { _, it -> "w1_${sourceKey}_${it.symbol}" }) { idx, item ->
                                 ChartWallCard(
@@ -301,32 +304,8 @@ fun ChartsHubDialog(
                                     rangeKey = rangeKey,
                                     dataDirPath = dataDir.absolutePath,
                                     privacyMode = privacyMode,
-                                    isDark = isDark,
-                                    compact = false,
-                                    chartHeight = 250.dp,
-                                    onOpenFocus = { focusStartIndex = idx; layoutMode = 2 },
-                                    onOpenTv = { openTradingViewExternal(context, item.symbol) }
-                                )
-                            }
-                        }
-                    } else {
-                        LazyVerticalGrid(
-                            columns = GridCells.Fixed(2),
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            itemsIndexed(currentItems, key = { _, it -> "w4_${sourceKey}_${it.symbol}" }) { idx, item ->
-                                ChartWallCard(
-                                    item = item,
-                                    rangeKey = rangeKey,
-                                    dataDirPath = dataDir.absolutePath,
-                                    privacyMode = privacyMode,
-                                    isDark = isDark,
-                                    compact = true,
-                                    chartHeight = 165.dp,
-                                    onOpenFocus = { focusStartIndex = idx; layoutMode = 2 },
+                                    chartHeight = rowHeight,
+                                    onOpenFocus = { focusStartIndex = idx; layoutMode = 1 },
                                     onOpenTv = { openTradingViewExternal(context, item.symbol) }
                                 )
                             }
@@ -344,8 +323,6 @@ private fun ChartWallCard(
     rangeKey: String,
     dataDirPath: String,
     privacyMode: Boolean,
-    isDark: Boolean,
-    compact: Boolean,
     chartHeight: androidx.compose.ui.unit.Dp,
     onOpenFocus: () -> Unit,
     onOpenTv: () -> Unit
@@ -368,14 +345,14 @@ private fun ChartWallCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = if (compact) 8.dp else 10.dp, vertical = 6.dp),
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
                     modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     if (item.isFavorite) {
                         Text("★", fontSize = 12.sp, color = Color(0xFFFAB219))
@@ -383,18 +360,18 @@ private fun ChartWallCard(
                     Text(
                         item.symbol,
                         fontWeight = FontWeight.Bold,
-                        fontSize = if (compact) 12.sp else 14.sp,
+                        fontSize = 14.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (!compact && item.buyPrice > 0.0) {
+                    if (item.buyPrice > 0.0) {
                         Text(
                             "Bought ₹${fmtIn(item.buyPrice, 0)}",
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1
                         )
-                    } else if (!compact && item.vcpScore > 0) {
+                    } else if (item.vcpScore > 0) {
                         Text(
                             "VCP ${item.vcpScore}/5 · RS ${item.rs.toInt()}",
                             fontSize = 11.sp,
@@ -404,11 +381,11 @@ private fun ChartWallCard(
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    IconButton(onClick = onOpenFocus, modifier = Modifier.size(if (compact) 24.dp else 28.dp)) {
-                        Icon(Icons.Filled.Fullscreen, contentDescription = "Focus", modifier = Modifier.size(if (compact) 15.dp else 17.dp))
+                    IconButton(onClick = onOpenFocus, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Filled.Fullscreen, contentDescription = "Focus", modifier = Modifier.size(17.dp))
                     }
-                    IconButton(onClick = onOpenTv, modifier = Modifier.size(if (compact) 24.dp else 28.dp)) {
-                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "TradingView", modifier = Modifier.size(if (compact) 13.dp else 15.dp))
+                    IconButton(onClick = onOpenTv, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "TradingView", modifier = Modifier.size(15.dp))
                     }
                 }
             }
@@ -420,8 +397,8 @@ private fun ChartWallCard(
                 pnlAmount = item.pnlAmount,
                 pnlPct = item.pnlPct,
                 privacyMode = privacyMode,
-                compact = compact,
-                enableHorizontalScrub = !compact,
+                compact = false,
+                enableHorizontalScrub = true,
                 showHud = true
             )
         }
@@ -434,6 +411,8 @@ private fun FocusChartCarousel(
     initialPage: Int,
     sourceKey: String,
     rangeKey: String,
+    forceLandscape: Boolean,
+    isLandscape: Boolean,
     privacyMode: Boolean,
     dataDirPath: String,
     portfolioCount: Int,
@@ -442,6 +421,7 @@ private fun FocusChartCarousel(
     favCount: Int,
     onSourceChange: (String) -> Unit,
     onRangeChange: (String) -> Unit,
+    onToggleOrientation: () -> Unit,
     onToggleFav: (ChartStockItem) -> Unit,
     onExitToWall: () -> Unit,
     onClose: () -> Unit
@@ -458,7 +438,6 @@ private fun FocusChartCarousel(
 
     val curItem = items.getOrNull(pagerState.currentPage)
 
-    // Silent neighbor prefetch for lag-free swiping
     LaunchedEffect(pagerState.currentPage, sourceKey, rangeKey, items.size) {
         if (items.size > 1) {
             val nextIdx = (pagerState.currentPage + 1) % items.size
@@ -469,17 +448,20 @@ private fun FocusChartCarousel(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Minimal Top Control Bar
         Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
-            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = if (isLandscape) 3.dp else 6.dp)
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        IconButton(onClick = onExitToWall, modifier = Modifier.size(32.dp)) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to List", modifier = Modifier.size(19.dp))
+                        IconButton(onClick = onExitToWall, modifier = Modifier.size(30.dp)) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to List", modifier = Modifier.size(18.dp))
                         }
                         if (curItem != null) {
                             Text(
@@ -491,19 +473,19 @@ private fun FocusChartCarousel(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 curItem.symbol,
-                                fontSize = 16.sp,
+                                fontSize = 15.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false)
                             )
                             Spacer(modifier = Modifier.width(4.dp))
-                            IconButton(onClick = { onToggleFav(curItem) }, modifier = Modifier.size(28.dp)) {
+                            IconButton(onClick = { onToggleFav(curItem) }, modifier = Modifier.size(26.dp)) {
                                 Icon(
                                     if (curItem.isFavorite) Icons.Filled.Star else Icons.Filled.StarBorder,
                                     contentDescription = "Favourite",
                                     tint = if (curItem.isFavorite) Color(0xFFFAB219) else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(17.dp)
                                 )
                             }
                         } else {
@@ -512,33 +494,40 @@ private fun FocusChartCarousel(
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        IconButton(onClick = onToggleOrientation, modifier = Modifier.size(28.dp)) {
+                            Icon(
+                                Icons.Filled.ScreenRotation,
+                                contentDescription = if (forceLandscape) "Switch to Portrait" else "Switch to Landscape",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
                         if (items.size > 1) {
                             IconButton(
                                 onClick = {
                                     scope.launch { pagerState.animateScrollToPage((pagerState.currentPage - 1 + items.size) % items.size) }
                                 },
-                                modifier = Modifier.size(30.dp)
+                                modifier = Modifier.size(28.dp)
                             ) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Prev") }
                             IconButton(
                                 onClick = {
                                     scope.launch { pagerState.animateScrollToPage((pagerState.currentPage + 1) % items.size) }
                                 },
-                                modifier = Modifier.size(30.dp)
+                                modifier = Modifier.size(28.dp)
                             ) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Next") }
                         }
                         curItem?.let { ci ->
                             IconButton(
                                 onClick = { openTradingViewExternal(context, ci.symbol) },
-                                modifier = Modifier.size(30.dp)
-                            ) { Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "TradingView", modifier = Modifier.size(17.dp)) }
+                                modifier = Modifier.size(28.dp)
+                            ) { Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "TradingView", modifier = Modifier.size(16.dp)) }
                         }
-                        IconButton(onClick = onClose, modifier = Modifier.size(30.dp)) {
-                            Icon(Icons.Filled.Close, contentDescription = "Close", modifier = Modifier.size(18.dp))
+                        IconButton(onClick = onClose, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.Filled.Close, contentDescription = "Close", modifier = Modifier.size(17.dp))
                         }
                     }
                 }
 
-                // Compact Source + Range Chip Strip
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -588,7 +577,7 @@ private fun FocusChartCarousel(
                     pnlPct = item.pnlPct,
                     privacyMode = privacyMode,
                     compact = false,
-                    enableHorizontalScrub = false, // keeps HorizontalPager swipe crisp & zero gesture conflict
+                    enableHorizontalScrub = false,
                     showHud = true
                 )
             }
