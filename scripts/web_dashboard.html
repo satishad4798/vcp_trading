@@ -1266,13 +1266,14 @@
             ${mode === 'actionable' ? '' : `<span style="font-weight:700;font-size:15px;">Watchlist (${signals.length})</span>`}
             <button onclick="openSingleStockModal()">🔍 Check Stock</button>
           </div>
+          ${!(mode === 'actionable' && STATE.planSubTab === 'FAV') ? `
           <div class="chip-row">
             <div class="chip ${STATE.tpSort === 'RANK' ? 'active' : ''}" onclick="STATE.tpSort='RANK';render()">🔥 Top Ranked</div>
             <div class="chip ${STATE.tpSort === 'AI' ? 'active' : ''}" onclick="STATE.tpSort='AI';render()">✨ AI Grade</div>
             <div class="chip ${STATE.tpSort === 'VCP' ? 'active' : ''}" onclick="STATE.tpSort='VCP';render()">VCP (5→1)</div>
             <div class="chip ${STATE.tpSort === 'RS' ? 'active' : ''}" onclick="STATE.tpSort='RS';render()">RS Rating</div>
             <div class="chip ${STATE.tpSort === 'STOP' ? 'active' : ''}" onclick="STATE.tpSort='STOP';render()">Tightest Stop</div>
-          </div>
+          </div>` : ''}
         </div>
         ${aiBriefBanner}
         ${swapBanner}

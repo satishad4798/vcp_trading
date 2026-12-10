@@ -316,101 +316,105 @@ fun TradePlanScreen(
                             Text("Stock", fontSize = 11.5.sp)
                         }
                     }
-                    item {
-                        FilledTonalButton(
-                            onClick = { bridge.runToday() },
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                            modifier = Modifier
-                                .height(32.dp)
-                                .onGloballyPositioned { coords ->
-                                    if (mode == "actionable") {
-                                        onRegisterTourTarget("scan", coords.boundsInRoot())
+                    if (!(mode == "actionable" && planSubTab == "FAV")) {
+                        item {
+                            FilledTonalButton(
+                                onClick = { bridge.runToday() },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                modifier = Modifier
+                                    .height(32.dp)
+                                    .onGloballyPositioned { coords ->
+                                        if (mode == "actionable") {
+                                            onRegisterTourTarget("scan", coords.boundsInRoot())
+                                        }
                                     }
-                                }
-                        ) {
-                            Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(14.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Scan", fontSize = 11.5.sp)
+                            ) {
+                                Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Scan", fontSize = 11.5.sp)
+                            }
                         }
-                    }
-                    item {
-                        OutlinedButton(
-                            onClick = { bridge.aiReview() },
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                            modifier = Modifier
-                                .height(32.dp)
-                                .onGloballyPositioned { coords ->
-                                    if (mode == "actionable") {
-                                        onRegisterTourTarget("gemini_ai", coords.boundsInRoot())
+                        item {
+                            OutlinedButton(
+                                onClick = { bridge.aiReview() },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                modifier = Modifier
+                                    .height(32.dp)
+                                    .onGloballyPositioned { coords ->
+                                        if (mode == "actionable") {
+                                            onRegisterTourTarget("gemini_ai", coords.boundsInRoot())
+                                        }
                                     }
-                                }
-                        ) {
-                            Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(13.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Gemini AI", fontSize = 11.5.sp)
+                            ) {
+                                Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(13.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Gemini AI", fontSize = 11.5.sp)
+                            }
                         }
-                    }
-                    item {
-                        OutlinedButton(
-                            onClick = { bridge.exportPromptAndShare() },
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                            modifier = Modifier
-                                .height(32.dp)
-                                .onGloballyPositioned { coords ->
-                                    if (mode == "actionable") {
-                                        onRegisterTourTarget("claude_ai", coords.boundsInRoot())
+                        item {
+                            OutlinedButton(
+                                onClick = { bridge.exportPromptAndShare() },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                modifier = Modifier
+                                    .height(32.dp)
+                                    .onGloballyPositioned { coords ->
+                                        if (mode == "actionable") {
+                                            onRegisterTourTarget("claude_ai", coords.boundsInRoot())
+                                        }
                                     }
-                                }
-                        ) {
-                            Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(13.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Claude", fontSize = 11.5.sp)
+                            ) {
+                                Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(13.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Claude", fontSize = 11.5.sp)
+                            }
                         }
                     }
                 }
 
-                // Smart Sorting Filter Chips (Strongest to Weakest)
-                LazyRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    item {
-                        FilterChip(
-                            selected = selectedSort == "RANK",
-                            onClick = { selectedSort = "RANK" },
-                            label = { Text("🔥 Top Ranked", fontSize = 12.sp) },
-                            leadingIcon = if (selectedSort == "RANK") {
-                                { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(14.dp)) }
-                            } else null
-                        )
-                    }
-                    item {
-                        FilterChip(
-                            selected = selectedSort == "AI",
-                            onClick = { selectedSort = "AI" },
-                            label = { Text("✨ AI Grade", fontSize = 12.sp) }
-                        )
-                    }
-                    item {
-                        FilterChip(
-                            selected = selectedSort == "VCP",
-                            onClick = { selectedSort = "VCP" },
-                            label = { Text("VCP (5 ➔ 1)", fontSize = 12.sp) }
-                        )
-                    }
-                    item {
-                        FilterChip(
-                            selected = selectedSort == "RS",
-                            onClick = { selectedSort = "RS" },
-                            label = { Text("RS Rating (High ➔ Low)", fontSize = 12.sp) }
-                        )
-                    }
-                    item {
-                        FilterChip(
-                            selected = selectedSort == "STOP",
-                            onClick = { selectedSort = "STOP" },
-                            label = { Text("Tightest Stop %", fontSize = 12.sp) }
-                        )
+                // Smart Sorting Filter Chips (Strongest to Weakest) — hidden in Favourites
+                if (!(mode == "actionable" && planSubTab == "FAV")) {
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        item {
+                            FilterChip(
+                                selected = selectedSort == "RANK",
+                                onClick = { selectedSort = "RANK" },
+                                label = { Text("🔥 Top Ranked", fontSize = 12.sp) },
+                                leadingIcon = if (selectedSort == "RANK") {
+                                    { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(14.dp)) }
+                                } else null
+                            )
+                        }
+                        item {
+                            FilterChip(
+                                selected = selectedSort == "AI",
+                                onClick = { selectedSort = "AI" },
+                                label = { Text("✨ AI Grade", fontSize = 12.sp) }
+                            )
+                        }
+                        item {
+                            FilterChip(
+                                selected = selectedSort == "VCP",
+                                onClick = { selectedSort = "VCP" },
+                                label = { Text("VCP (5 ➔ 1)", fontSize = 12.sp) }
+                            )
+                        }
+                        item {
+                            FilterChip(
+                                selected = selectedSort == "RS",
+                                onClick = { selectedSort = "RS" },
+                                label = { Text("RS Rating (High ➔ Low)", fontSize = 12.sp) }
+                            )
+                        }
+                        item {
+                            FilterChip(
+                                selected = selectedSort == "STOP",
+                                onClick = { selectedSort = "STOP" },
+                                label = { Text("Tightest Stop %", fontSize = 12.sp) }
+                            )
+                        }
                     }
                 }
             }
