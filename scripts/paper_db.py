@@ -84,6 +84,7 @@ CREATE TABLE IF NOT EXISTS real_ai_reviews (
     review_date TEXT,
     symbol TEXT,
     action TEXT,
+    action_summary TEXT,
     hold_horizon TEXT,
     volume_price_action TEXT,
     stop_plan TEXT,
@@ -205,6 +206,9 @@ def connect(path: str | Path = DEFAULT_DB) -> sqlite3.Connection:
     ai_cols = [r[1] for r in conn.execute("PRAGMA table_info(ai_reviews)").fetchall()]
     if "catalyst" not in ai_cols:
         conn.execute("ALTER TABLE ai_reviews ADD COLUMN catalyst TEXT")
+    rai_cols = [r[1] for r in conn.execute("PRAGMA table_info(real_ai_reviews)").fetchall()]
+    if "action_summary" not in rai_cols:
+        conn.execute("ALTER TABLE real_ai_reviews ADD COLUMN action_summary TEXT")
     sn_cols = [r[1] for r in conn.execute("PRAGMA table_info(seen_news)").fetchall()]
     for col_name, col_def in (
         ("sentiment", "TEXT"),

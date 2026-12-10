@@ -86,6 +86,7 @@ fun PortfolioScreen(
     var dismissMathError by remember { mutableStateOf<String?>(null) }
     var privacyMode by remember { mutableStateOf(vcpPrefs.getBoolean("portfolio_privacy_mode", false)) }
     var editingNoteFor by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var actionFilter by remember { mutableStateOf("ALL") }
 
     // Real Trades Data
     val realPortfolio = statusJson?.optJSONObject("real_portfolio")
@@ -879,7 +880,74 @@ fun PortfolioScreen(
                             }
                         }
                     } else {
-                        items((0 until realHoldings.length()).map { realHoldings.getJSONObject(it) }) { item ->
+                        val allRealItems = (0 until realHoldings.length()).map { realHoldings.getJSONObject(it) }
+                        fun resolveEffAction(h: JSONObject): String {
+                            val eff = h.optString("effective_action", "").uppercase()
+                            if (eff.isNotBlank()) return eff
+                            if (h.optString("advice_type", "").uppercase() == "EXIT") return "EXIT"
+                            val ar = h.optJSONObject("ai_review")?.optString("action", "")?.uppercase() ?: ""
+                            val raw = ar.ifBlank { h.optString("advice_type", "HOLD").uppercase() }
+                            return when (raw) {
+                                "EXIT", "SELL" -> "EXIT"
+                                "RAISE_STOP", "STOP_MOVE", "MOVE_STOP" -> "RAISE_STOP"
+                                "PARTIAL_TRIM", "BOOK_PROFIT", "TRIM" -> "PARTIAL_TRIM"
+                                "ADD_MORE", "PYRAMID" -> "ADD_MORE"
+                                else -> "HOLD"
+                            }
+                        }
+                        fun actUrgencyRank(act: String): Int = when (act) {
+                            "EXIT" -> 0
+                            "RAISE_STOP" -> 1
+                            "PARTIAL_TRIM" -> 2
+                            "ADD_MORE" -> 3
+                            else -> 4
+                        }
+                        val sortedRealItems = allRealItems.sortedWith(
+                            compareBy<JSONObject>({ actUrgencyRank(resolveEffAction(it)) }, { -it.optDouble("pnl_pct", 0.0) })
+                        )
+                        val exitCnt = sortedRealItems.count { resolveEffAction(it) == "EXIT" }
+                        val stopCnt = sortedRealItems.count { resolveEffAction(it) == "RAISE_STOP" }
+                        val trimCnt = sortedRealItems.count { resolveEffAction(it) == "PARTIAL_TRIM" }
+                        val addCnt = sortedRealItems.count { resolveEffAction(it) == "ADD_MORE" }
+                        val holdCnt = sortedRealItems.count { resolveEffAction(it) == "HOLD" }
+                        val needActCnt = exitCnt + stopCnt + trimCnt + addCnt
+
+                        item {
+                            val filterChips = buildList {
+                                add("ALL" to "All (${sortedRealItems.size})")
+                                if (needActCnt > 0) add("NEEDS_ACTION" to "⚡ Action ($needActCnt)")
+                                if (exitCnt > 0) add("EXIT" to "🚨 Exit ($exitCnt)")
+                                if (stopCnt > 0) add("RAISE_STOP" to "🛡 Stop ($stopCnt)")
+                                if (trimCnt > 0) add("PARTIAL_TRIM" to "💰 Profit ($trimCnt)")
+                                if (addCnt > 0) add("ADD_MORE" to "➕ Add ($addCnt)")
+                                add("HOLD" to "✓ Hold ($holdCnt)")
+                            }
+                            androidx.compose.foundation.lazy.LazyRow(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                items(filterChips) { (key, label) ->
+                                    FilterChip(
+                                        selected = actionFilter == key,
+                                        onClick = { actionFilter = key },
+                                        label = { Text(label, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold) }
+                                    )
+                                }
+                            }
+                        }
+
+                        val filteredRealItems = sortedRealItems.filter { h ->
+                            val ea = resolveEffAction(h)
+                            when (actionFilter) {
+                                "NEEDS_ACTION" -> ea != "HOLD"
+                                "ALL" -> true
+                                else -> ea == actionFilter
+                            }
+                        }
+
+                        items(filteredRealItems) { item ->
                             HoldingItemRow(
                                 item = item,
                                 isDark = isDark,
@@ -2244,35 +2312,79 @@ fun HoldingItemRow(
         }
         if (advice.isNotBlank()) {
             Spacer(modifier = Modifier.height(4.dp))
+            val advColor = when (adviceType.uppercase()) {
+                "EXIT" -> redColor
+                "TRIM" -> if (isDark) Color(0xFFB388FF) else Color(0xFF7B1FA2)
+                "ADD_MORE" -> if (isDark) Color(0xFF5EA1FF) else Color(0xFF1565C0)
+                else -> if (isDark) Color(0xFFFAB219) else Color(0xFFE65100)
+            }
             Text(
                 advice,
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.SemiBold,
-                color = if (adviceType == "EXIT") redColor else Color(0xFFFAB219)
+                color = advColor
             )
         }
         val aiRev = item.optJSONObject("ai_review")
         if (aiRev != null) {
-            val aiAct = aiRev.optString("action", "HOLD").uppercase()
+            val rawAct = aiRev.optString("action", "HOLD").uppercase()
+            val aiAct = when (rawAct) {
+                "EXIT", "SELL" -> "EXIT"
+                "RAISE_STOP", "STOP_MOVE", "MOVE_STOP" -> "RAISE_STOP"
+                "PARTIAL_TRIM", "BOOK_PROFIT", "TRIM" -> "PARTIAL_TRIM"
+                "ADD_MORE", "PYRAMID" -> "ADD_MORE"
+                else -> "HOLD"
+            }
+            val actLabel = when (aiAct) {
+                "EXIT" -> "SELL / EXIT"
+                "RAISE_STOP" -> "RAISE STOP"
+                "PARTIAL_TRIM" -> "BOOK PROFIT"
+                "ADD_MORE" -> "ADD MORE"
+                else -> "HOLD"
+            }
+            val amberColor = if (isDark) Color(0xFFFAB219) else Color(0xFFE65100)
+            val profitColor = if (isDark) Color(0xFFB388FF) else Color(0xFF7B1FA2)
+            val addColor = if (isDark) Color(0xFF5EA1FF) else Color(0xFF1565C0)
+            val actColor = when (aiAct) {
+                "EXIT" -> redColor
+                "RAISE_STOP" -> amberColor
+                "PARTIAL_TRIM" -> profitColor
+                "ADD_MORE" -> addColor
+                else -> greenColor
+            }
+            val actionSummary = aiRev.optString("action_summary", "").trim()
             val horizon = aiRev.optString("hold_horizon", "").trim()
             val vp = aiRev.optString("volume_price_action", "").trim()
             val stopPlan = aiRev.optString("stop_plan", "").trim()
             val detail = aiRev.optString("detailed_review", "").trim()
             val revDate = aiRev.optString("review_date", "").trim()
             val vpIsNormal = vp.isBlank() || vp.lowercase() in setOf("normal", "normal / no anomaly", "healthy", "none", "n/a")
-            val actColor = when (aiAct) {
-                "EXIT" -> redColor
-                "RAISE_STOP", "PARTIAL_TRIM" -> Color(0xFFFAB219)
-                else -> greenColor
-            }
             var aiExpanded by remember(symbol) { mutableStateOf(false) }
+
+            val collapsedText = when (aiAct) {
+                "EXIT" -> actionSummary.ifBlank { stopPlan.ifBlank { horizon } }.let { if (it.isNotBlank()) "🚨 $it" else "" }
+                "RAISE_STOP" -> actionSummary.ifBlank { stopPlan.ifBlank { horizon } }.let { if (it.isNotBlank()) "🛡 $it" else "" }
+                "PARTIAL_TRIM" -> actionSummary.ifBlank { horizon.ifBlank { stopPlan } }.let { if (it.isNotBlank()) "💰 $it" else "" }
+                "ADD_MORE" -> actionSummary.ifBlank { horizon }.let { if (it.isNotBlank()) "➕ $it" else "" }
+                else -> actionSummary.ifBlank { horizon }.let { if (it.isNotBlank()) "⏱ $it" else "" }
+            }
+            val collapsedColor = if (aiAct == "HOLD") MaterialTheme.colorScheme.onSurfaceVariant else actColor
+            val boxBg = when (aiAct) {
+                "EXIT" -> if (isDark) Color(0xFF261619) else Color(0xFFFDECEC)
+                "RAISE_STOP" -> if (isDark) Color(0xFF231E12) else Color(0xFFFFF8E6)
+                "PARTIAL_TRIM" -> if (isDark) Color(0xFF1E1829) else Color(0xFFF4EEFC)
+                "ADD_MORE" -> if (isDark) Color(0xFF121E2D) else Color(0xFFEAF3FE)
+                else -> if (isDark) Color(0xFF121C1B) else Color(0xFFEDF7F2)
+            }
+
             Spacer(modifier = Modifier.height(6.dp))
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable { aiExpanded = !aiExpanded },
                 shape = RoundedCornerShape(8.dp),
-                color = if (isDark) Color(0xFF141E2B) else Color(0xFFEAF2FD)
+                color = boxBg,
+                border = androidx.compose.foundation.BorderStroke(1.dp, actColor.copy(alpha = if (aiAct == "HOLD") 0.22f else 0.55f))
             ) {
                 Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(
@@ -2285,14 +2397,14 @@ fun HoldingItemRow(
                                 "${if (aiExpanded) "▼" else "▶"} 🤖 AI Review",
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
+                                color = if (aiAct == "HOLD") greenColor else actColor
                             )
                             Surface(
-                                color = actColor.copy(alpha = 0.18f),
+                                color = actColor.copy(alpha = 0.20f),
                                 shape = RoundedCornerShape(4.dp)
                             ) {
                                 Text(
-                                    aiAct,
+                                    actLabel,
                                     color = actColor,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
@@ -2304,35 +2416,45 @@ fun HoldingItemRow(
                             Text(revDate, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
-                    if (!aiExpanded && (stopPlan.isNotBlank() || horizon.isNotBlank())) {
+                    if (!aiExpanded && collapsedText.isNotBlank()) {
                         Text(
-                            if (stopPlan.isNotBlank()) "🛡 $stopPlan" else "⏱ $horizon",
+                            collapsedText,
                             fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = if (stopPlan.isNotBlank()) Color(0xFFFAB219) else MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = if (aiAct == "HOLD") FontWeight.Normal else FontWeight.SemiBold,
+                            color = collapsedColor,
                             maxLines = 1
                         )
                     }
                     if (aiExpanded) {
-                        if (stopPlan.isNotBlank()) {
-                            Surface(
-                                color = (if (aiAct == "EXIT") redColor else Color(0xFFFAB219)).copy(alpha = 0.14f),
-                                shape = RoundedCornerShape(6.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(
-                                        "🛡 STOP PLAN",
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (aiAct == "EXIT") redColor else Color(0xFFFAB219)
-                                    )
-                                    Text(stopPlan, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                        // First highlight block ONLY for actionable items (not HOLD)
+                        if (aiAct != "HOLD" && (actionSummary.isNotBlank() || stopPlan.isNotBlank())) {
+                            val planTitle = when (aiAct) {
+                                "EXIT" -> "🚨 EXIT / STOP PLAN"
+                                "RAISE_STOP" -> "🛡 RAISE STOP PLAN"
+                                "PARTIAL_TRIM" -> "💰 PROFIT BOOK PLAN"
+                                "ADD_MORE" -> "➕ ADD MORE PLAN"
+                                else -> "🛡 STOP PLAN"
+                            }
+                            val planBody = if (aiAct in listOf("EXIT", "RAISE_STOP")) {
+                                stopPlan.ifBlank { actionSummary }
+                            } else {
+                                actionSummary.ifBlank { horizon }
+                            }
+                            if (planBody.isNotBlank()) {
+                                Surface(
+                                    color = actColor.copy(alpha = 0.14f),
+                                    shape = RoundedCornerShape(6.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(planTitle, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = actColor)
+                                        Text(planBody, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                    }
                                 }
                             }
                         }
                         if (horizon.isNotBlank()) {
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                            if (aiAct != "HOLD") HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text("⏱ HOLD TILL", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = greenColor)
                                 Text(horizon, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
@@ -2350,6 +2472,13 @@ fun HoldingItemRow(
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text("📌 KEY NOTES", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Text(detail, fontSize = 11.5.sp, lineHeight = 16.sp, color = MaterialTheme.colorScheme.onSurface)
+                            }
+                        }
+                        if (stopPlan.isNotBlank() && aiAct !in listOf("EXIT", "RAISE_STOP")) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("🛡 CURRENT STOP", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(stopPlan, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }

@@ -499,7 +499,7 @@ class SecurityHardeningSpecTest(unittest.TestCase):
                 "today": "2026-12-10", "market_state": "STRONG", "bench_close": 24200,
                 "scope_label": "today's shortlist", "stocks_text": "- MARINE", "real_text": "",
             }),
-            ("holdings_review", {"today": "2026-12-10", "holdings_text": "- MARINE"}),
+            ("holdings_review", {"today": "2026-12-10", "ideal_stock_amount": "1,00,000", "holdings_text": "- MARINE"}),
             ("deep_stock_report", {
                 "sym": "MARINE", "today": "2026-12-10", "market_state": "STRONG",
                 "ltp_str": "470.00", "intraday_pct_str": "+1.20%", "pivot_str": "460.00",
@@ -599,6 +599,67 @@ class NotificationPrefsSpecTest(unittest.TestCase):
         }):
             r3 = json.loads(real_monitor.run_hourly_real_monitor(str(self.data_dir), include_news=False))
         self.assertEqual(len(r3["notifications_to_post"]), 0)
+
+    def test_ideal_stock_amount_and_effective_action_with_add_more_guardrails(self):
+        # Default ideal_stock_amount is 100000, and set_ideal_stock_amount persists to paper.json + meta
+        app_entry.add_real_trade(str(self.data_dir), "STARTER", "2026-12-01", 1000.0, 40, 920.0)   # ₹40,000 invested (< 85% of 1L)
+        app_entry.add_real_trade(str(self.data_dir), "FULLPOS", "2026-12-01", 1000.0, 110, 920.0)  # ₹1,10,000 invested (> 1L)
+        app_entry.add_real_trade(str(self.data_dir), "STOPOUT", "2026-12-01", 500.0, 100, 480.0)   # Will breach stop
+
+        status0 = json.loads(app_entry.get_status(str(self.data_dir)))
+        self.assertEqual(status0["real_portfolio"]["ideal_stock_amount"], 100000.0)
+
+        res_set = json.loads(app_entry.set_ideal_stock_amount(str(self.data_dir), 120000.0))
+        self.assertTrue(res_set["success"])
+        self.assertEqual(res_set["ideal_stock_amount"], 120000.0)
+
+        with patch("yahoo_fetch.fetch_live_quotes", return_value={
+            "STARTER": {"ltp": 1080.0, "intraday_pct": 1.2, "prev_close": 1067.0},
+            "FULLPOS": {"ltp": 1080.0, "intraday_pct": 0.5, "prev_close": 1074.6},
+            "STOPOUT": {"ltp": 470.0, "intraday_pct": -3.0, "prev_close": 484.5},
+        }), patch("yahoo_fetch.download", return_value={}):
+            prompt = app_entry.export_real_ai_prompt(str(self.data_dir))
+        self.assertIn("IdealStockAlloc=₹120,000", prompt)
+        self.assertIn("AddHeadroom=₹80,000", prompt)
+        self.assertIn("DO NOT suggest ADD_MORE", prompt)
+
+        review_payload = json.dumps({
+            "portfolio_summary": "Pyramid STARTER; exit STOPOUT.",
+            "holdings": [
+                {
+                    "symbol": "STARTER",
+                    "action": "ADD_MORE",
+                    "action_summary": "Add ~₹80k (74 qty) on tight pullback above ₹1,075",
+                    "hold_horizon": "Trail 21-EMA ₹1,020",
+                    "stop_plan": "Keep SL ₹920",
+                    "detailed_review": "• Strong leader with 67% headroom to ideal ₹1.2L.",
+                },
+                {
+                    "symbol": "STOPOUT",
+                    "action": "HOLD",
+                    "action_summary": "Hold above ₹480",
+                    "hold_horizon": "Above ₹480",
+                    "stop_plan": "SL ₹480",
+                },
+            ],
+        })
+        rec = json.loads(app_entry.record_real_ai_review(str(self.data_dir), review_payload))
+        self.assertTrue(rec["success"])
+
+        with patch("yahoo_fetch.fetch_live_quotes", return_value={
+            "STARTER": {"ltp": 1080.0, "intraday_pct": 1.2, "prev_close": 1067.0},
+            "FULLPOS": {"ltp": 1080.0, "intraday_pct": 0.5, "prev_close": 1074.6},
+            "STOPOUT": {"ltp": 470.0, "intraday_pct": -3.0, "prev_close": 484.5},
+        }):
+            real_monitor.run_hourly_real_monitor(str(self.data_dir), include_news=False)
+        st = json.loads(app_entry.get_status(str(self.data_dir)))
+
+        self.assertEqual(st["real_portfolio"]["ideal_stock_amount"], 120000.0)
+        by_sym = {h["symbol"]: h for h in st["real_holdings"]}
+        self.assertEqual(by_sym["STARTER"]["effective_action"], "ADD_MORE")
+        self.assertIn("Add ~₹80k", by_sym["STARTER"]["ai_review"]["action_summary"])
+        # Live stop breach (ltp=470 <= stop=480) MUST override stale HOLD AI review
+        self.assertEqual(by_sym["STOPOUT"]["effective_action"], "EXIT")
 
 
 if __name__ == "__main__":

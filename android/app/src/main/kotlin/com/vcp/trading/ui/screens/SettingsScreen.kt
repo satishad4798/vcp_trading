@@ -71,6 +71,7 @@ fun SettingsScreen(
     var driveLastStatus by remember { mutableStateOf(prefs.getString(DriveSyncManager.KEY_LAST_STATUS, "Not synced yet") ?: "Not synced yet") }
     var isSyncingNow by remember { mutableStateOf(false) }
     var realCapitalText by remember { mutableStateOf(prefs.getString("real_capital_str", "1000000") ?: "1000000") }
+    var idealStockText by remember { mutableStateOf(prefs.getString("ideal_stock_amount_str", "100000") ?: "100000") }
     var kiteApiKey by remember { mutableStateOf(KiteConnectService.getApiKey(context)) }
     var kiteApiSecret by remember { mutableStateOf(KiteConnectService.getApiSecret(context)) }
     var kiteUserId by remember { mutableStateOf(KiteConnectService.getUserId(context)) }
@@ -389,7 +390,7 @@ fun SettingsScreen(
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        "Sets 1% risk sizing (₹10,000/trade on ₹10L) and triggers Swap Suggestions above 80% deployment.",
+                        "Sets 1% risk sizing (₹10,000/trade on ₹10L), Swap Suggestions above 80% deployment, and AI 'Add More' pyramid headroom vs Ideal Allocation.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -397,7 +398,15 @@ fun SettingsScreen(
                     OutlinedTextField(
                         value = realCapitalText,
                         onValueChange = { realCapitalText = it },
-                        label = { Text("Capital (₹, default 1000000)") },
+                        label = { Text("Total Capital (₹, default 1000000)") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = idealStockText,
+                        onValueChange = { idealStockText = it },
+                        label = { Text("Ideal Allocation / Stock (₹, default 100000)") },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true
                     )
@@ -405,18 +414,24 @@ fun SettingsScreen(
                     Button(
                         onClick = {
                             val cap = realCapitalText.toDoubleOrNull() ?: 1000000.0
-                            prefs.edit().putString("real_capital_str", cap.toLong().toString()).apply()
+                            val idealAmt = idealStockText.toDoubleOrNull() ?: 100000.0
+                            prefs.edit()
+                                .putString("real_capital_str", cap.toLong().toString())
+                                .putString("ideal_stock_amount_str", idealAmt.toLong().toString())
+                                .apply()
                             scope.launch(Dispatchers.IO) {
-                                Python.getInstance().getModule("app_entry")
-                                    .callAttr("set_real_capital", dataDir.absolutePath, cap)
+                                val appEntry = Python.getInstance().getModule("app_entry")
+                                appEntry.callAttr("set_real_capital", dataDir.absolutePath, cap)
+                                appEntry.callAttr("set_ideal_stock_amount", dataDir.absolutePath, idealAmt)
+                                DriveSyncManager.pushIfEnabledAsync(context, "ideal_stock_amount")
                                 withContext(Dispatchers.Main) {
-                                    Toast.makeText(context, "Real capital set to ₹${fmtIn(cap, 0)}", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, "Saved: Capital ₹${fmtIn(cap, 0)} • Ideal/Stock ₹${fmtIn(idealAmt, 0)}", Toast.LENGTH_SHORT).show()
                                 }
                             }
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Save Capital")
+                        Text("Save Capital & Ideal Size")
                     }
                 }
             }

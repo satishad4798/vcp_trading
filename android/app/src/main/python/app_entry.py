@@ -41,6 +41,7 @@ DEFAULT_CONFIG = {
     "strategy_version": "v2",
     "capital": 500000,
     "real_capital": 1000000,
+    "ideal_stock_amount": 100000,
     "risk_pct": 1.0,
     "max_positions": {
         "STRONG": 5,
@@ -299,6 +300,45 @@ def set_real_capital(data_dir: str, capital: float) -> str:
     cfg["real_capital"] = max(10000.0, float(capital))
     cfg_file.write_text(json.dumps(cfg, indent=2))
     return json.dumps({"success": True, "real_capital": cfg["real_capital"]})
+
+
+def _get_ideal_stock_amount(root: Path, conn=None) -> float:
+    if conn is not None:
+        try:
+            row = conn.execute("SELECT value FROM meta WHERE key='ideal_stock_amount'").fetchone()
+            if row and row["value"]:
+                val = float(row["value"])
+                if val >= 10000.0:
+                    return val
+        except Exception:
+            pass
+    cfg_file = root / "config" / "paper.json"
+    if cfg_file.exists():
+        try:
+            cfg = json.loads(cfg_file.read_text())
+            val = float(cfg.get("ideal_stock_amount") or 100000.0)
+            if val >= 10000.0:
+                return val
+        except Exception:
+            pass
+    return 100000.0
+
+
+def set_ideal_stock_amount(data_dir: str, amount: float) -> str:
+    """Persist user's ideal allocation per stock (default ₹1,00,000) in config/paper.json and paper.db meta."""
+    root = setup_env(data_dir)
+    val = max(10000.0, float(amount))
+    cfg_file = root / "config" / "paper.json"
+    cfg = json.loads(cfg_file.read_text()) if cfg_file.exists() else dict(DEFAULT_CONFIG)
+    cfg["ideal_stock_amount"] = val
+    cfg_file.write_text(json.dumps(cfg, indent=2))
+    db_file = root / "data" / "paper" / "paper.db"
+    if db_file.exists():
+        conn = db.connect(db_file)
+        conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('ideal_stock_amount', ?)", (str(val),))
+        conn.commit()
+        conn.close()
+    return json.dumps({"success": True, "ideal_stock_amount": val})
 
 
 def reset_trading_data(data_dir: str) -> str:
@@ -774,7 +814,9 @@ def get_status(data_dir: str) -> str:
 
     conn = db.connect(db_file)
     real_capital = _get_real_capital(root)
+    ideal_stock_amount = _get_ideal_stock_amount(root, conn)
     last_run = conn.execute("SELECT * FROM runs ORDER BY run_date DESC LIMIT 1").fetchone()
+    market_state_cur = (last_run["market_state"] if last_run and last_run["market_state"] else "UNKNOWN")
     last_equity = conn.execute("SELECT * FROM equity ORDER BY run_date DESC LIMIT 1").fetchone()
     target_date = last_run["run_date"] if last_run else datetime.now(IST).strftime("%Y-%m-%d")
 
@@ -904,6 +946,20 @@ def get_status(data_dir: str) -> str:
                 sl_gain_pct = (best_trail / stop_val - 1.0) * 100.0
                 advice = f"TRAIL PROFIT: Up {pnl_pct:+.1f}% — raise stop ₹{stop_val:,.2f} → ₹{best_trail:,.2f} (+{sl_gain_pct:.1f}% above current SL)."
                 advice_type = "STOP_MOVE"
+            elif (
+                account_name == "REAL"
+                and ideal_stock_amount > 0
+                and inv < ideal_stock_amount * 0.85
+                and pnl_pct >= 3.0
+                and (not stop_val or ltp > stop_val)
+                and (sym_rs >= 65.0 or sym_act in ("BUY", "WAIT-TRIGGER"))
+                and market_state_cur != "CORRECTION"
+            ):
+                headroom = max(0.0, ideal_stock_amount - inv)
+                add_qty = int(headroom // ltp) if ltp > 0 else 0
+                if headroom >= 5000.0 and add_qty >= 1:
+                    advice = f"ADD MORE: Invested ₹{inv:,.0f} vs ₹{ideal_stock_amount:,.0f} ideal — add up to ~₹{headroom:,.0f} ({add_qty} qty) on strength."
+                    advice_type = "ADD_MORE"
 
             items.append({
                 "id": t["id"],
@@ -946,6 +1002,7 @@ def get_status(data_dir: str) -> str:
     real_deployed_pct = round((real_summary["total_invested"] / real_capital * 100), 1) if real_capital > 0 else 0.0
     real_avail_cash = round(max(0.0, real_capital - real_summary["total_invested"]), 2)
     real_summary["capital"] = round(real_capital, 2)
+    real_summary["ideal_stock_amount"] = round(ideal_stock_amount, 2)
     real_summary["deployed_pct"] = real_deployed_pct
     real_summary["available_cash"] = real_avail_cash
     held_real_syms = {h["symbol"] for h in real_holdings}
@@ -1330,8 +1387,28 @@ def get_status(data_dir: str) -> str:
         "ORDER BY r.review_date DESC, r.symbol"
     ).fetchall()
     real_ai_map = {r["symbol"]: dict(r) for r in real_ai_rows}
+
+    def _normalize_real_action(raw_act: str) -> str:
+        a = (raw_act or "").upper().strip()
+        if a in ("EXIT", "SELL"):
+            return "EXIT"
+        if a in ("RAISE_STOP", "STOP_MOVE", "MOVE_STOP", "TRAIL_STOP"):
+            return "RAISE_STOP"
+        if a in ("PARTIAL_TRIM", "BOOK_PROFIT", "TRIM", "PARTIAL_SELL"):
+            return "PARTIAL_TRIM"
+        if a in ("ADD_MORE", "PYRAMID", "ADD"):
+            return "ADD_MORE"
+        return "HOLD"
+
     for h in real_holdings:
-        h["ai_review"] = real_ai_map.get(h["symbol"])
+        ai_r = real_ai_map.get(h["symbol"])
+        h["ai_review"] = ai_r
+        if h.get("advice_type") == "EXIT":
+            h["effective_action"] = "EXIT"
+        elif ai_r:
+            h["effective_action"] = _normalize_real_action(ai_r.get("action"))
+        else:
+            h["effective_action"] = _normalize_real_action(h.get("advice_type"))
     deep_ai_rows = conn.execute(
         "SELECT d.* FROM deep_ai_reviews d "
         "WHERE d.review_date = (SELECT MAX(review_date) FROM deep_ai_reviews WHERE symbol = d.symbol) "
@@ -2071,6 +2148,7 @@ def export_real_ai_prompt(data_dir: str, symbols_csv: str = "") -> str:
 
     today = datetime.now(IST).strftime("%Y-%m-%d")
     today_dt = datetime.strptime(today, "%Y-%m-%d")
+    ideal_amt = _get_ideal_stock_amount(root, conn)
     syms = sorted({r["symbol"] for r in real_rows})
     quotes = yahoo_fetch.fetch_live_quotes(syms)
     hist_map = yahoo_fetch.download(syms, period="3mo")
@@ -2089,6 +2167,15 @@ def export_real_ai_prompt(data_dir: str, symbols_csv: str = "") -> str:
         intraday_pct = float(q.get("intraday_pct") or 0.0)
         pnl_pct = ((ltp / entry) - 1.0) * 100.0 if entry else 0.0
         pnl_inr = (ltp - entry) * qty
+        invested_inr = entry * qty
+        alloc_pct = (invested_inr / ideal_amt * 100.0) if ideal_amt > 0 else 100.0
+        headroom_inr = max(0.0, ideal_amt - invested_inr)
+        add_qty = int(headroom_inr // ltp) if ltp > 0 else 0
+        alloc_line = (
+            f"IdealStockAlloc=₹{ideal_amt:,.0f} ({alloc_pct:.0f}% filled) | AddHeadroom=₹{headroom_inr:,.0f} (~{add_qty} qty @ LTP)"
+            if invested_inr < ideal_amt * 0.85 and headroom_inr >= 5000.0
+            else f"IdealStockAlloc=₹{ideal_amt:,.0f} ({alloc_pct:.0f}% filled) — DO NOT suggest ADD_MORE"
+        )
         stop_dist_pct = ((ltp - stop) / ltp * 100.0) if ltp and stop else 0.0
         try:
             days_held = max(0, (today_dt - datetime.strptime(r["entry_date"], "%Y-%m-%d")).days) if r["entry_date"] else 0
@@ -2118,8 +2205,9 @@ def export_real_ai_prompt(data_dir: str, symbols_csv: str = "") -> str:
 
         holding_blocks.append(
             f"- {sym}: BuyPrice=₹{entry:,.2f} (BuyDate={r['entry_date']}, DaysHeld={days_held}d), "
-            f"Qty={qty} (Invested ₹{entry*qty:,.0f}), LTP=₹{ltp:,.2f} (Today {intraday_pct:+.2f}%), "
-            f"Overall P&L={pnl_pct:+.2f}% (₹{pnl_inr:+,.0f}), CurrentStop=₹{stop:,.2f} ({stop_dist_pct:.1f}% cushion)"
+            f"Qty={qty} (Invested ₹{invested_inr:,.0f}), LTP=₹{ltp:,.2f} (Today {intraday_pct:+.2f}%), "
+            f"Overall P&L={pnl_pct:+.2f}% (₹{pnl_inr:+,.0f}), CurrentStop=₹{stop:,.2f} ({stop_dist_pct:.1f}% cushion), "
+            + alloc_line
             + (f", CustomTarget=+{float(target_pct):.1f}%" if target_pct else "")
             + f"\n  Price & Volume Action: {vol_line}\n  Recent News: {news_str}"
         )
@@ -2130,6 +2218,7 @@ def export_real_ai_prompt(data_dir: str, symbols_csv: str = "") -> str:
     return prompt_loader.load_prompt(
         "holdings_review",
         today=today,
+        ideal_stock_amount=f"{ideal_amt:,.0f}",
         holdings_text=holdings_text,
     )
 
@@ -2175,26 +2264,30 @@ def record_real_ai_review(data_dir: str, review_text: str) -> str:
             ltp = float((quotes.get(sym) or {}).get("ltp") or entry)
             pnl_pct = round(((ltp / entry) - 1.0) * 100.0, 2) if entry else 0.0
             action = str(h.get("action") or "HOLD").upper().strip()
+            action_summary = str(h.get("action_summary") or "").strip()
             horizon = str(h.get("hold_horizon") or "").strip()
             vp = str(h.get("volume_price_action") or "").strip()
             stop_plan = str(h.get("stop_plan") or "").strip()
             detail = str(h.get("detailed_review") or "").strip()
 
             conn.execute(
-                "INSERT INTO real_ai_reviews(review_date, symbol, action, hold_horizon, volume_price_action, stop_plan, detailed_review, entry_price, current_price, pnl_pct, created_at) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?) "
+                "INSERT INTO real_ai_reviews(review_date, symbol, action, action_summary, hold_horizon, volume_price_action, stop_plan, detailed_review, entry_price, current_price, pnl_pct, created_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?) "
                 "ON CONFLICT(review_date, symbol) DO UPDATE SET "
-                "action=excluded.action, hold_horizon=excluded.hold_horizon, volume_price_action=excluded.volume_price_action, "
-                "stop_plan=excluded.stop_plan, detailed_review=excluded.detailed_review, entry_price=excluded.entry_price, "
+                "action=excluded.action, action_summary=excluded.action_summary, hold_horizon=excluded.hold_horizon, "
+                "volume_price_action=excluded.volume_price_action, stop_plan=excluded.stop_plan, "
+                "detailed_review=excluded.detailed_review, entry_price=excluded.entry_price, "
                 "current_price=excluded.current_price, pnl_pct=excluded.pnl_pct, created_at=excluded.created_at",
-                (today, sym, action, horizon, vp, stop_plan, detail, entry, ltp, pnl_pct, now_ts),
+                (today, sym, action, action_summary, horizon, vp, stop_plan, detail, entry, ltp, pnl_pct, now_ts),
             )
 
             should_notify = (action != "HOLD") or notify_hold
             if should_notify:
                 notif_title = f"🤖 AI Review: {sym} → {action} ({pnl_pct:+.1f}%)"
                 parts = []
-                if stop_plan:
+                if action_summary:
+                    parts.append(action_summary)
+                if stop_plan and action in ("EXIT", "SELL", "RAISE_STOP"):
                     parts.append(f"🛡 Stop Plan: {stop_plan}")
                 if horizon:
                     parts.append(f"⏱ Hold Till: {horizon}")

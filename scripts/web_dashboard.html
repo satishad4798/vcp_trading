@@ -16,6 +16,7 @@
       --green: #00c087;
       --red: #eb5757;
       --amber: #fab219;
+      --violet: #b388ff;
       --blue: #1565c0;
       --orange: #e65100;
     }
@@ -30,6 +31,7 @@
       --green: #2e7d32;
       --red: #c62828;
       --amber: #f57f17;
+      --violet: #7b1fa2;
     }
     * { box-sizing: border-box; }
     body {
@@ -73,6 +75,7 @@
     .pill-green { background: rgba(0, 192, 135, 0.16); color: var(--green); }
     .pill-red { background: rgba(235, 87, 87, 0.16); color: var(--red); }
     .pill-blue { background: rgba(94, 161, 255, 0.16); color: var(--primary); }
+    .pill-violet { background: rgba(179, 136, 255, 0.16); color: var(--violet); }
     .pill-solid-blue { background: var(--blue); color: #fff; }
     .pill-solid-green { background: var(--green); color: #fff; }
     .pill-solid-red { background: var(--red); color: #fff; }
@@ -355,6 +358,7 @@
       tpSort: 'RANK',      // RANK | VCP | RS | STOP
       pfTab: 'shadow',     // shadow | stats
       pfFilter: 'OPEN',    // OPEN | BUY_ZONE | WINNING | CLOSED | ALL
+      realActionFilter: 'ALL', // ALL | NEEDS_ACTION | EXIT | RAISE_STOP | PARTIAL_TRIM | ADD_MORE | HOLD
       ordTab: 'history',   // open | history
       ordFilter: 'ALL',    // ALL | OPEN | BUY_ZONE | CLOSED
       critNewsExpanded: false,
@@ -1343,6 +1347,40 @@
         });
         const isPriv = localStorage.getItem('vcp_privacy_mode') === '1';
         const maskAmt = (v, pfx = '') => isPriv ? '₹•••••' : `${pfx}₹${fmtNum(v)}`;
+        const resolveEffAction = (h) => {
+          if (h.effective_action) return String(h.effective_action).toUpperCase();
+          if (String(h.advice_type || '').toUpperCase() === 'EXIT') return 'EXIT';
+          const raw = String(h.ai_review?.action || h.advice_type || 'HOLD').toUpperCase();
+          if (['EXIT', 'SELL'].includes(raw)) return 'EXIT';
+          if (['RAISE_STOP', 'STOP_MOVE', 'MOVE_STOP'].includes(raw)) return 'RAISE_STOP';
+          if (['PARTIAL_TRIM', 'BOOK_PROFIT', 'TRIM'].includes(raw)) return 'PARTIAL_TRIM';
+          if (['ADD_MORE', 'PYRAMID'].includes(raw)) return 'ADD_MORE';
+          return 'HOLD';
+        };
+        const actRank = (a) => ({ EXIT: 0, RAISE_STOP: 1, PARTIAL_TRIM: 2, ADD_MORE: 3, HOLD: 4 }[a] ?? 4);
+        const sortedReal = [...realHoldings].sort((a, b) => (actRank(resolveEffAction(a)) - actRank(resolveEffAction(b))) || ((b.pnl_pct || 0) - (a.pnl_pct || 0)));
+        const cnts = { EXIT: 0, RAISE_STOP: 0, PARTIAL_TRIM: 0, ADD_MORE: 0, HOLD: 0 };
+        sortedReal.forEach(h => { cnts[resolveEffAction(h)] = (cnts[resolveEffAction(h)] || 0) + 1; });
+        const needActCnt = cnts.EXIT + cnts.RAISE_STOP + cnts.PARTIAL_TRIM + cnts.ADD_MORE;
+        const filterOpts = [
+          ['ALL', `All (${sortedReal.length})`],
+          ...(needActCnt > 0 ? [['NEEDS_ACTION', `⚡ Action (${needActCnt})`]] : []),
+          ...(cnts.EXIT > 0 ? [['EXIT', `🚨 Exit (${cnts.EXIT})`]] : []),
+          ...(cnts.RAISE_STOP > 0 ? [['RAISE_STOP', `🛡 Stop (${cnts.RAISE_STOP})`]] : []),
+          ...(cnts.PARTIAL_TRIM > 0 ? [['PARTIAL_TRIM', `💰 Profit (${cnts.PARTIAL_TRIM})`]] : []),
+          ...(cnts.ADD_MORE > 0 ? [['ADD_MORE', `➕ Add (${cnts.ADD_MORE})`]] : []),
+          ['HOLD', `✓ Hold (${cnts.HOLD})`]
+        ];
+        const filterHtml = sortedReal.length ? `
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">
+            ${filterOpts.map(([k, lbl]) => `<button class="chip ${STATE.realActionFilter === k ? 'active' : ''}" onclick="STATE.realActionFilter='${k}';renderPortfolio();">${lbl}</button>`).join('')}
+          </div>` : '';
+        const shownReal = sortedReal.filter(h => {
+          const ea = resolveEffAction(h);
+          if (STATE.realActionFilter === 'NEEDS_ACTION') return ea !== 'HOLD';
+          if (STATE.realActionFilter === 'ALL') return true;
+          return ea === STATE.realActionFilter;
+        });
         bodyHtml = `
           <div class="summary-card">
             <div><div class="metric-label">Real Invested</div><div class="metric-val">${maskAmt(realPort.total_invested)}</div></div>
@@ -1354,7 +1392,8 @@
           ${critNewsHtml}
           ${advisorHtml}
           ${newsHtml}
-          ${realHoldings.length ? realHoldings.map(h => `
+          ${filterHtml}
+          ${shownReal.length ? shownReal.map(h => `
             <div class="row-item">
               <div class="row-line">
                 <span class="muted">Qty. ${h.qty} • Avg ₹${fmtNum(h.avg)} • ${h.days || 0}d</span>
@@ -1371,29 +1410,48 @@
               </div>
               <div class="row-line muted"><span>Invested ${maskAmt(h.invested)} • SL ₹${fmtNum(h.stop, 1)}</span><span>LTP ₹${fmtNum(h.ltp)} <span class="${cls(h.day_pnl_pct || 0)}" style="font-weight:600;">(${sign(h.day_pnl_pct || 0)}${fmtNum(h.day_pnl_pct || 0)}%)</span></span></div>
               ${h.user_note ? `<div style="font-size:11.5px;color:var(--amber);margin-top:4px;">📝 Note: ${esc(h.user_note)}</div>` : ''}
-              ${h.advice ? `<div style="font-size:12px;font-weight:600;color:${h.advice_type === 'EXIT' ? 'var(--red)' : 'var(--amber)'};margin-top:4px;">${esc(h.advice)}</div>` : ''}
+              ${h.advice ? `<div style="font-size:12px;font-weight:600;color:${h.advice_type === 'EXIT' ? 'var(--red)' : (h.advice_type === 'TRIM' ? 'var(--violet)' : (h.advice_type === 'ADD_MORE' ? 'var(--primary)' : 'var(--amber)'))};margin-top:4px;">${esc(h.advice)}</div>` : ''}
               ${h.ai_review ? (() => {
                 const ar = h.ai_review;
-                const act = (ar.action || 'HOLD').toUpperCase();
-                const actPill = act === 'EXIT' ? 'pill-red' : (['RAISE_STOP', 'PARTIAL_TRIM'].includes(act) ? 'pill-amber' : 'pill-green');
-                const borderClr = act === 'EXIT' ? 'var(--red)' : (['RAISE_STOP', 'PARTIAL_TRIM'].includes(act) ? 'var(--amber)' : 'var(--green)');
+                const rawAct = (ar.action || 'HOLD').toUpperCase();
+                const act = ['EXIT', 'SELL'].includes(rawAct) ? 'EXIT' : (['RAISE_STOP', 'STOP_MOVE', 'MOVE_STOP'].includes(rawAct) ? 'RAISE_STOP' : (['PARTIAL_TRIM', 'BOOK_PROFIT', 'TRIM'].includes(rawAct) ? 'PARTIAL_TRIM' : (['ADD_MORE', 'PYRAMID'].includes(rawAct) ? 'ADD_MORE' : 'HOLD')));
+                const actLabel = { EXIT: 'SELL / EXIT', RAISE_STOP: 'RAISE STOP', PARTIAL_TRIM: 'BOOK PROFIT', ADD_MORE: 'ADD MORE', HOLD: 'HOLD' }[act];
+                const actPill = { EXIT: 'pill-red', RAISE_STOP: 'pill-amber', PARTIAL_TRIM: 'pill-violet', ADD_MORE: 'pill-blue', HOLD: 'pill-green' }[act];
+                const borderClr = { EXIT: 'var(--red)', RAISE_STOP: 'var(--amber)', PARTIAL_TRIM: 'var(--violet)', ADD_MORE: 'var(--primary)', HOLD: 'var(--green)' }[act];
+                const actSum = (ar.action_summary || '').trim();
+                const horizon = (ar.hold_horizon || '').trim();
+                const stopPlan = (ar.stop_plan || '').trim();
+                const collapsedLine = act === 'EXIT' ? (actSum || stopPlan || horizon ? `🚨 ${actSum || stopPlan || horizon}` : '')
+                  : (act === 'RAISE_STOP' ? (actSum || stopPlan || horizon ? `🛡 ${actSum || stopPlan || horizon}` : '')
+                  : (act === 'PARTIAL_TRIM' ? (actSum || horizon || stopPlan ? `💰 ${actSum || horizon || stopPlan}` : '')
+                  : (act === 'ADD_MORE' ? (actSum || horizon ? `➕ ${actSum || horizon}` : '')
+                  : (actSum || horizon ? `⏱ ${actSum || horizon}` : ''))));
                 const vp = (ar.volume_price_action || '').trim();
                 const vpNormal = !vp || ['normal', 'normal / no anomaly', 'healthy', 'none', 'n/a'].includes(vp.toLowerCase());
+                const actionBoxHtml = (act !== 'HOLD' && (actSum || stopPlan)) ? (() => {
+                  const pTitle = { EXIT: '🚨 EXIT / STOP PLAN', RAISE_STOP: '🛡 RAISE STOP PLAN', PARTIAL_TRIM: '💰 PROFIT BOOK PLAN', ADD_MORE: '➕ ADD MORE PLAN' }[act] || '🛡 STOP PLAN';
+                  const pBody = (act === 'EXIT' || act === 'RAISE_STOP') ? (stopPlan || actSum) : (actSum || horizon);
+                  return pBody ? `<div style="padding:7px 9px;border-radius:6px;background:rgba(128,128,128,0.10);border-left:2px solid ${borderClr};"><div style="font-size:10px;font-weight:700;color:${borderClr};">${pTitle}</div><div style="font-size:12px;font-weight:600;margin-top:2px;">${esc(pBody)}</div></div>` : '';
+                })() : '';
                 return `
                 <details style="margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--surface-alt);border-left:3px solid ${borderClr};">
-                  <summary style="display:flex;justify-content:space-between;align-items:center;">
-                    <span style="font-size:12px;font-weight:700;">🤖 AI Review <span class="pill ${actPill}" style="margin-left:4px;">${esc(act)}</span></span>
-                    <span class="muted" style="font-size:11px;">${esc(ar.review_date || '')}</span>
+                  <summary style="cursor:pointer;">
+                    <div style="display:flex;justify-content:space-between;align-items:center;">
+                      <span style="font-size:12px;font-weight:700;">🤖 AI Review <span class="pill ${actPill}" style="margin-left:4px;">${actLabel}</span></span>
+                      <span class="muted" style="font-size:11px;">${esc(ar.review_date || '')}</span>
+                    </div>
+                    ${collapsedLine ? `<div style="font-size:11.5px;margin-top:4px;color:${act === 'HOLD' ? 'var(--muted)' : borderClr};font-weight:${act === 'HOLD' ? '500' : '600'};">${esc(collapsedLine)}</div>` : ''}
                   </summary>
                   <div style="margin-top:8px;display:flex;flex-direction:column;gap:8px;">
-                    ${ar.stop_plan ? `<div style="padding:7px 9px;border-radius:6px;background:rgba(250,178,25,0.12);"><div style="font-size:10px;font-weight:700;color:var(--amber);">🛡 STOP PLAN</div><div style="font-size:12px;font-weight:600;margin-top:2px;">${esc(ar.stop_plan)}</div></div>` : ''}
-                    ${ar.hold_horizon ? `<div style="border-top:1px solid var(--border);padding-top:6px;"><div style="font-size:10px;font-weight:700;color:var(--green);">⏱ HOLD TILL</div><div style="font-size:12px;font-weight:500;margin-top:2px;">${esc(ar.hold_horizon)}</div></div>` : ''}
+                    ${actionBoxHtml}
+                    ${horizon ? `<div style="${act !== 'HOLD' ? 'border-top:1px solid var(--border);padding-top:6px;' : ''}"><div style="font-size:10px;font-weight:700;color:var(--green);">⏱ HOLD TILL</div><div style="font-size:12px;font-weight:500;margin-top:2px;">${esc(horizon)}</div></div>` : ''}
                     ${!vpNormal ? `<div style="border-top:1px solid var(--border);padding-top:6px;"><div style="font-size:10px;font-weight:700;color:var(--primary);">📊 VOL &amp; PRICE</div><div style="font-size:12px;margin-top:2px;" class="muted">${esc(vp)}</div></div>` : ''}
                     ${ar.detailed_review ? `<div style="border-top:1px solid var(--border);padding-top:6px;"><div style="font-size:10px;font-weight:700;" class="muted">📌 KEY NOTES</div><div style="font-size:12px;white-space:pre-line;line-height:1.45;margin-top:2px;">${esc(ar.detailed_review)}</div></div>` : ''}
+                    ${(stopPlan && act !== 'EXIT' && act !== 'RAISE_STOP') ? `<div style="border-top:1px solid var(--border);padding-top:6px;"><div style="font-size:10px;font-weight:700;" class="muted">🛡 CURRENT STOP</div><div style="font-size:12px;margin-top:2px;" class="muted">${esc(stopPlan)}</div></div>` : ''}
                   </div>
                 </details>`;
               })() : ''}
-            </div>`).join('') : `<div class="empty">No open Real Trades synced from Mobile. Log trades directly in the Android app.</div>`}
+            </div>`).join('') : `<div class="empty">${sortedReal.length ? 'No holdings match this filter.' : 'No open Real Trades synced from Mobile. Log trades directly in the Android app.'}</div>`}
         `;
       } else {
         const analytics = DATA.strategy_analytics || {};
