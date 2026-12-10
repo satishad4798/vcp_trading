@@ -42,3 +42,4 @@ launchd/*.plist
 todo.md
 .env
 *.env
+backlog.md
