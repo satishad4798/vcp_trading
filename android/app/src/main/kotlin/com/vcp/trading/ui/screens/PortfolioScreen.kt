@@ -2,6 +2,8 @@ package com.vcp.trading.ui.screens
 
 import com.vcp.trading.ui.fmtCurrencyOrMasked
 import com.vcp.trading.ui.fmtIn
+import com.vcp.trading.ui.highlightAiText
+import com.vcp.trading.ui.splitAiBullets
 
 import android.content.Intent
 import android.graphics.BitmapFactory
@@ -716,13 +718,15 @@ fun PortfolioScreen(
                                     val bulletArr = aiBriefObj?.optJSONArray("advice_bullets")
                                     val bullets = if (bulletArr != null && bulletArr.length() > 0) {
                                         (0 until bulletArr.length()).map { bulletArr.optString(it) }
-                                    } else listOf(aiPortfolioAdvice)
+                                    } else splitAiBullets(aiPortfolioAdvice)
+                                    val primaryClr = MaterialTheme.colorScheme.primary
                                     bullets.forEach { b ->
                                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            Text("•", style = MaterialTheme.typography.bodySmall)
+                                            Text("•", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold, color = primaryClr)
                                             Text(
-                                                b,
+                                                highlightAiText(b, isDark, primaryClr),
                                                 style = MaterialTheme.typography.bodySmall,
+                                                lineHeight = 18.sp,
                                                 color = MaterialTheme.colorScheme.onSurface
                                             )
                                         }
@@ -2510,7 +2514,7 @@ fun HoldingItemRow(
                                 ) {
                                     Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Text(planTitle, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = actColor)
-                                        Text(planBody, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                        Text(highlightAiText(planBody, isDark, MaterialTheme.colorScheme.primary), fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
                                     }
                                 }
                             }
@@ -2519,28 +2523,28 @@ fun HoldingItemRow(
                             if (aiAct != "HOLD") HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text("⏱ HOLD TILL", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = greenColor)
-                                Text(horizon, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+                                Text(highlightAiText(horizon, isDark, MaterialTheme.colorScheme.primary), fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
                             }
                         }
                         if (!vpIsNormal) {
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text("📊 VOL & PRICE", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                                Text(vp, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(highlightAiText(vp, isDark, MaterialTheme.colorScheme.primary), fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                         if (detail.isNotBlank()) {
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text("📌 KEY NOTES", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(detail, fontSize = 11.5.sp, lineHeight = 16.sp, color = MaterialTheme.colorScheme.onSurface)
+                                Text(highlightAiText(detail, isDark, MaterialTheme.colorScheme.primary), fontSize = 11.5.sp, lineHeight = 16.sp, color = MaterialTheme.colorScheme.onSurface)
                             }
                         }
                         if (stopPlan.isNotBlank() && aiAct !in listOf("EXIT", "RAISE_STOP")) {
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text("🛡 CURRENT STOP", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(stopPlan, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(highlightAiText(stopPlan, isDark, MaterialTheme.colorScheme.primary), fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }

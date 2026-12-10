@@ -1,6 +1,8 @@
 package com.vcp.trading.ui.screens
 
 import com.vcp.trading.ui.fmtIn
+import com.vcp.trading.ui.highlightAiText
+import com.vcp.trading.ui.splitAiBullets
 
 import android.content.Intent
 import android.graphics.BitmapFactory
@@ -461,11 +463,19 @@ fun TradePlanScreen(
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.primary
                                     )
-                                    Text(
-                                        aiMarketBrief,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
+                                    val briefBullets = splitAiBullets(aiMarketBrief)
+                                    val primaryClr = MaterialTheme.colorScheme.primary
+                                    briefBullets.forEach { b ->
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Text("•", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold, color = primaryClr)
+                                            Text(
+                                                highlightAiText(b, isDark, primaryClr),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                lineHeight = 18.sp,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -903,7 +913,7 @@ fun TradePlanScreen(
                                         )
                                         Spacer(modifier = Modifier.height(4.dp))
                                         Text(
-                                            body,
+                                            highlightAiText(body, isDark, MaterialTheme.colorScheme.primary),
                                             fontSize = 12.5.sp,
                                             lineHeight = 18.sp,
                                             color = MaterialTheme.colorScheme.onSurface
@@ -1544,17 +1554,17 @@ fun RankedSignalCard(
                 if (aiThesis.isNotBlank()) {
                     Spacer(modifier = Modifier.height(3.dp))
                     Text(
-                        aiThesis,
+                        highlightAiText(aiThesis, isDark, MaterialTheme.colorScheme.primary),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                 }
                 if (aiRisks.isNotBlank()) {
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        "⚠ Risk: $aiRisks",
+                        highlightAiText("⚠ Risk: $aiRisks", isDark, MaterialTheme.colorScheme.primary),
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (isDark) Color(0xFFFAB219) else Color(0xFFE65100)
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                 }
             }

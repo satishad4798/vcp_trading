@@ -373,6 +373,21 @@
     const sign = (n) => (Number(n || 0) >= 0 ? '+' : '');
     const cls = (n) => (Number(n || 0) >= 0 ? 'green' : 'red');
     const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    const splitAiBullets = (text) => {
+      const lines = String(text || '').replace(/\\n/g, '\n').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+      const raw = lines.length === 1 ? lines[0].split(/(?<!\bRs\.)(?<=[.!?;])\s+(?=[A-Z₹])/) : lines;
+      return raw.map(s => s.replace(/^\s*(?:[-•*]|\d+[.)])\s+/, '').trim()).filter(Boolean);
+    };
+    const highlightAiHtml = (text) => {
+      let s = esc(text || '');
+      s = s.replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
+      s = s.replace(/(^|\n)([A-Z0-9&.-]{2,15}|[A-Za-z \/-]{3,24})(?=:)/g, '$1<b style="color:var(--primary)">$2</b>');
+      s = s.replace(/(₹\s?[\d,]+(?:\.\d+)?[kKlLcC]?|\b\d+-(?:EMA|SMA)\b)/g, '<b style="color:var(--primary)">$1</b>');
+      s = s.replace(/(\b(?:HOLD|ADD\s+MORE|PYRAMID|BOOK\s+PROFIT|BREAKOUT|ACCUMULATION|TARGET(?:\s+HIT)?|BUY)\b|\+\d+(?:\.\d+)?%)/gi, '<b style="color:var(--green)">$1</b>');
+      s = s.replace(/(\b(?:RAISE\s+(?:SL|STOP)|MOVE\s+(?:SL|STOP)|TRAIL(?:ING)?(?:\s+STOP|\s+GTT)?|BOOK\s+PARTIAL|PARTIAL\s+TRIM|TRIM\s+\d+%|CAUTION|WATCH)\b)/gi, '<b style="color:var(--amber)">$1</b>');
+      s = s.replace(/(\b(?:EXIT(?:\s+NOW)?|SELL(?:\s+NOW)?|STOP\s+HIT|BREACH(?:ED|ES)?|AVOID|KEY\s+RISK|FAILURE\s+RISK|CUT\s+LOSS|SL\s+HIT)\b|-\d+(?:\.\d+)?%)/gi, '<b style="color:var(--red)">$1</b>');
+      return s;
+    };
 
     function toggleTheme() {
       document.body.classList.toggle('light');
@@ -1172,7 +1187,7 @@
       const aiBriefBanner = (mode === 'actionable' && aiBrief && aiBrief.market_brief) ? `
         <div class="card" style="margin-bottom:14px;border-color:var(--primary);">
           <div style="font-weight:700;color:var(--primary);font-size:13px;">✨ AI Earnings &amp; Market Brief${aiBrief.review_date ? ` (${esc(aiBrief.review_date)}${isStaleBrief ? ' · tap Gemini AI on mobile to refresh' : ''})` : ''}</div>
-          <div style="font-size:12.5px;white-space:pre-line;">${esc(aiBrief.market_brief)}</div>
+          <ul style="font-size:12.5px;margin:4px 0 0;padding-left:18px;line-height:1.5;">${splitAiBullets(aiBrief.market_brief).map(b => `<li>${highlightAiHtml(b)}</li>`).join('')}</ul>
         </div>` : '';
 
       const swapBanner = (mode === 'actionable' && swaps.length) ? `
@@ -1218,8 +1233,8 @@
               ${rrTxt ? `<span style="font-size:12px;font-weight:700;" class="green">${rrTxt}</span>` : ''}
             </div>
             ${s.ai_catalyst ? `<div style="font-size:12px;font-weight:600;color:var(--primary);">📰 ${esc(s.ai_catalyst)}</div>` : ''}
-            ${s.ai_thesis ? `<div style="font-size:12.5px;color:var(--muted);">${esc(s.ai_thesis)}</div>` : ''}
-            ${s.ai_risks ? `<div style="font-size:12px;color:var(--amber);">⚠ Risk: ${esc(s.ai_risks)}</div>` : ''}
+            ${s.ai_thesis ? `<div style="font-size:12.5px;line-height:1.45;">${highlightAiHtml(s.ai_thesis)}</div>` : ''}
+            ${s.ai_risks ? `<div style="font-size:12px;">${highlightAiHtml('⚠ Risk: ' + s.ai_risks)}</div>` : ''}
           </div>` : '';
 
         return `
@@ -1375,7 +1390,7 @@
         const adviceHtml = (aiBrief && aiBrief.portfolio_advice) ? `
           <div class="card" style="margin-bottom:14px;border-color:var(--primary);">
             <div style="font-weight:700;color:var(--green);font-size:13px;">💼 AI Holdings Advice${aiBrief.review_date ? ` (${esc(aiBrief.review_date)})` : ''}</div>
-            <ul style="font-size:12.5px;margin:4px 0 0;padding-left:18px;">${(aiBrief.advice_bullets || [aiBrief.portfolio_advice]).map(b => `<li>${esc(b)}</li>`).join('')}</ul>
+            <ul style="font-size:12.5px;margin:4px 0 0;padding-left:18px;line-height:1.5;">${(aiBrief.advice_bullets || splitAiBullets(aiBrief.portfolio_advice)).map(b => `<li>${highlightAiHtml(b)}</li>`).join('')}</ul>
           </div>` : '';
         const renderGroupedNewsCard = ({ titlePrefix, items, expanded, stateKey, borderColor, titleColor, showScopeBadge, neutralTxt, neutralStyle, dismissible }) => {
           if (!items.length) return '';
@@ -1537,7 +1552,7 @@
                 const actionBoxHtml = (act !== 'HOLD' && (actSum || stopPlan)) ? (() => {
                   const pTitle = { EXIT: '🚨 EXIT / STOP PLAN', RAISE_STOP: '🛡 RAISE STOP PLAN', PARTIAL_TRIM: '💰 PROFIT BOOK PLAN', ADD_MORE: '➕ ADD MORE PLAN' }[act] || '🛡 STOP PLAN';
                   const pBody = (act === 'EXIT' || act === 'RAISE_STOP') ? (stopPlan || actSum) : (actSum || horizon);
-                  return pBody ? `<div style="padding:7px 9px;border-radius:6px;background:rgba(128,128,128,0.10);border-left:2px solid ${borderClr};"><div style="font-size:10px;font-weight:700;color:${borderClr};">${pTitle}</div><div style="font-size:12px;font-weight:600;margin-top:2px;">${esc(pBody)}</div></div>` : '';
+                  return pBody ? `<div style="padding:7px 9px;border-radius:6px;background:rgba(128,128,128,0.10);border-left:2px solid ${borderClr};"><div style="font-size:10px;font-weight:700;color:${borderClr};">${pTitle}</div><div style="font-size:12px;font-weight:500;margin-top:2px;">${highlightAiHtml(pBody)}</div></div>` : '';
                 })() : '';
                 return `
                 <details style="margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--surface-alt);border-left:3px solid ${borderClr};">
@@ -1550,10 +1565,10 @@
                   </summary>
                   <div style="margin-top:8px;display:flex;flex-direction:column;gap:8px;">
                     ${actionBoxHtml}
-                    ${horizon ? `<div style="${act !== 'HOLD' ? 'border-top:1px solid var(--border);padding-top:6px;' : ''}"><div style="font-size:10px;font-weight:700;color:var(--green);">⏱ HOLD TILL</div><div style="font-size:12px;font-weight:500;margin-top:2px;">${esc(horizon)}</div></div>` : ''}
-                    ${!vpNormal ? `<div style="border-top:1px solid var(--border);padding-top:6px;"><div style="font-size:10px;font-weight:700;color:var(--primary);">📊 VOL &amp; PRICE</div><div style="font-size:12px;margin-top:2px;" class="muted">${esc(vp)}</div></div>` : ''}
-                    ${ar.detailed_review ? `<div style="border-top:1px solid var(--border);padding-top:6px;"><div style="font-size:10px;font-weight:700;" class="muted">📌 KEY NOTES</div><div style="font-size:12px;white-space:pre-line;line-height:1.45;margin-top:2px;">${esc(ar.detailed_review)}</div></div>` : ''}
-                    ${(stopPlan && act !== 'EXIT' && act !== 'RAISE_STOP') ? `<div style="border-top:1px solid var(--border);padding-top:6px;"><div style="font-size:10px;font-weight:700;" class="muted">🛡 CURRENT STOP</div><div style="font-size:12px;margin-top:2px;" class="muted">${esc(stopPlan)}</div></div>` : ''}
+                    ${horizon ? `<div style="${act !== 'HOLD' ? 'border-top:1px solid var(--border);padding-top:6px;' : ''}"><div style="font-size:10px;font-weight:700;color:var(--green);">⏱ HOLD TILL</div><div style="font-size:12px;font-weight:500;margin-top:2px;">${highlightAiHtml(horizon)}</div></div>` : ''}
+                    ${!vpNormal ? `<div style="border-top:1px solid var(--border);padding-top:6px;"><div style="font-size:10px;font-weight:700;color:var(--primary);">📊 VOL &amp; PRICE</div><div style="font-size:12px;margin-top:2px;">${highlightAiHtml(vp)}</div></div>` : ''}
+                    ${ar.detailed_review ? `<div style="border-top:1px solid var(--border);padding-top:6px;"><div style="font-size:10px;font-weight:700;" class="muted">📌 KEY NOTES</div><div style="font-size:12px;white-space:pre-line;line-height:1.45;margin-top:2px;">${highlightAiHtml(ar.detailed_review)}</div></div>` : ''}
+                    ${(stopPlan && act !== 'EXIT' && act !== 'RAISE_STOP') ? `<div style="border-top:1px solid var(--border);padding-top:6px;"><div style="font-size:10px;font-weight:700;" class="muted">🛡 CURRENT STOP</div><div style="font-size:12px;margin-top:2px;">${highlightAiHtml(stopPlan)}</div></div>` : ''}
                   </div>
                 </details>`;
               })() : ''}

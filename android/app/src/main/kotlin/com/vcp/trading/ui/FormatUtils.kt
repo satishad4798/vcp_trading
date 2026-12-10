@@ -1,5 +1,10 @@
 package com.vcp.trading.ui
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import java.util.Locale
 import kotlin.math.abs
 
@@ -26,3 +31,85 @@ fun fmtCurrencyOrMasked(
     prefix: String = "",
     privacyMode: Boolean = false
 ): String = if (privacyMode) "₹•••••" else "$prefix₹${fmtIn(value, decimals)}"
+
+fun splitAiBullets(text: String): List<String> {
+    val normalized = text.replace("\\n", "\n").trim()
+    if (normalized.isBlank()) return emptyList()
+    val lines = normalized.lines().map { it.trim() }.filter { it.isNotBlank() }
+    val raw = if (lines.size == 1) {
+        lines[0].split(Regex("(?<!\\bRs\\.)(?<=[.!?;])\\s+(?=[A-Z₹])"))
+    } else lines
+    return raw.map { it.replace(Regex("^\\s*(?:[-•*]|\\d+[.)])\\s+"), "").trim() }.filter { it.isNotBlank() }
+}
+
+private val AI_RED_REGEX = Regex(
+    "(?i)\\b(?:EXIT(?:\\s+NOW)?|SELL(?:\\s+NOW)?|STOP\\s+HIT|BREACH(?:ED|ES)?|AVOID|KEY\\s+RISK|FAILURE\\s+RISK|CUT\\s+LOSS|SL\\s+HIT)\\b|-\\d+(?:\\.\\d+)?%"
+)
+private val AI_AMBER_REGEX = Regex(
+    "(?i)\\b(?:RAISE\\s+(?:SL|STOP)|MOVE\\s+(?:SL|STOP)|TRAIL(?:ING)?(?:\\s+STOP|\\s+GTT)?|BOOK\\s+PARTIAL|PARTIAL\\s+TRIM|TRIM\\s+\\d+%|CAUTION|WATCH)\\b"
+)
+private val AI_GREEN_REGEX = Regex(
+    "(?i)\\b(?:HOLD|ADD\\s+MORE|PYRAMID|BOOK\\s+PROFIT|BREAKOUT|ACCUMULATION|TARGET(?:\\s+HIT)?|BUY)\\b|\\+\\d+(?:\\.\\d+)?%"
+)
+private val AI_PRIMARY_REGEX = Regex(
+    "₹\\s?[\\d,]+(?:\\.\\d+)?[kKlLcC]?|\\b\\d+-(?:EMA|SMA)\\b"
+)
+private val AI_LEAD_LABEL_REGEX = Regex("^([A-Z0-9&.-]{2,15}|[A-Za-z /&-]{3,24})(?=:)")
+
+fun highlightAiText(
+    text: String,
+    isDark: Boolean,
+    primaryColor: Color = if (isDark) Color(0xFF5EA1FF) else Color(0xFF1565C0)
+): AnnotatedString {
+    val boldRanges = mutableListOf<Pair<Int, Int>>()
+    val clean = StringBuilder()
+    var i = 0
+    while (i < text.length) {
+        if (i + 1 < text.length && text[i] == '*' && text[i + 1] == '*') {
+            val end = text.indexOf("**", i + 2)
+            if (end > i + 2) {
+                val startIdx = clean.length
+                clean.append(text.substring(i + 2, end))
+                boldRanges.add(startIdx to clean.length)
+                i = end + 2
+                continue
+            }
+        }
+        clean.append(text[i])
+        i++
+    }
+    val str = clean.toString()
+    val redColor = if (isDark) Color(0xFFEB5757) else Color(0xFFC62828)
+    val amberColor = if (isDark) Color(0xFFFAB219) else Color(0xFFE65100)
+    val greenColor = if (isDark) Color(0xFF00C087) else Color(0xFF2E7D32)
+
+    return buildAnnotatedString {
+        append(str)
+        for ((s, e) in boldRanges) {
+            if (s < e) addStyle(SpanStyle(fontWeight = FontWeight.Bold), s, e)
+        }
+        for (lineMatch in Regex("[^\\n]+").findAll(str)) {
+            val lineOff = lineMatch.range.first
+            AI_LEAD_LABEL_REGEX.find(lineMatch.value)?.let { lm ->
+                addStyle(
+                    SpanStyle(fontWeight = FontWeight.Bold, color = primaryColor),
+                    lineOff + lm.range.first,
+                    lineOff + lm.range.last + 1
+                )
+            }
+        }
+        fun applyColorRegex(rx: Regex, color: Color) {
+            for (m in rx.findAll(str)) {
+                addStyle(
+                    SpanStyle(fontWeight = FontWeight.Bold, color = color),
+                    m.range.first,
+                    m.range.last + 1
+                )
+            }
+        }
+        applyColorRegex(AI_PRIMARY_REGEX, primaryColor)
+        applyColorRegex(AI_GREEN_REGEX, greenColor)
+        applyColorRegex(AI_AMBER_REGEX, amberColor)
+        applyColorRegex(AI_RED_REGEX, redColor)
+    }
+}
