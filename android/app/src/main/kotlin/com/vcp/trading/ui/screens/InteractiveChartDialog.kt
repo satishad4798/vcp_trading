@@ -53,8 +53,8 @@ fun InteractiveChartDialog(
     val dataDir = remember { VcpApp.getDataDir(context) }
     val isDark = LocalIsDarkTheme.current
 
-    // 4: TradingView Live, 0: VCP Setup (6M Contractions + Volume Spikes), 1: Live 1D (5m), 2: Live 5D (15m), 3: Static Dossier PNG
-    var selectedChartMode by remember { mutableIntStateOf(4) }
+    // 0: VCP Contractions (6M Contractions + Volume Spikes), 4: TradingView Live, 1: Live 1D (5m), 2: Live 5D (15m), 3: Static Dossier PNG
+    var selectedChartMode by remember { mutableIntStateOf(0) }
     var chartJson by remember { mutableStateOf<String?>(null) }
     var isLoading by remember { mutableStateOf(true) }
     var loadError by remember { mutableStateOf<String?>(null) }
@@ -172,7 +172,7 @@ fun InteractiveChartDialog(
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
 
-                // Mode Selector Bar (TradingView Live vs In-App VCP Contractions/Volume vs Intraday Live)
+                // Mode Selector Bar (VCP Contractions FIRST, then TradingView Live, then 1D/5D/Dossier)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -180,14 +180,14 @@ fun InteractiveChartDialog(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     FilterChip(
+                        selected = selectedChartMode == 0,
+                        onClick = { selectedChartMode = 0 },
+                        label = { Text("📐 VCP Contractions", fontSize = 11.sp) }
+                    )
+                    FilterChip(
                         selected = selectedChartMode == 4,
                         onClick = { selectedChartMode = 4 },
                         label = { Text("📈 TradingView", fontSize = 11.sp) }
-                    )
-                    FilterChip(
-                        selected = selectedChartMode == 0,
-                        onClick = { selectedChartMode = 0 },
-                        label = { Text("📐 VCP", fontSize = 11.sp) }
                     )
                     FilterChip(
                         selected = selectedChartMode == 1,
@@ -292,7 +292,7 @@ fun InteractiveChartDialog(
     }
 }
 
-private fun buildVcpCanvasHtml(isDark: Boolean): String {
+fun buildVcpCanvasHtml(isDark: Boolean): String {
     val bg = if (isDark) "#0f1215" else "#ffffff"
     val fg = if (isDark) "#e6edf3" else "#111827"
     val muted = if (isDark) "#8b949e" else "#6b7280"

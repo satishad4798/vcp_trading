@@ -646,30 +646,7 @@
           ctx.fillRect(x - cwBar / 2, vy, cwBar, vh);
           ctx.fillStyle = '#fab219';
           ctx.beginPath(); ctx.arc(x, Math.max(volTop, vy - 3), 2.3, 0, Math.PI * 2); ctx.fill();
-        } else if (STATE.ordTab === 'real') {
-        const totPnl = realClosed.reduce((a, b) => a + (b.realized_pnl || 0), 0);
-        const wins = realClosed.filter(b => (b.realized_pnl || 0) > 0).length;
-        const winPct = realClosed.length ? (wins / realClosed.length) * 100 : 0;
-        const rList = realClosed.map(b => b.r_multiple).filter(r => r !== null && r !== undefined);
-        const avgR = rList.length ? rList.reduce((a, b) => a + b, 0) / rList.length : 0;
-        bodyHtml = realClosed.length ? `
-          <div class="summary-card" style="margin-bottom:14px;">
-            <div><div class="metric-label">Realized P&amp;L</div><div class="metric-val ${cls(totPnl)}">${sign(totPnl)}₹${fmtNum(totPnl)}</div></div>
-            <div><div class="metric-label">Win Rate</div><div class="metric-val">${fmtNum(winPct, 0)}% (${wins}/${realClosed.length})</div></div>
-            <div><div class="metric-label">Avg R</div><div class="metric-val ${cls(avgR)}">${sign(avgR)}${fmtNum(avgR)}R</div></div>
-          </div>
-          <div class="grid">
-            ${realClosed.map(t => `
-              <div class="card">
-                <div class="card-head">
-                  <span class="sym">${esc(t.symbol)}</span>
-                  <span style="font-weight:700;" class="${cls(t.realized_pnl)}">${sign(t.realized_pnl)}₹${fmtNum(t.realized_pnl)}${t.r_multiple != null ? ` (${sign(t.r_multiple)}${fmtNum(t.r_multiple)}R)` : ''}</span>
-                </div>
-                <div class="muted" style="font-size:12px;">Entry ₹${fmtNum(t.entry_price)} → Exit ₹${fmtNum(t.avg_exit_price)} • ${t.holding_days || 0}d</div>
-                <div class="muted" style="font-size:11px;margin-top:4px;">${esc(t.exit_date)} • ${esc(t.exit_reason)}</div>
-              </div>`).join('')}
-          </div>` : `<div class="empty">No closed Real Trades yet.</div>`;
-      } else {
+        } else {
           ctx.fillStyle = up ? 'rgba(0,192,135,0.28)' : 'rgba(235,87,87,0.28)';
           ctx.fillRect(x - cwBar / 2, vy, cwBar, vh);
         }
@@ -1243,12 +1220,24 @@
         const why = (s.why_bullets || []).map(w => `<li>${highlightAiHtml(w)}</li>`).join('');
         const cau = (s.cautions || []).map(c => `<li>${highlightAiHtml(c)}</li>`).join('');
         tabBody = `
-          ${s.chart_path ? `<img src="${esc(s.chart_path)}" class="dossier-img" style="margin-bottom:12px;" onclick="openChartModal('${esc(sym)}','${esc(s.chart_path)}',${pivot},${stop},${close},'dossier')" />` : `<div style="margin-bottom:12px;"><button onclick="openChartModal('${esc(sym)}','',${pivot},${stop},${close},'tv')">📈 Open Interactive Live Chart</button></div>`}
+          <div class="card" style="margin-bottom:12px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+              <div style="display:flex;gap:6px;">
+                <button class="chip active" onclick="loadWebChartRange('${esc(sym)}','6mo')">📐 VCP Contractions</button>
+                <button class="chip" onclick="openChartModal('${esc(sym)}','${esc(s.chart_path || '')}',${pivot},${stop},${close},'tv')">📈 TradingView</button>
+                ${s.chart_path ? `<button class="chip" onclick="openChartModal('${esc(sym)}','${esc(s.chart_path)}',${pivot},${stop},${close},'dossier')">Dossier</button>` : ''}
+              </div>
+              <button onclick="openChartModal('${esc(sym)}','${esc(s.chart_path || '')}',${pivot},${stop},${close},'6mo')" style="font-size:11px;">Full Screen ↗</button>
+            </div>
+            <div id="vcp-chart-hud" class="muted" style="font-size:11.5px;margin-bottom:6px;">Loading VCP Contractions (${esc(sym)})...</div>
+            <canvas id="vcp-web-canvas" style="width:100%;height:260px;display:block;border-radius:8px;background:var(--surface-alt);"></canvas>
+          </div>
           ${(s.suggested_qty || s.order_spec) ? `<div class="card" style="margin-bottom:12px;"><div style="font-weight:700;color:var(--primary);font-size:12px;">📏 1% Risk Sizing &amp; Order Spec</div><div style="font-size:13px;margin-top:4px;">Buy <b>${s.suggested_qty || 0} qty</b> • Alloc <b>₹${fmtInt(s.suggested_alloc || 0)}</b></div>${s.order_spec ? `<div class="muted" style="font-size:12px;margin-top:2px;">${esc(s.order_spec)}</div>` : ''}</div>` : ''}
           ${(s.contractions || why) ? `<div class="card" style="margin-bottom:12px;"><div style="font-weight:700;color:var(--primary);font-size:12px;">🎯 VCP Setup Breakdown</div>${s.contractions ? `<div style="font-size:12px;font-weight:600;margin-top:4px;">Contractions: ${esc(s.contractions)}</div>` : ''}<ul class="bullets" style="margin-top:4px;">${why}</ul></div>` : ''}
           ${cau ? `<div class="card" style="margin-bottom:12px;border-color:var(--amber);"><div style="font-weight:700;color:var(--amber);font-size:12px;">⚠️ Cautions &amp; Risk Rules</div><ul class="bullets" style="margin-top:4px;">${cau}</ul></div>` : ''}
           ${s.user_note ? `<div class="card" style="border-color:var(--amber);">📝 <b>Personal Note:</b> ${esc(s.user_note)}</div>` : ''}
         `;
+        setTimeout(() => loadWebChartRange(sym, '6mo'), 20);
       } else if (_HUB_TAB === 'ai') {
         const sec = (t, b, c = 'var(--primary)') => (b && b !== 'null') ? `<div class="card" style="margin-bottom:10px;"><div style="font-weight:700;color:${c};font-size:12px;">${t}</div><div style="font-size:12.5px;white-space:pre-line;margin-top:4px;">${highlightAiHtml(b)}</div></div>` : '';
         tabBody = `
@@ -1775,29 +1764,6 @@
               })() : ''}
             </div>`).join('') : `<div class="empty">${sortedReal.length ? 'No holdings match this filter.' : 'No open Real Trades synced from Mobile. Log trades directly in the Android app.'}</div>`}
         `;
-      } else if (STATE.ordTab === 'real') {
-        const totPnl = realClosed.reduce((a, b) => a + (b.realized_pnl || 0), 0);
-        const wins = realClosed.filter(b => (b.realized_pnl || 0) > 0).length;
-        const winPct = realClosed.length ? (wins / realClosed.length) * 100 : 0;
-        const rList = realClosed.map(b => b.r_multiple).filter(r => r !== null && r !== undefined);
-        const avgR = rList.length ? rList.reduce((a, b) => a + b, 0) / rList.length : 0;
-        bodyHtml = realClosed.length ? `
-          <div class="summary-card" style="margin-bottom:14px;">
-            <div><div class="metric-label">Realized P&amp;L</div><div class="metric-val ${cls(totPnl)}">${sign(totPnl)}₹${fmtNum(totPnl)}</div></div>
-            <div><div class="metric-label">Win Rate</div><div class="metric-val">${fmtNum(winPct, 0)}% (${wins}/${realClosed.length})</div></div>
-            <div><div class="metric-label">Avg R</div><div class="metric-val ${cls(avgR)}">${sign(avgR)}${fmtNum(avgR)}R</div></div>
-          </div>
-          <div class="grid">
-            ${realClosed.map(t => `
-              <div class="card">
-                <div class="card-head">
-                  <span class="sym">${esc(t.symbol)}</span>
-                  <span style="font-weight:700;" class="${cls(t.realized_pnl)}">${sign(t.realized_pnl)}₹${fmtNum(t.realized_pnl)}${t.r_multiple != null ? ` (${sign(t.r_multiple)}${fmtNum(t.r_multiple)}R)` : ''}</span>
-                </div>
-                <div class="muted" style="font-size:12px;">Entry ₹${fmtNum(t.entry_price)} → Exit ₹${fmtNum(t.avg_exit_price)} • ${t.holding_days || 0}d</div>
-                <div class="muted" style="font-size:11px;margin-top:4px;">${esc(t.exit_date)} • ${esc(t.exit_reason)}</div>
-              </div>`).join('')}
-          </div>` : `<div class="empty">No closed Real Trades yet.</div>`;
       } else {
         const analytics = DATA.strategy_analytics || {};
         const rStats = analytics.real || {};

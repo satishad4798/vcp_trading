@@ -38,6 +38,7 @@ import com.vcp.trading.VcpApp
 import com.vcp.trading.ui.fmtIn
 import com.vcp.trading.ui.highlightAiText
 import com.vcp.trading.ui.screens.InAppArticleDialog
+import com.vcp.trading.ui.screens.buildVcpCanvasHtml
 import com.vcp.trading.ui.theme.LocalIsDarkTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -106,10 +107,29 @@ fun StockDecisionDialog(
     }
 
     var selectedTab by remember(symbol) { mutableIntStateOf(0) }
-    var chartSubMode by remember(symbol) { mutableIntStateOf(if (chartPath.isNotBlank() && File(chartPath).exists()) 0 else 1) } // 0=Python VCP, 1=TradingView
+    var chartSubMode by remember(symbol) { mutableIntStateOf(0) } // 0=VCP Contractions (6M), 1=TradingView, 2=Static Dossier PNG
+    var vcpChartJson by remember(symbol) { mutableStateOf<String?>(null) }
+    var vcpChartLoading by remember(symbol) { mutableStateOf(true) }
+    var vcpWebRef by remember(symbol) { mutableStateOf<WebView?>(null) }
     var freshNewsList by remember(symbol) { mutableStateOf<List<JSONObject>?>(null) }
     var isFetchingNews by remember(symbol) { mutableStateOf(false) }
     var readingArticle by remember { mutableStateOf<Pair<String, String>?>(null) }
+
+    LaunchedEffect(symbol) {
+        vcpChartLoading = true
+        val raw = withContext(Dispatchers.IO) {
+            runCatching {
+                Python.getInstance().getModule("app_entry")
+                    .callAttr("get_stock_chart_data", dataDir.absolutePath, symbol, "6mo")
+                    .toString()
+            }.getOrNull()
+        }
+        if (raw != null && runCatching { JSONObject(raw).optBoolean("success", false) }.getOrDefault(false)) {
+            vcpChartJson = raw
+            vcpWebRef?.evaluateJavascript("if (window.renderVcpChart) window.renderVcpChart($raw);", null)
+        }
+        vcpChartLoading = false
+    }
 
     val cachedKeyNews = remember(symbol, statusJson) {
         val arr = statusJson?.optJSONArray("all_news") ?: JSONArray()
@@ -286,24 +306,31 @@ fun StockDecisionDialog(
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                         ) {
                             Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                val chartFile = remember(chartPath) { File(chartPath) }
+                                val hasPng = chartPath.isNotBlank() && chartFile.exists()
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        if (chartPath.isNotBlank() && File(chartPath).exists()) {
-                                            FilterChip(
-                                                selected = chartSubMode == 0,
-                                                onClick = { chartSubMode = 0 },
-                                                label = { Text("📐 VCP Chart", fontSize = 11.sp) }
-                                            )
-                                        }
+                                        FilterChip(
+                                            selected = chartSubMode == 0,
+                                            onClick = { chartSubMode = 0 },
+                                            label = { Text("📐 VCP Contractions", fontSize = 11.sp) }
+                                        )
                                         FilterChip(
                                             selected = chartSubMode == 1,
                                             onClick = { chartSubMode = 1 },
                                             label = { Text("📈 TradingView", fontSize = 11.sp) }
                                         )
+                                        if (hasPng) {
+                                            FilterChip(
+                                                selected = chartSubMode == 2,
+                                                onClick = { chartSubMode = 2 },
+                                                label = { Text("Dossier", fontSize = 11.sp) }
+                                            )
+                                        }
                                     }
                                     TextButton(
                                         onClick = onOpenLiveChart,
@@ -314,9 +341,37 @@ fun StockDecisionDialog(
                                     }
                                 }
 
-                                val chartFile = remember(chartPath) { File(chartPath) }
-                                val hasPng = chartPath.isNotBlank() && chartFile.exists()
-                                if (chartSubMode == 0 && hasPng) {
+                                if (chartSubMode == 0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(260.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(if (isDark) Color(0xFF0F1215) else Color(0xFFFFFFFF))
+                                    ) {
+                                        AndroidView(
+                                            factory = { ctx ->
+                                                WebView(ctx).apply {
+                                                    settings.javaScriptEnabled = true
+                                                    settings.domStorageEnabled = true
+                                                    webViewClient = object : WebViewClient() {
+                                                        override fun onPageFinished(view: WebView?, url: String?) {
+                                                            vcpChartJson?.let { raw ->
+                                                                view?.evaluateJavascript("if (window.renderVcpChart) window.renderVcpChart($raw);", null)
+                                                            }
+                                                        }
+                                                    }
+                                                    loadDataWithBaseURL(null, buildVcpCanvasHtml(isDark), "text/html", "UTF-8", null)
+                                                    vcpWebRef = this
+                                                }
+                                            },
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                        if (vcpChartLoading) {
+                                            CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+                                        }
+                                    }
+                                } else if (chartSubMode == 2 && hasPng) {
                                     val bitmap = remember(chartFile) { BitmapFactory.decodeFile(chartFile.absolutePath) }
                                     if (bitmap != null) {
                                         Image(
@@ -324,7 +379,7 @@ fun StockDecisionDialog(
                                             contentDescription = "Python VCP Chart for $symbol",
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .height(210.dp)
+                                                .height(220.dp)
                                                 .clip(RoundedCornerShape(8.dp))
                                                 .clickable(onClick = onOpenLiveChart),
                                             contentScale = ContentScale.Fit
