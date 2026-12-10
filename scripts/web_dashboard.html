@@ -766,7 +766,12 @@
         const candleSeries = chart.addCandlestickSeries({
           upColor: '#00c087', downColor: '#eb5757',
           borderUpColor: '#00c087', borderDownColor: '#eb5757',
-          wickUpColor: '#00c087', wickDownColor: '#eb5757'
+          wickUpColor: '#00c087', wickDownColor: '#eb5757',
+          priceLineVisible: true,
+          lastValueVisible: true,
+          priceLineColor: 'rgba(0, 192, 135, 0.28)',
+          priceLineWidth: 1,
+          priceLineStyle: 2
         });
         const volSeries = chart.addHistogramSeries({
           priceFormat: { type: 'volume' },
@@ -799,12 +804,6 @@
         candleSeries.setData(candlePts);
         volSeries.setData(volPts);
 
-        if (pivotVal > 0) {
-          candleSeries.createPriceLine({ price: pivotVal, color: '#00c087', lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: 'Pivot' });
-        }
-        if (stopVal > 0) {
-          candleSeries.createPriceLine({ price: stopVal, color: '#eb5757', lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: 'Stop' });
-        }
         if ((data.contractions || []).length) {
           const markers = [];
           const cCols = ['#5ea1ff', '#fab219', '#00c087', '#ce93d8'];
@@ -851,12 +850,13 @@
         const priceH = (H - padT - padB) * 0.72, volTop = padT + priceH + 14, volH = H - volTop - padB;
         let minP = Infinity, maxP = -Infinity, maxV = 1;
         candles.forEach(c => { if (c.l < minP) minP = c.l; if (c.h > maxP) maxP = c.h; if (c.v > maxV) maxV = c.v; });
-        if (pivotVal > 0) maxP = Math.max(maxP, pivotVal * 1.01);
-        if (stopVal > 0) minP = Math.min(minP, stopVal * 0.99);
         const pSpan = Math.max(1e-6, maxP - minP); minP -= pSpan * 0.05; maxP += pSpan * 0.08;
         const yOf = p => padT + (maxP - p) / (maxP - minP) * priceH;
         const stepX = (W - padL - padR) / candles.length, xOf = i => padL + (i + 0.5) * stepX;
         const barW = Math.max(1.8, stepX * 0.68);
+        const curY = yOf(candles[candles.length - 1].c);
+        ctx.save(); ctx.setLineDash([4, 4]); ctx.strokeStyle = 'rgba(0, 192, 135, 0.28)'; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(padL, curY); ctx.lineTo(W - padR, curY); ctx.stroke(); ctx.restore();
         candles.forEach((c, i) => {
           const x = xOf(i), up = c.c >= c.o, col = up ? '#00c087' : '#eb5757';
           ctx.strokeStyle = col; ctx.beginPath(); ctx.moveTo(x, yOf(c.h)); ctx.lineTo(x, yOf(c.l)); ctx.stroke();
