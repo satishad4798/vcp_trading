@@ -1256,12 +1256,14 @@
       }).join('');
 
       return `
+        ${mode === 'actionable' ? `
+          <div style="display:flex;border-bottom:1px solid var(--border);margin-bottom:12px;background:var(--surface);border-radius:8px 8px 0 0;">
+            <button onclick="STATE.planSubTab='PLAN';render()" style="flex:1;padding:10px;border:none;background:transparent;color:${STATE.planSubTab === 'PLAN' ? 'var(--primary)' : 'var(--muted)'};font-weight:700;font-size:13px;border-bottom:2px solid ${STATE.planSubTab === 'PLAN' ? 'var(--primary)' : 'transparent'};border-radius:0;cursor:pointer;">Actionable Plan (${actionable.length})</button>
+            <button onclick="STATE.planSubTab='FAV';render()" style="flex:1;padding:10px;border:none;background:transparent;color:${STATE.planSubTab === 'FAV' ? 'var(--primary)' : 'var(--muted)'};font-weight:700;font-size:13px;border-bottom:2px solid ${STATE.planSubTab === 'FAV' ? 'var(--primary)' : 'transparent'};border-radius:0;cursor:pointer;">★ Favourites (${favorites.length})</button>
+          </div>` : ''}
         <div class="subtabs">
           <div class="chip-row">
-            ${mode === 'actionable' ? `
-              <div class="chip ${STATE.planSubTab === 'PLAN' ? 'active' : ''}" onclick="STATE.planSubTab='PLAN';render()">Actionable Plan (${actionable.length})</div>
-              <div class="chip ${STATE.planSubTab === 'FAV' ? 'active' : ''}" onclick="STATE.planSubTab='FAV';render()">★ Favourites (${favorites.length})</div>
-            ` : `<span style="font-weight:700;font-size:15px;">Watchlist (${signals.length})</span>`}
+            ${mode === 'actionable' ? '' : `<span style="font-weight:700;font-size:15px;">Watchlist (${signals.length})</span>`}
             <button onclick="openSingleStockModal()">🔍 Check Stock</button>
           </div>
           <div class="chip-row">

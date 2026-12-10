@@ -225,31 +225,56 @@ fun TradePlanScreen(
         }
     }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (mode == "actionable") {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        FilterChip(
-                            selected = planSubTab == "PLAN",
-                            onClick = { planSubTab = "PLAN" },
-                            label = { Text("Actionable Plan (${actionableSignals.size})", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
-                        )
-                        FilterChip(
-                            selected = planSubTab == "FAV",
-                            onClick = { planSubTab = "FAV" },
-                            label = { Text("★ Favourites (${favoritesList.size})", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
-                        )
-                    }
+    Scaffold(
+        contentWindowInsets = WindowInsets(0.dp),
+        topBar = {
+            if (mode == "actionable") {
+                val selIdx = if (planSubTab == "FAV") 1 else 0
+                TabRow(
+                    selectedTabIndex = selIdx,
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    contentColor = MaterialTheme.colorScheme.primary
+                ) {
+                    Tab(
+                        selected = selIdx == 0,
+                        onClick = { planSubTab = "PLAN" },
+                        text = {
+                            Text(
+                                "Actionable Plan (${actionableSignals.size})",
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.5.sp,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    )
+                    Tab(
+                        selected = selIdx == 1,
+                        onClick = { planSubTab = "FAV" },
+                        text = {
+                            Text(
+                                "★ Favourites (${favoritesList.size})",
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.5.sp,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    )
                 }
-                // Compact Section Header + Date (scrolls with content)
+            }
+        }
+    ) { innerPad ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPad),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    // Compact Section Header + Date (scrolls with content)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -507,6 +532,7 @@ fun TradePlanScreen(
                         )
                     }
         }
+    }
     }
 
     editingNoteFor?.let { (noteSym, existingNote) ->
