@@ -62,9 +62,7 @@ fun InteractiveChartDialog(
     var isLoading by remember(symbol) { mutableStateOf(true) }
     var loadError by remember(symbol) { mutableStateOf<String?>(null) }
     var webViewRef by remember(symbol) { mutableStateOf<WebView?>(null) }
-    var forceLandscape by remember { mutableStateOf(true) }
-
-    com.vcp.trading.ui.ChartOrientationEffect(forceLandscape)
+    var forceLandscape by remember { mutableStateOf(false) }
 
     val hasDossier = remember(chartPath) {
         chartPath.isNotBlank() && File(chartPath).exists()

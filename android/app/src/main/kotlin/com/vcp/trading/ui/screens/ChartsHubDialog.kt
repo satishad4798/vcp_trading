@@ -29,7 +29,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -138,10 +138,8 @@ fun ChartsHubDialog(
     var layoutMode by remember { mutableIntStateOf(if (startInFocus) 1 else 0) } // 0=1-Row (default), 1=Focus Carousel (NO 2x2 on mobile)
     var rangeKey by remember { mutableStateOf("6mo") } // 6mo | 1y | max | 1d | 5d
     var focusStartIndex by remember { mutableIntStateOf(0) }
-    var forceLandscape by remember { mutableStateOf(true) }
-
-    ChartOrientationEffect(forceLandscape)
-    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    var landscapeChart by remember { mutableStateOf(true) }
+    val isLandscape = false
 
     val portfolioList = remember(statusJson) { buildChartSourceList(statusJson, "PORTFOLIO") }
     val actionableList = remember(statusJson) { buildChartSourceList(statusJson, "ACTIONABLE") }
@@ -204,7 +202,7 @@ fun ChartsHubDialog(
                     initialPage = focusStartIndex.coerceIn(0, maxOf(0, currentItems.lastIndex)),
                     sourceKey = sourceKey,
                     rangeKey = rangeKey,
-                    forceLandscape = forceLandscape,
+                    forceLandscape = landscapeChart,
                     isLandscape = isLandscape,
                     privacyMode = privacyMode,
                     dataDirPath = dataDir.absolutePath,
@@ -214,7 +212,7 @@ fun ChartsHubDialog(
                     favCount = favList.size,
                     onSourceChange = { sourceKey = it; focusStartIndex = 0 },
                     onRangeChange = { rangeKey = it },
-                    onToggleOrientation = { forceLandscape = !forceLandscape },
+                    onToggleOrientation = { landscapeChart = !landscapeChart },
                     onToggleFav = { toggleFav(it) },
                     onExitToWall = { layoutMode = 0 },
                     onClose = onDismiss
@@ -242,13 +240,13 @@ fun ChartsHubDialog(
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                     OutlinedButton(
-                                        onClick = { forceLandscape = !forceLandscape },
+                                        onClick = { landscapeChart = !landscapeChart },
                                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                                         modifier = Modifier.height(30.dp)
                                     ) {
                                         Icon(Icons.Filled.ScreenRotation, contentDescription = null, modifier = Modifier.size(14.dp))
                                         Spacer(modifier = Modifier.width(4.dp))
-                                        Text(if (forceLandscape) "Portrait" else "Landscape", fontSize = 11.sp)
+                                        Text(if (landscapeChart) "Portrait" else "Landscape", fontSize = 11.sp)
                                     }
                                     FilterChip(
                                         selected = true,
@@ -292,7 +290,7 @@ fun ChartsHubDialog(
                             Text("No stocks in $sourceKey.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     } else {
-                        val rowHeight = if (isLandscape) 230.dp else 265.dp
+                        val rowHeight = if (landscapeChart) 380.dp else 265.dp
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
@@ -304,6 +302,7 @@ fun ChartsHubDialog(
                                     rangeKey = rangeKey,
                                     dataDirPath = dataDir.absolutePath,
                                     privacyMode = privacyMode,
+                                    landscapeChart = landscapeChart,
                                     chartHeight = rowHeight,
                                     onOpenFocus = { focusStartIndex = idx; layoutMode = 1 },
                                     onOpenTv = { openTradingViewExternal(context, item.symbol) }
@@ -323,6 +322,7 @@ private fun ChartWallCard(
     rangeKey: String,
     dataDirPath: String,
     privacyMode: Boolean,
+    landscapeChart: Boolean,
     chartHeight: androidx.compose.ui.unit.Dp,
     onOpenFocus: () -> Unit,
     onOpenTv: () -> Unit
@@ -389,18 +389,23 @@ private fun ChartWallCard(
                     }
                 }
             }
-            VcpComposeChart(
-                payload = payload,
-                isLoading = isLoading,
-                modifier = Modifier.fillMaxWidth().height(chartHeight),
-                buyPrice = item.buyPrice,
-                pnlAmount = item.pnlAmount,
-                pnlPct = item.pnlPct,
-                privacyMode = privacyMode,
-                compact = false,
-                enableHorizontalScrub = true,
-                showHud = true
-            )
+            RotatedChartContainer(
+                landscapeChart = landscapeChart,
+                modifier = Modifier.fillMaxWidth().height(chartHeight)
+            ) { chartModifier ->
+                VcpComposeChart(
+                    payload = payload,
+                    isLoading = isLoading,
+                    modifier = chartModifier,
+                    buyPrice = item.buyPrice,
+                    pnlAmount = item.pnlAmount,
+                    pnlPct = item.pnlPct,
+                    privacyMode = privacyMode,
+                    compact = false,
+                    enableHorizontalScrub = !landscapeChart,
+                    showHud = true
+                )
+            }
         }
     }
 }
@@ -568,19 +573,45 @@ private fun FocusChartCarousel(
                     isLoading = false
                 }
 
-                VcpComposeChart(
-                    payload = payload,
-                    isLoading = isLoading,
-                    modifier = Modifier.fillMaxSize(),
-                    buyPrice = item.buyPrice,
-                    pnlAmount = item.pnlAmount,
-                    pnlPct = item.pnlPct,
-                    privacyMode = privacyMode,
-                    compact = false,
-                    enableHorizontalScrub = false,
-                    showHud = true
-                )
+                RotatedChartContainer(
+                    landscapeChart = forceLandscape,
+                    modifier = Modifier.fillMaxSize()
+                ) { chartModifier ->
+                    VcpComposeChart(
+                        payload = payload,
+                        isLoading = isLoading,
+                        modifier = chartModifier,
+                        buyPrice = item.buyPrice,
+                        pnlAmount = item.pnlAmount,
+                        pnlPct = item.pnlPct,
+                        privacyMode = privacyMode,
+                        compact = false,
+                        enableHorizontalScrub = false,
+                        showHud = true
+                    )
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun RotatedChartContainer(
+    landscapeChart: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable (Modifier) -> Unit
+) {
+    if (!landscapeChart) {
+        Box(modifier = modifier) {
+            content(Modifier.fillMaxSize())
+        }
+        return
+    }
+    BoxWithConstraints(modifier = modifier, contentAlignment = Alignment.Center) {
+        content(
+            Modifier
+                .requiredSize(width = maxHeight, height = maxWidth)
+                .graphicsLayer { rotationZ = 90f }
+        )
     }
 }
