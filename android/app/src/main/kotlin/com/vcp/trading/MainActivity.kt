@@ -53,6 +53,7 @@ import com.vcp.trading.ui.components.StockSearchDialog
 import com.vcp.trading.ui.components.TOUR_STEPS
 import com.vcp.trading.ui.components.shouldAutoRunFirstScan
 import com.vcp.trading.ui.components.shouldShowOnboarding
+import com.vcp.trading.ui.screens.NewsFeedScreen
 import com.vcp.trading.ui.screens.NotificationReaderDialog
 import com.vcp.trading.ui.screens.NotificationsSheet
 import com.vcp.trading.ui.screens.OrdersScreen
@@ -60,6 +61,7 @@ import com.vcp.trading.ui.screens.PortfolioScreen
 import com.vcp.trading.ui.screens.SettingsScreen
 import com.vcp.trading.ui.screens.TradePlanScreen
 import com.vcp.trading.ui.theme.VCPTradingTheme
+import androidx.compose.material.icons.filled.Newspaper
 import androidx.compose.material.icons.filled.Notifications
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -168,6 +170,7 @@ fun MainAppScaffold(
     var statusJson by remember { mutableStateOf<JSONObject?>(null) }
     var loading by remember { mutableStateOf(true) }
     var showNotificationsSheet by remember { mutableStateOf(false) }
+    var showNewsFeed by remember { mutableStateOf(false) }
     var showSearchDialog by remember { mutableStateOf(false) }
     var showSettingsModal by remember { mutableStateOf(false) }
     var showOnboardingDemo by remember { mutableStateOf(false) }
@@ -330,6 +333,18 @@ fun MainAppScaffold(
                             )
                         }
 
+                        IconButton(
+                            onClick = { showNewsFeed = true },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                Icons.Filled.Newspaper,
+                                contentDescription = "Stock News",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+
                         val unreadNotifs = statusJson?.optInt("unread_notifications", 0) ?: 0
                         IconButton(
                             onClick = { showNotificationsSheet = true },
@@ -463,6 +478,13 @@ fun MainAppScaffold(
                     onDismiss = { showNotificationsSheet = false },
                     onNotificationUpdated = { onRefreshRequested() },
                     onOpenTab = { tab -> selectedTab = tab }
+                )
+            }
+
+            if (showNewsFeed) {
+                NewsFeedScreen(
+                    statusJson = statusJson,
+                    onDismiss = { showNewsFeed = false }
                 )
             }
 

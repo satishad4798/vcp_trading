@@ -12,6 +12,7 @@ from __future__ import annotations
 import concurrent.futures
 import email.utils
 import hashlib
+import html as html_lib
 import json
 import re
 import sys
@@ -359,6 +360,61 @@ def _get_or_update_company_names(conn, symbols: list[str], quotes: dict | None =
     return names
 
 
+def _clean_news_summary(raw_html: str, title: str = "", max_len: int = 280) -> str:
+    """Strip HTML tags/entities from RSS description or lead text without AI."""
+    if not raw_html:
+        return ""
+    # Google News RSS <description> wraps an <ol>/<a> list echoing headlines; skip that noise
+    if "<ol>" in raw_html.lower() and "news.google.com" in raw_html.lower():
+        return ""
+    txt = html_lib.unescape(re.sub(r"<[^>]+>", " ", raw_html))
+    txt = re.sub(r"\s+", " ", txt).strip()
+    if not txt:
+        return ""
+    base_title = title.rsplit(" - ", 1)[0].strip().lower()
+    if base_title and (txt.lower() == base_title or txt.lower().startswith(base_title) and len(txt) <= len(base_title) + 25):
+        return ""
+    if len(txt) > max_len:
+        cut = txt[:max_len].rsplit(" ", 1)[0].strip()
+        txt = (cut or txt[:max_len].strip()) + "..."
+    return txt
+
+
+def _fetch_article_summary(url: str, title: str = "") -> str:
+    """Lightweight non-AI Python fallback: extract meta description or first lead <p> from direct publisher URL."""
+    u = (url or "").strip()
+    if not u.startswith("http") or "news.google.com" in u or u.lower().endswith(".pdf"):
+        return ""
+    try:
+        resp = requests.get(
+            u,
+            headers={"User-Agent": "Mozilla/5.0 (compatible; VCPMonitor/1.0)"},
+            timeout=2.5,
+            allow_redirects=True,
+        )
+        if resp.status_code != 200 or not resp.text:
+            return ""
+        page = resp.text[:40000]
+        for pat in (
+            r'<meta[^>]+property=["\']og:description["\'][^>]+content=["\']([^"\']+)["\']',
+            r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+property=["\']og:description["\']',
+            r'<meta[^>]+name=["\']description["\'][^>]+content=["\']([^"\']+)["\']',
+            r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+name=["\']description["\']',
+        ):
+            m = re.search(pat, page, re.IGNORECASE)
+            if m:
+                cleaned = _clean_news_summary(m.group(1), title=title)
+                if cleaned:
+                    return cleaned
+        for pm in re.finditer(r"<p[^>]*>(.*?)</p>", page, re.IGNORECASE | re.DOTALL):
+            cleaned = _clean_news_summary(pm.group(1), title=title)
+            if len(cleaned) >= 45:
+                return cleaned
+    except Exception:
+        pass
+    return ""
+
+
 def _insert_news_if_unique(
     conn,
     symbol: str,
@@ -368,6 +424,7 @@ def _insert_news_if_unique(
     scope: str = "HOLDING",
     critical_only: bool = False,
     company_name: str = "",
+    summary: str = "",
 ) -> dict | None:
     """Apply 3-layer deduplication (exact hash + cross-outlet token similarity) before saving."""
     sym_clean = symbol.upper()
@@ -390,12 +447,16 @@ def _insert_news_if_unique(
     if critical_only and not is_crit:
         return None
 
+    clean_sum = _clean_news_summary(summary, title=title)
+    if not clean_sum and link:
+        clean_sum = _fetch_article_summary(link, title=title)
+
     now_str = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S")
     conn.execute(
         "INSERT OR IGNORE INTO seen_news"
-        "(title_hash, symbol, title, link, pub_date, is_high_impact, first_seen, sentiment, is_critical, ai_scored, dismissed, scope) "
-        "VALUES(?,?,?,?,?,?,?,?,?,0,0,?)",
-        (t_hash, sym_clean, title, link, pub_ist_str, is_high, now_str, sentiment, is_crit, scope),
+        "(title_hash, symbol, title, link, pub_date, is_high_impact, first_seen, sentiment, is_critical, ai_scored, dismissed, scope, summary) "
+        "VALUES(?,?,?,?,?,?,?,?,?,0,0,?,?)",
+        (t_hash, sym_clean, title, link, pub_ist_str, is_high, now_str, sentiment, is_crit, scope, clean_sum),
     )
     return {
         "title_hash": t_hash,
@@ -407,6 +468,7 @@ def _insert_news_if_unique(
         "is_critical": bool(is_crit),
         "sentiment": sentiment,
         "scope": scope,
+        "summary": clean_sum,
     }
 
 
@@ -467,6 +529,7 @@ def fetch_nse_announcements(
                     scope=scope_map.get(sym_u, "HOLDING"),
                     critical_only=(sym_u in critical_only_syms),
                     company_name=company_names.get(sym_u, ""),
+                    summary=txt or desc,
                 )
                 if saved:
                     out.setdefault(sym_u, []).append(saved)
@@ -475,8 +538,8 @@ def fetch_nse_announcements(
     return out
 
 
-def _fetch_one_rss_feed(pub_name: str, feed_url: str, cutoff: datetime) -> list[tuple[str, str, str]]:
-    items_out: list[tuple[str, str, str]] = []
+def _fetch_one_rss_feed(pub_name: str, feed_url: str, cutoff: datetime) -> list[tuple[str, str, str, str]]:
+    items_out: list[tuple[str, str, str, str]] = []
     try:
         resp = requests.get(feed_url, headers={"User-Agent": "Mozilla/5.0 (compatible; VCPMonitor/1.0)"}, timeout=8)
         if resp.status_code != 200 or "<item" not in resp.text:
@@ -486,6 +549,7 @@ def _fetch_one_rss_feed(pub_name: str, feed_url: str, cutoff: datetime) -> list[
             raw_title = (item.findtext("title") or "").strip()
             link = (item.findtext("link") or "").strip()
             pub_raw = (item.findtext("pubDate") or "").strip()
+            desc_raw = (item.findtext("description") or "").strip()
             if not raw_title or not pub_raw:
                 continue
             try:
@@ -496,7 +560,7 @@ def _fetch_one_rss_feed(pub_name: str, feed_url: str, cutoff: datetime) -> list[
             if dt_ist < cutoff:
                 continue
             full_title = raw_title if " - " in raw_title else f"{raw_title} - {pub_name}"
-            items_out.append((full_title, link, dt_ist.strftime("%Y-%m-%d %H:%M IST")))
+            items_out.append((full_title, link, dt_ist.strftime("%Y-%m-%d %H:%M IST"), desc_raw))
     except Exception as e:  # noqa: BLE001
         print(f"[real_monitor] RSS {pub_name} error: {e}", file=sys.stderr)
     return items_out
@@ -514,13 +578,13 @@ def fetch_market_rss_pool(
     if not symbols:
         return out
     cutoff = previous_trading_close_cutoff(datetime.now(IST))
-    collected: list[tuple[str, str, str]] = []
+    collected: list[tuple[str, str, str, str]] = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=len(MARKET_RSS_FEEDS)) as pool:
         futs = [pool.submit(_fetch_one_rss_feed, name, url, cutoff) for name, url in MARKET_RSS_FEEDS]
         for f in concurrent.futures.as_completed(futs):
             collected.extend(f.result())
 
-    for full_title, link, pub_str in collected:
+    for full_title, link, pub_str, desc_raw in collected:
         for sym in symbols:
             sym_u = sym.upper()
             cname = company_names.get(sym_u, "")
@@ -534,6 +598,7 @@ def fetch_market_rss_pool(
                     scope=scope_map.get(sym_u, "HOLDING"),
                     critical_only=(sym_u in critical_only_syms),
                     company_name=cname,
+                    summary=desc_raw,
                 )
                 if saved:
                     out.setdefault(sym_u, []).append(saved)
@@ -579,6 +644,7 @@ def fetch_stock_news_today(
             title = (item.findtext("title") or "").strip()
             link = (item.findtext("link") or "").strip()
             pub_raw = (item.findtext("pubDate") or "").strip()
+            desc_raw = (item.findtext("description") or "").strip()
             if not title or not pub_raw:
                 continue
 
@@ -602,6 +668,7 @@ def fetch_stock_news_today(
                 scope=scope,
                 critical_only=critical_only,
                 company_name=cname,
+                summary=desc_raw,
             )
             if saved:
                 new_items.append(saved)
@@ -752,9 +819,21 @@ def _emit_news_alert(
 ):
     if not fresh_news:
         return
-    neg_item = next((n for n in fresh_news if n.get("sentiment") == "NEGATIVE" or is_negative_headline(n["title"])), None)
-    crit_item = next((n for n in fresh_news if n.get("is_critical")), None)
-    top_item = crit_item or neg_item or fresh_news[0]
+    # Push-notify ONLY for high-impact / strong positive or negative news; normal NEUTRAL news stays silent in-app
+    high_items = []
+    for n in fresh_news:
+        sent = n.get("sentiment") or classify_news_sentiment(n["title"])
+        crit = bool(n.get("is_critical")) or is_critical_headline(n["title"])
+        if crit or sent in ("POSITIVE", "NEGATIVE") or is_negative_headline(n["title"]):
+            n_copy = dict(n)
+            n_copy["sentiment"] = sent
+            n_copy["is_critical"] = crit
+            high_items.append(n_copy)
+    if not high_items:
+        return
+    neg_item = next((n for n in high_items if n.get("sentiment") == "NEGATIVE" or is_negative_headline(n["title"])), None)
+    crit_item = next((n for n in high_items if n.get("is_critical")), None)
+    top_item = crit_item or neg_item or high_items[0]
     is_neg = (top_item.get("sentiment") == "NEGATIVE") or (neg_item is not None)
     is_crit = bool(top_item.get("is_critical"))
     raw_title = top_item["title"]
@@ -767,15 +846,15 @@ def _emit_news_alert(
         prefix = f"🚨 CRITICAL{' NEGATIVE' if is_neg else ''} NEWS{scope_tag}"
     elif is_neg:
         prefix = f"🚨 NEGATIVE NEWS{scope_tag}"
-    elif top_item.get("is_high_impact"):
-        prefix = f"🔥 BIG NEWS{scope_tag}"
     else:
-        prefix = f"📰 News{scope_tag}"
+        prefix = f"🔥 STRONG NEWS{scope_tag}"
     body = f"{headline.strip()} ({top_item['pub_date']})"
+    if top_item.get("summary"):
+        body += f"\n{top_item['summary']}"
     if publisher.strip():
         body += f"\nSource: {publisher.strip()}"
-    if len(fresh_news) > 1:
-        body += f" (+{len(fresh_news) - 1} more)"
+    if len(high_items) > 1:
+        body += f" (+{len(high_items) - 1} more)"
     link = (top_item.get("link") or "").strip()
     if link:
         body += f"\n{link}"
@@ -820,9 +899,14 @@ def _get_plan_watch_symbols(conn, exclude_syms: set[str], limit: int = 15) -> li
 
 
 def prune_old_news(conn, days: int = 7) -> int:
-    """Delete seen_news entries older than `days` days to keep paper.db lean."""
+    """Delete seen_news and news notifications older than `days` days to keep paper.db lean."""
     cutoff_7d = (datetime.now(IST) - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
+    cutoff_date = (datetime.now(IST) - timedelta(days=days)).strftime("%Y-%m-%d")
     cur = conn.execute("DELETE FROM seen_news WHERE first_seen IS NOT NULL AND first_seen < ?", (cutoff_7d,))
+    conn.execute(
+        "DELETE FROM notifications WHERE category IN ('NEWS','NEG_NEWS') AND date_group IS NOT NULL AND date_group < ?",
+        (cutoff_date,),
+    )
     conn.commit()
     return cur.rowcount or 0
 

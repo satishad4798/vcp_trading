@@ -22,6 +22,8 @@
   - **Tier 2 (Once-Daily 9:00 PM IST Gemini Batch):** At most **1 batched Gemini Flash call per day** (triggered at the `20:45+ IST` night news run when `gemini_api_key` is set and unscored headlines exist), re-scoring today's `seen_news` rows and caching `sentiment`, `is_critical`, and `ai_scored = 1` in SQLite.
   - **Night Digest & Plan/Watchlist Critical Scan:** Runs hourly (`09:20–15:40 IST`) on open Real holdings, plus a once-nightly (`20:45+ IST`) news-only digest covering open holdings **and** critical (`is_critical = 1`) news on Actionable Plan & Watchlist stocks.
   - **Grouped & Expandable News Cards:** Both **Critical News Alerts** (sticky until dismissed, tagged `HOLDING`/`PLAN`/`WATCH`) and **Breaking News on Holdings** are grouped by stock, show up to 2 stock groups by default, and expand into a bounded scrollable box (`~240dp`/`240px`) on tap (1:1 parity across Android and Mac Webview).
+  - **High-Impact Push Filtering & Portfolio Curation:** Lockscreen push notifications (`notifications_to_post`) and Portfolio's **Breaking News on Holdings** (`real_news`) include **only** `is_critical` or strong `POSITIVE` / `NEGATIVE` items; `NEUTRAL` / routine updates are saved silently into `seen_news` and surfaced in the dedicated **Stock News** feed (`all_news`, accessible via the top-bar `📰` icon on Android and `News` tab on Mac).
+  - **Zero-AI Python Summaries & In-App Reader:** Each `seen_news` item captures a clean 2–3 line `summary` in Python (from NSE attachment text, HTML-stripped RSS `<description>`, or page `<meta name="description">`/`og:description` fallback). Tapping to read more opens an **in-app `WebView` reader** without leaving the app.
 - **AI Review & Notification Logs:**
   - Holdings AI Review supports 5 distinct actions with unmistakable color-coding (1:1 Android & Mac Webview): **`EXIT`** (Red), **`RAISE_STOP`** (Amber), **`PARTIAL_TRIM` / Book Profit** (Violet), **`ADD_MORE`** (Sky Blue), and **`HOLD`** (Green).
   - Collapsed AI Review previews show an action-driven `action_summary` (for `HOLD`, showing `hold_horizon` / thesis in calm green/muted text—never an amber stop-loss warning); expanded `HOLD` cards place **Hold Till** & **Key Notes** first and tuck **Current SL** at the bottom.
@@ -31,7 +33,7 @@
   - Holdings AI Review notifications use `🤖 AI Review: {SYMBOL} → {ACTION} ({pnl:+.1f}%)` (omitting `"Real"`), put **Stop Plan** & **Hold Till** first, and skip routine/normal filler.
   - Holdings AI Review cards render color-coded action badges, bold section headers, thin section dividers, highlighted **🛡 Stop Plan**, and omit routine `Vol & Price` noise.
   - Notification Logs open as a dedicated **full-screen page** (1:1 Android & Mac Webview), default to the **`Unread`** filter, and pin **`🔴 Unread`** above date-grouped read items.
-  - `seen_news` rows older than **7 days** are automatically pruned during monitor runs.
+  - `seen_news` rows and news `notifications` older than **7 days** are automatically pruned during monitor runs.
 
 ## 3. Number Formatting
 
@@ -50,3 +52,4 @@
 - **Given** headlines `"JSWSTEEL narrows loss by 60% - Mint"` and `"RBLBANK profit falls 20% - ET"`, **When** scored by Tier 1 rules, **Then** the first is not `NEGATIVE` (`POSITIVE`/`NEUTRAL`) and the second is `NEGATIVE`.
 - **Given** an un-dismissed critical news item (`is_critical = 1`), **When** `get_status()` runs on a subsequent day, **Then** it remains in `critical_news_alerts` until `dismiss_critical_news` marks it dismissed.
 - **Given** `ideal_stock_amount = 100000` and an underweight profitable holding (`₹40,000` invested, `+8%` P&L, `ltp > stop`), **When** `export_real_ai_prompt()` and `record_real_ai_review()` run with `ADD_MORE` and `action_summary`, **Then** the prompt includes `AddHeadroom`, `real_holdings` exposes `effective_action = "ADD_MORE"` and `action_summary`, whereas a live stop breach (`ltp <= stop`) overrides a stale `HOLD` review to `effective_action = "EXIT"`.
+- **Given** a `NEUTRAL` headline and a `POSITIVE`/`is_critical` headline with RSS `<description>` HTML on a held stock, **When** `real_monitor` runs and `get_status()` is called, **Then** only the high-impact item triggers a push notification and appears in `real_news` (Portfolio), while both appear in `all_news` with stripped Python `summary` text, and news/notifications older than 7 days are pruned.

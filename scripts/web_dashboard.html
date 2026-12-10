@@ -318,6 +318,7 @@
     </div>
     <div class="controls">
       <span class="sync-status" id="sync-status">Checking sync...</span>
+      <button id="news-btn" onclick="openNewsPage()" title="Stock News (7d)">📰 News</button>
       <button id="notif-btn" onclick="openNotificationsModal()" title="Notification Logs">🔔 <span id="notif-badge" class="pill pill-red" style="display:none;margin-left:4px;">0</span></button>
       <button class="primary" id="sync-btn" onclick="forceSync()">↻ Sync Drive</button>
       <button onclick="toggleTheme()">🌓 Theme</button>
@@ -359,6 +360,8 @@
       pfTab: 'shadow',     // shadow | stats
       pfFilter: 'OPEN',    // OPEN | BUY_ZONE | WINNING | CLOSED | ALL
       realActionFilter: 'ALL', // ALL | NEEDS_ACTION | EXIT | RAISE_STOP | PARTIAL_TRIM | ADD_MORE | HOLD
+      newsFilter: 'ALL',   // ALL | HIGH_IMPACT | POSITIVE | NEGATIVE | NORMAL | HOLDING
+      newsQuery: '',
       ordTab: 'history',   // open | history
       ordFilter: 'ALL',    // ALL | OPEN | BUY_ZONE | CLOSED
       critNewsExpanded: false,
@@ -880,6 +883,105 @@
       return headerHtml + ((unreadHtml || readHtml) ? (unreadHtml + readHtml) : `<div class="empty">${filter === 'UNREAD' ? 'All caught up! No unread notifications. <button onclick="openNotificationsModal(\'ALL\')" style="margin-left:8px;">Show All History</button>' : 'No notifications in this filter.'}</div>`);
     }
 
+    function openNewsPage(filter = null) {
+      if (STATE.page !== 'news') _prevPageBeforeNotifs = STATE.page;
+      if (filter !== null) STATE.newsFilter = filter;
+      STATE.page = 'news';
+      document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+      render();
+    }
+
+    function openArticleModal(title, url) {
+      document.getElementById('modal-title').innerHTML = `📰 ${esc(title || 'Article')}`;
+      document.getElementById('modal-actions').innerHTML = `
+        <a href="${esc(url)}" target="_blank" rel="noopener noreferrer"><button>Open External ↗</button></a>
+        <button onclick="closeModal()">✕</button>
+      `;
+      document.getElementById('modal-body').innerHTML = `
+        <div class="muted" style="font-size:11.5px;margin-bottom:8px;">If a publisher blocks embedded frames, use <b>Open External ↗</b> above.</div>
+        <iframe src="${esc(url)}" style="width:100%;height:70vh;border:1px solid var(--border);border-radius:8px;background:#fff;" referrerpolicy="no-referrer"></iframe>
+      `;
+      document.getElementById('modal-backdrop').classList.add('open');
+    }
+
+    function renderNewsPage() {
+      const items = DATA?.all_news || [];
+      const q = (STATE.newsQuery || '').trim().toLowerCase();
+      const flt = STATE.newsFilter || 'ALL';
+      const highCnt = items.filter(n => n.is_critical || ['POSITIVE', 'NEGATIVE'].includes((n.sentiment || '').toUpperCase())).length;
+      const posCnt = items.filter(n => (n.sentiment || '').toUpperCase() === 'POSITIVE').length;
+      const negCnt = items.filter(n => (n.sentiment || '').toUpperCase() === 'NEGATIVE').length;
+      const normCnt = items.filter(n => !n.is_critical && (n.sentiment || 'NEUTRAL').toUpperCase() === 'NEUTRAL').length;
+      const holdCnt = items.filter(n => (n.scope || 'HOLDING').toUpperCase() === 'HOLDING').length;
+
+      const shown = items.filter(n => {
+        const sym = (n.symbol || '').toLowerCase();
+        const t = (n.title || '').toLowerCase();
+        const s = (n.summary || '').toLowerCase();
+        const sent = (n.sentiment || 'NEUTRAL').toUpperCase();
+        const crit = Boolean(n.is_critical);
+        const scope = (n.scope || 'HOLDING').toUpperCase();
+        const okQ = !q || sym.includes(q) || t.includes(q) || s.includes(q);
+        const okF = flt === 'HIGH_IMPACT' ? (crit || ['POSITIVE', 'NEGATIVE'].includes(sent))
+          : (flt === 'POSITIVE' ? sent === 'POSITIVE'
+          : (flt === 'NEGATIVE' ? sent === 'NEGATIVE'
+          : (flt === 'NORMAL' ? (!crit && sent === 'NEUTRAL')
+          : (flt === 'HOLDING' ? scope === 'HOLDING' : true))));
+        return okQ && okF;
+      });
+
+      const headerHtml = `
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
+          <div style="display:flex;align-items:center;gap:10px;">
+            <button onclick="STATE.page=_prevPageBeforeNotifs || 'actionable';render();">← Back</button>
+            <span style="font-size:18px;font-weight:700;">📰 Stock News (7d)</span>
+            <span class="pill pill-blue">${items.length}</span>
+          </div>
+          <input type="text" value="${esc(STATE.newsQuery || '')}" oninput="STATE.newsQuery=this.value;renderNewsListOnly();" placeholder="Search symbol or keyword..." style="padding:6px 10px;border-radius:8px;border:1px solid var(--border);background:var(--surface);color:var(--text);min-width:220px;" />
+        </div>
+        <div class="chip-row" style="margin-bottom:14px;">
+          <div class="chip ${flt === 'ALL' ? 'active' : ''}" onclick="openNewsPage('ALL')">All (${items.length})</div>
+          <div class="chip ${flt === 'HIGH_IMPACT' ? 'active' : ''}" onclick="openNewsPage('HIGH_IMPACT')">🔥 High Impact (${highCnt})</div>
+          <div class="chip ${flt === 'POSITIVE' ? 'active' : ''}" onclick="openNewsPage('POSITIVE')">▲ Positive (${posCnt})</div>
+          <div class="chip ${flt === 'NEGATIVE' ? 'active' : ''}" onclick="openNewsPage('NEGATIVE')">▼ Negative (${negCnt})</div>
+          <div class="chip ${flt === 'NORMAL' ? 'active' : ''}" onclick="openNewsPage('NORMAL')">• Normal (${normCnt})</div>
+          <div class="chip ${flt === 'HOLDING' ? 'active' : ''}" onclick="openNewsPage('HOLDING')">Holdings (${holdCnt})</div>
+        </div>
+      `;
+
+      const listHtml = shown.length ? shown.map(n => {
+        const sent = (n.sentiment || 'NEUTRAL').toUpperCase();
+        const crit = Boolean(n.is_critical);
+        const pill = (crit && sent === 'NEGATIVE') ? 'pill-red' : (crit ? 'pill-amber' : (sent === 'NEGATIVE' ? 'pill-red' : (sent === 'POSITIVE' ? 'pill-green' : 'pill-blue')));
+        const tag = (crit && sent === 'NEGATIVE') ? '🚨 CRIT NEG' : (crit ? '🚨 CRITICAL' : (sent === 'NEGATIVE' ? '▼ NEGATIVE' : (sent === 'POSITIVE' ? '▲ POSITIVE' : '• NORMAL')));
+        const headline = (n.title || '').split(' - ')[0];
+        return `
+          <div class="card" style="margin-bottom:10px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+              <div style="display:flex;align-items:center;gap:6px;">
+                <span style="font-weight:700;color:var(--primary);">${esc(n.symbol)}</span>
+                <span class="pill ${pill}">${tag}</span>
+                ${n.scope && n.scope !== 'HOLDING' ? `<span class="pill pill-blue">${esc(n.scope)}</span>` : ''}
+              </div>
+              <span class="muted" style="font-size:11px;">${esc(n.pub_date || '')}</span>
+            </div>
+            <div style="font-weight:600;font-size:14px;margin-top:6px;">${esc(headline)}</div>
+            ${n.summary ? `<div class="muted" style="font-size:12.5px;margin-top:4px;line-height:1.45;">${esc(n.summary)}</div>` : ''}
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;">
+              <span class="muted" style="font-size:11px;">${n.source ? `Source: ${esc(n.source)}` : ''}</span>
+              ${n.link ? `<button onclick='openArticleModal(${JSON.stringify(headline)}, ${JSON.stringify(n.link)})' style="font-size:11.5px;padding:3px 10px;">Read in app →</button>` : ''}
+            </div>
+          </div>`;
+      }).join('') : `<div class="empty">${items.length ? 'No news matches your filter.' : 'No stock news collected in the last 7 days yet.'}</div>`;
+
+      return headerHtml + `<div id="news-list-wrap">${listHtml}</div>`;
+    }
+
+    function renderNewsListOnly() {
+      const root = document.getElementById('app-root');
+      if (root && STATE.page === 'news') root.innerHTML = renderNewsPage();
+    }
+
     function openNotificationReaderModal(notifId) {
       const list = DATA?.notifications || [];
       const n = list.find(x => Number(x.id) === Number(notifId));
@@ -1301,9 +1403,9 @@
                         const tagStyle = sent === 'NEGATIVE' ? 'background:rgba(235,87,87,0.18);color:var(--red);' : (sent === 'POSITIVE' ? 'background:rgba(0,192,135,0.18);color:var(--green);' : neutralStyle);
                         const tagTxt = sent === 'NEGATIVE' ? '▼ NEG' : (sent === 'POSITIVE' ? '▲ POS' : neutralTxt);
                         const headline = (n.title || '').split(' - ')[0];
-                        const linkHtml = n.link ? `<a href="${esc(n.link)}" target="_blank" style="color:var(--text);text-decoration:underline;">${esc(headline)} ↗</a>` : esc(headline);
+                        const linkHtml = n.link ? `<a href="#" onclick='event.preventDefault();openArticleModal(${JSON.stringify(headline)}, ${JSON.stringify(n.link)})' style="color:var(--text);text-decoration:underline;">${esc(headline)} →</a>` : esc(headline);
                         const disBtn = dismissible ? `<button onclick='const s=new Set(JSON.parse(localStorage.getItem("vcp_dismissed_critical_news")||"[]"));s.add(${JSON.stringify(n.title_hash)});localStorage.setItem("vcp_dismissed_critical_news",JSON.stringify([...s]));renderPortfolio();' style="padding:1px 6px;font-size:11px;">✕</button>` : '';
-                        return `<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;font-size:12px;margin-top:3px;"><div><span style="${tagStyle}padding:1px 5px;border-radius:4px;font-weight:700;font-size:10px;margin-right:4px;">${tagTxt}</span>${linkHtml} <span class="muted">(${esc(n.source || n.pub_date)})</span></div>${disBtn}</div>`;
+                        return `<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;font-size:12px;margin-top:4px;"><div><span style="${tagStyle}padding:1px 5px;border-radius:4px;font-weight:700;font-size:10px;margin-right:4px;">${tagTxt}</span>${linkHtml} <span class="muted">(${esc(n.source || n.pub_date)})</span>${n.summary ? `<div class="muted" style="font-size:11px;margin-top:2px;">${esc(n.summary)}</div>` : ''}</div>${disBtn}</div>`;
                       }).join('')}
                     </div>`;
                 }).join('')}
@@ -1618,6 +1720,7 @@
       else if (STATE.page === 'shadow') root.innerHTML = renderPortfolio('shadow');
       else if (STATE.page === 'watchlist') root.innerHTML = renderTradePlan('watchlist');
       else if (STATE.page === 'notifications') root.innerHTML = renderNotificationsPage();
+      else if (STATE.page === 'news') root.innerHTML = renderNewsPage();
       else root.innerHTML = renderOrders();
     }
 

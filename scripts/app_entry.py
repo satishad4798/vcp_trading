@@ -16,7 +16,7 @@ import re
 import sqlite3
 import sys
 import traceback
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 import pandas as pd
 
@@ -1320,7 +1320,7 @@ def get_status(data_dir: str) -> str:
     ).fetchall()
     notifications_list = [dict(nr) for nr in notif_rows]
 
-    # Recent news for held REAL stocks (from seen_news)
+    # Recent high-impact/actionable news for held REAL stocks (from seen_news; NEUTRAL lives in all_news)
     cname_map = {
         r["symbol"].upper(): r["company_name"]
         for r in conn.execute("SELECT symbol, company_name FROM symbol_meta").fetchall()
@@ -1332,8 +1332,8 @@ def get_status(data_dir: str) -> str:
         news_rows = conn.execute(
             f"SELECT title_hash, symbol, title, link, pub_date, is_high_impact, first_seen, "
             f"sentiment, COALESCE(is_critical,0) AS is_critical, COALESCE(ai_scored,0) AS ai_scored, "
-            f"COALESCE(scope,'HOLDING') AS scope "
-            f"FROM seen_news WHERE symbol IN ({placeholders}) ORDER BY first_seen DESC LIMIT 30",
+            f"COALESCE(scope,'HOLDING') AS scope, COALESCE(summary,'') AS summary "
+            f"FROM seen_news WHERE symbol IN ({placeholders}) ORDER BY first_seen DESC LIMIT 50",
             tuple(held_real_syms),
         ).fetchall()
         for nr in news_rows:
@@ -1342,16 +1342,43 @@ def get_status(data_dir: str) -> str:
             sym_u = str(item.get("symbol") or "").upper()
             if not real_monitor._headline_matches_symbol(sym_u, raw_t, company_name=cname_map.get(sym_u, "")):
                 continue
-            item["sentiment"] = item.get("sentiment") or real_monitor.classify_news_sentiment(raw_t)
-            item["is_critical"] = bool(item.get("is_critical"))
+            sent = item.get("sentiment") or real_monitor.classify_news_sentiment(raw_t)
+            is_crit = bool(item.get("is_critical"))
+            if not is_crit and sent not in ("POSITIVE", "NEGATIVE"):
+                continue
+            item["sentiment"] = sent
+            item["is_critical"] = is_crit
             item["ai_scored"] = bool(item.get("ai_scored"))
             item["source"] = raw_t.rsplit(" - ", 1)[1].strip() if " - " in raw_t else ""
             real_news.append(item)
 
+    # Full 7-day rolling Stock News Feed (all sentiments across Holdings, Plan, Watchlist, Favourites)
+    cutoff_7d_news = (datetime.now(IST) - timedelta(days=7)).strftime("%Y-%m-%d %H:%M:%S")
+    all_news_rows = conn.execute(
+        "SELECT title_hash, symbol, title, link, pub_date, is_high_impact, first_seen, "
+        "sentiment, COALESCE(is_critical,0) AS is_critical, COALESCE(ai_scored,0) AS ai_scored, "
+        "COALESCE(scope,'HOLDING') AS scope, COALESCE(summary,'') AS summary "
+        "FROM seen_news WHERE (first_seen IS NULL OR first_seen >= ?) "
+        "ORDER BY first_seen DESC LIMIT 120",
+        (cutoff_7d_news,),
+    ).fetchall()
+    all_news = []
+    for nr in all_news_rows:
+        item = dict(nr)
+        raw_t = str(item.get("title") or "")
+        sym_u = str(item.get("symbol") or "").upper()
+        if not real_monitor._headline_matches_symbol(sym_u, raw_t, company_name=cname_map.get(sym_u, "")):
+            continue
+        item["sentiment"] = item.get("sentiment") or real_monitor.classify_news_sentiment(raw_t)
+        item["is_critical"] = bool(item.get("is_critical"))
+        item["ai_scored"] = bool(item.get("ai_scored"))
+        item["source"] = raw_t.rsplit(" - ", 1)[1].strip() if " - " in raw_t else ""
+        all_news.append(item)
+
     # Sticky critical news alerts across Holdings, Plan, and Watchlist until dismissed
     crit_rows = conn.execute(
         "SELECT title_hash, symbol, title, link, pub_date, first_seen, sentiment, "
-        "COALESCE(ai_scored,0) AS ai_scored, COALESCE(scope,'HOLDING') AS scope "
+        "COALESCE(ai_scored,0) AS ai_scored, COALESCE(scope,'HOLDING') AS scope, COALESCE(summary,'') AS summary "
         "FROM seen_news WHERE COALESCE(is_critical,0)=1 AND COALESCE(dismissed,0)=0 "
         "ORDER BY first_seen DESC LIMIT 30"
     ).fetchall()
@@ -1487,6 +1514,7 @@ def get_status(data_dir: str) -> str:
         "real_portfolio": real_summary,
         "real_alerts": real_alerts,
         "real_news": real_news,
+        "all_news": all_news,
         "critical_news_alerts": critical_news_alerts,
         "swap_suggestions": swap_suggestions,
         "holdings": mock_holdings,

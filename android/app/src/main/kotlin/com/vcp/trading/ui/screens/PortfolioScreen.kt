@@ -87,6 +87,7 @@ fun PortfolioScreen(
     var privacyMode by remember { mutableStateOf(vcpPrefs.getBoolean("portfolio_privacy_mode", false)) }
     var editingNoteFor by remember { mutableStateOf<Pair<String, String>?>(null) }
     var actionFilter by remember { mutableStateOf("ALL") }
+    var readingArticle by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     // Real Trades Data
     val realPortfolio = statusJson?.optJSONObject("real_portfolio")
@@ -755,7 +756,7 @@ fun PortfolioScreen(
                                 },
                                 onOpenLink = { link ->
                                     if (link.startsWith("http")) {
-                                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link))) }
+                                        readingArticle = "Stock News" to link
                                     }
                                 }
                             )
@@ -857,7 +858,7 @@ fun PortfolioScreen(
                                 onDismissItem = null,
                                 onOpenLink = { link ->
                                     if (link.startsWith("http")) {
-                                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link))) }
+                                        readingArticle = "Stock News" to link
                                     }
                                 }
                             )
@@ -1880,6 +1881,14 @@ fun PortfolioScreen(
         )
     }
 
+    readingArticle?.let { (artTitle, artUrl) ->
+        InAppArticleDialog(
+            title = artTitle,
+            url = artUrl,
+            onDismiss = { readingArticle = null }
+        )
+    }
+
     editingNoteFor?.let { (noteSym, existingNote) ->
         var noteText by remember(noteSym) { mutableStateOf(existingNote) }
         AlertDialog(
@@ -2616,6 +2625,7 @@ private fun GroupedNewsCard(
                             val link = item.optString("link", "").trim()
                             val src = item.optString("source", "").ifBlank { item.optString("pub_date", "") }
                             val headline = item.optString("title", "").substringBeforeLast(" - ").trim()
+                            val summary = item.optString("summary", "").trim()
                             val (tagLabel, tagColor) = when (sent) {
                                 "NEGATIVE" -> "▼ NEG" to redColor
                                 "POSITIVE" -> "▲ POS" to greenColor
@@ -2640,13 +2650,26 @@ private fun GroupedNewsCard(
                                         modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
                                     )
                                 }
-                                Text(
-                                    "$headline${if (src.isNotBlank()) " ($src)" else ""}${if (link.startsWith("http")) " ↗" else ""}",
-                                    fontSize = 11.5.sp,
+                                Column(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .let { m -> if (link.startsWith("http")) m.clickable { onOpenLink(link) } else m }
-                                )
+                                        .let { m -> if (link.startsWith("http")) m.clickable { onOpenLink(link) } else m },
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        "$headline${if (src.isNotBlank()) " ($src)" else ""}${if (link.startsWith("http")) " →" else ""}",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    if (summary.isNotBlank()) {
+                                        Text(
+                                            summary,
+                                            fontSize = 10.5.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2
+                                        )
+                                    }
+                                }
                                 if (onDismissItem != null && th.isNotBlank()) {
                                     TextButton(
                                         onClick = { onDismissItem(th) },

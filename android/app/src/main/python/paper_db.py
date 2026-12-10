@@ -161,7 +161,8 @@ CREATE TABLE IF NOT EXISTS seen_news (
     is_critical INTEGER DEFAULT 0,
     ai_scored INTEGER DEFAULT 0,
     dismissed INTEGER DEFAULT 0,
-    scope TEXT DEFAULT 'HOLDING'
+    scope TEXT DEFAULT 'HOLDING',
+    summary TEXT DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS ad_hoc_checks (
     symbol TEXT PRIMARY KEY,
@@ -216,6 +217,7 @@ def connect(path: str | Path = DEFAULT_DB) -> sqlite3.Connection:
         ("ai_scored", "INTEGER DEFAULT 0"),
         ("dismissed", "INTEGER DEFAULT 0"),
         ("scope", "TEXT DEFAULT 'HOLDING'"),
+        ("summary", "TEXT DEFAULT ''"),
     ):
         if col_name not in sn_cols:
             conn.execute(f"ALTER TABLE seen_news ADD COLUMN {col_name} {col_def}")

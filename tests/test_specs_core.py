@@ -661,6 +661,68 @@ class NotificationPrefsSpecTest(unittest.TestCase):
         # Live stop breach (ltp=470 <= stop=480) MUST override stale HOLD AI review
         self.assertEqual(by_sym["STOPOUT"]["effective_action"], "EXIT")
 
+    def test_news_feed_push_filter_python_summary_and_portfolio_curation(self):
+        from datetime import datetime, timedelta
+        from paper_trader import IST
+        app_entry.add_real_trade(str(self.data_dir), "INFY", "2026-12-08", 1800.0, 10, 1700.0)
+        conn = db.connect(self.data_dir / "data" / "paper" / "paper.db")
+        now_ist = datetime.now(IST)
+        today_str = now_ist.strftime("%Y-%m-%d %H:%M IST")
+        # 1. Insert a NEUTRAL item and a POSITIVE item via _insert_news_if_unique
+        neutral_item = real_monitor._insert_news_if_unique(
+            conn, "INFY", "INFY AGM scheduled for next month - Mint", "https://example.com/agm",
+            today_str, scope="HOLDING",
+            summary="<p>Infosys will hold its <b>annual</b> meeting next month in Bengaluru.</p>",
+        )
+        pos_item = real_monitor._insert_news_if_unique(
+            conn, "INFY", "INFY wins Rs 2,500 cr cloud contract - ET", "https://example.com/win",
+            today_str, scope="HOLDING",
+            summary="Infosys bagged a multi-year digital transformation order worth Rs 2,500 crore.",
+        )
+        # Seed an 8-day-old news notification & seen_news row to verify 7-day pruning
+        old_ts = (now_ist - timedelta(days=9)).strftime("%Y-%m-%d %H:%M:%S")
+        conn.execute(
+            "INSERT INTO seen_news(title_hash, symbol, title, link, pub_date, first_seen, sentiment) VALUES(?,?,?,?,?,?,?)",
+            ("oldhash999", "INFY", "INFY old news - ET", "https://example.com/old", "2026-11-30", old_ts, "NEUTRAL"),
+        )
+        conn.execute(
+            "INSERT INTO notifications(created_at, date_group, title, body, category, symbol, is_read) VALUES(?,?,?,?,?,?,0)",
+            (old_ts + " IST", (now_ist - timedelta(days=9)).strftime("%Y-%m-%d"), "📰 News: INFY", "Old", "NEWS", "INFY"),
+        )
+        conn.commit()
+
+        # Verify _emit_news_alert suppresses push for NEUTRAL-only batch and pushes for POSITIVE/CRITICAL
+        notifs_neutral = []
+        real_monitor._emit_news_alert(conn, now_ist.strftime("%Y-%m-%d"), "INFY", [neutral_item], notifs_neutral, scope="HOLDING")
+        self.assertEqual(len(notifs_neutral), 0)
+
+        notifs_pos = []
+        real_monitor._emit_news_alert(conn, now_ist.strftime("%Y-%m-%d"), "INFY", [pos_item], notifs_pos, scope="HOLDING")
+        self.assertEqual(len(notifs_pos), 1)
+        self.assertIn("contract", notifs_pos[0]["body"])
+
+        # Verify 7-day pruning removes old seen_news and old NEWS notifications
+        real_monitor.prune_old_news(conn, days=7)
+        conn.commit()
+        self.assertIsNone(conn.execute("SELECT 1 FROM seen_news WHERE title_hash='oldhash999'").fetchone())
+        self.assertIsNone(conn.execute("SELECT 1 FROM notifications WHERE title='📰 News: INFY'").fetchone())
+        conn.close()
+
+        st = json.loads(app_entry.get_status(str(self.data_dir)))
+        # Portfolio real_news must ONLY have high-impact/strong sentiment (NOT NEUTRAL)
+        real_titles = [n["title"] for n in st["real_news"]]
+        self.assertTrue(any("wins Rs 2,500 cr" in t for t in real_titles))
+        self.assertFalse(any("AGM scheduled" in t for t in real_titles))
+
+        # Dedicated all_news feed has BOTH items with HTML-stripped Python summaries
+        all_by_hash = {n["title_hash"]: n for n in st["all_news"]}
+        self.assertIn(neutral_item["title_hash"], all_by_hash)
+        self.assertIn(pos_item["title_hash"], all_by_hash)
+        self.assertEqual(
+            all_by_hash[neutral_item["title_hash"]]["summary"],
+            "Infosys will hold its annual meeting next month in Bengaluru.",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
