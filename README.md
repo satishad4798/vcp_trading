@@ -26,9 +26,15 @@ No API keys or server setup required to start:
 
 ## App Preview
 
-| Today's Trade Plan | Portfolio (Shadow & Real) | Orders & Trade History |
-| :---: | :---: | :---: |
-| ![Trade Plan](docs/images/trade-plan.png) | ![Portfolio](docs/images/portfolio.png) | ![Orders & History](docs/images/orders.png) |
+### Mobile App (Android)
+| Portfolio & AI Review | Charts (1-Row & Bought/P&L Overlay) |
+| :---: | :---: |
+| ![Mobile Portfolio](docs/images/mobile-portfolio.jpg) | ![Mobile Charts](docs/images/mobile-charts.jpg) |
+
+### Mac Webview (`http://127.0.0.1:8765`)
+| Actionable Plan & AI Grades | Charts Wall (4-Grid & Focus Carousel) |
+| :---: | :---: |
+| ![Web Trade Plan](docs/images/web-plan.jpg) | ![Web Charts Wall](docs/images/web-charts.jpg) |
 
 ---
 
