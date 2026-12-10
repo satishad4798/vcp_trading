@@ -12,6 +12,7 @@
   - `intraday_move_step_pct` (int, default `2`; options `0` = Off, `1`, `2`, `3`): Hourly monitor notifies only when a holding crosses a new `±step%` intraday bucket.
   - `include_news` (bool, default `true`): Enables/disables today-only Google News RSS alerts.
 - Core action alerts (**Stop Hit**, **Target Hit**, **+20% Trim**, **+10% Raise Stop**, and **12:00 IST Actionable VCP Picks**) are always enabled.
+- **Repeat Suppression:** The same stock + action is not re-notified within **3 days** of the last notification or dismissal. `EXIT` is suppressed only for the rest of the day it was dismissed.
 
 ## 3. News Watchdog & Deduplication
 

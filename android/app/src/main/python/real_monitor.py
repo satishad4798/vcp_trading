@@ -434,7 +434,7 @@ def _insert_news_if_unique(
 
     cutoff_str = previous_trading_close_cutoff(datetime.now(IST)).strftime("%Y-%m-%d %H:%M")
     recent_rows = conn.execute(
-        "SELECT title FROM seen_news WHERE symbol=? AND pub_date >= ? ORDER BY first_seen DESC LIMIT 20",
+        "SELECT title FROM seen_news WHERE symbol=? AND (pub_date >= ? OR dismissed=1) ORDER BY first_seen DESC LIMIT 60",
         (sym_clean, cutoff_str),
     ).fetchall()
     if is_near_duplicate_news(sym_clean, title, [r["title"] for r in recent_rows], company_name=company_name):
@@ -930,6 +930,7 @@ def run_hourly_real_monitor(
     ).fetchall()
 
     today = datetime.now(IST).strftime("%Y-%m-%d")
+    now_dt = datetime.now(IST)
     now_ts = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S")
     prefs = load_notification_prefs(root)
     move_step = int(prefs.get("intraday_move_step_pct", 2))
@@ -952,6 +953,7 @@ def run_hourly_real_monitor(
             stop = float(r["current_stop"] or 0.0)
             target_pct = r["target_pct"] if "target_pct" in r.keys() else None
             partials = r["partials"] or 0
+            trailing = bool((db.trade_gtt(r) or {}).get("trailing"))
             pnl_pct = round(((ltp / entry) - 1.0) * 100.0, 2) if entry else 0.0
 
             state_row = conn.execute(
@@ -963,6 +965,11 @@ def run_hourly_real_monitor(
             sent_types.discard("")
 
             def _emit(kind: str, title: str, body: str, category: str, group: str = "positive"):
+                action = db.normalize_action(category)
+                if action != "HOLD":
+                    if db.is_suppressed(conn, sym, action, now_dt, for_push=True):
+                        return
+                    db.mark_action(conn, sym, action, now_dt, "last_pushed_at")
                 _record_notif_db(conn, today, title, body, category, sym)
                 notifications_to_post.append({
                     "kind": kind,
@@ -989,8 +996,8 @@ def run_hourly_real_monitor(
                 _emit(
                     "HOLDING_ALERT",
                     f"TARGET HIT: {sym} ({pnl_pct:+.1f}%)",
-                    f"Reached your +{float(target_pct):.1f}% target @ ₹{ltp:,.2f} (entry ₹{entry:,.2f}). Book profit or trail stop.",
-                    "SELL",
+                    f"Reached your +{float(target_pct):.1f}% target @ ₹{ltp:,.2f} (entry ₹{entry:,.2f}). Book profit" + ("." if trailing else " or trail stop."),
+                    "PARTIAL_SELL",
                     group="positive",
                 )
                 sent_types.add("CUSTOM_TARGET")
@@ -998,12 +1005,12 @@ def run_hourly_real_monitor(
                 _emit(
                     "HOLDING_ALERT",
                     f"PROFIT +20%: Trim {sym}",
-                    f"Up {pnl_pct:+.1f}% @ ₹{ltp:,.2f} (+2R hit). Consider selling 50% and raising stop to breakeven ₹{entry:,.2f}.",
+                    f"Up {pnl_pct:+.1f}% @ ₹{ltp:,.2f} (+2R hit). Consider selling 50%" + ("." if trailing else f" and raising stop to breakeven ₹{entry:,.2f}."),
                     "PARTIAL_SELL",
                     group="positive",
                 )
                 sent_types.add("TRIM_20")
-            if pnl_pct >= 10.0 and stop > 0 and stop < entry and "STOP_BE_10" not in sent_types:
+            if not trailing and pnl_pct >= 10.0 and stop > 0 and stop < entry and "STOP_BE_10" not in sent_types:
                 _emit(
                     "HOLDING_ALERT",
                     f"RAISE STOP: {sym} (+{pnl_pct:.1f}%)",

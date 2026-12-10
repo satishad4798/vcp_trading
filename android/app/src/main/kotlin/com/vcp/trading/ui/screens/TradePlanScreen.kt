@@ -51,7 +51,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun TradePlanScreen(
     bridge: VcpBridge,
@@ -370,9 +370,13 @@ fun TradePlanScreen(
                         }
                     }
                 }
+            }
+        }
 
-                // Smart Sorting Filter Chips (Strongest to Weakest) — hidden in Favourites
-                if (!(mode == "actionable" && planSubTab == "FAV")) {
+        // Sort chips stay pinned while scrolling; hidden in Favourites
+        if (!(mode == "actionable" && planSubTab == "FAV")) {
+            stickyHeader {
+                Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxWidth()) {
                     LazyRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)

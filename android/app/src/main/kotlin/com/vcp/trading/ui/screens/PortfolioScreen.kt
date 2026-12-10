@@ -80,9 +80,8 @@ fun PortfolioScreen(
     var kitePrefill by remember { mutableStateOf<KiteOrderPrefill?>(null) }
     var showKiteLoginDialog by remember { mutableStateOf(false) }
     val vcpPrefs = remember { context.getSharedPreferences("vcp_prefs", android.content.Context.MODE_PRIVATE) }
-    var dismissedAlerts by remember {
-        mutableStateOf(vcpPrefs.getStringSet("dismissed_real_alerts", emptySet())?.toSet() ?: emptySet())
-    }
+    // Optimistic only: the lasting dismissal lives in action_log and is applied by get_status()
+    var dismissedAlerts by remember(statusJson) { mutableStateOf(emptySet<String>()) }
     var confirmingDismissAlert by remember { mutableStateOf<Triple<String, Int, Int>?>(null) }
     var dismissMathInput by remember { mutableStateOf("") }
     var dismissMathError by remember { mutableStateOf<String?>(null) }
@@ -98,8 +97,6 @@ fun PortfolioScreen(
     val realNews = statusJson?.optJSONArray("real_news") ?: JSONArray()
     val criticalNewsAlerts = statusJson?.optJSONArray("critical_news_alerts") ?: JSONArray()
     var dismissedCriticalHashes by remember { mutableStateOf(emptySet<String>()) }
-    var critExpanded by remember { mutableStateOf(false) }
-    var newsExpanded by remember { mutableStateOf(false) }
     val swapSuggestions = statusJson?.optJSONArray("swap_suggestions") ?: JSONArray()
     val realCapital = realPortfolio?.optDouble("capital", 1000000.0) ?: 1000000.0
     val realDeployedPct = realPortfolio?.optDouble("deployed_pct", 0.0) ?: 0.0
@@ -412,48 +409,50 @@ fun PortfolioScreen(
                         }
                     }
 
-                    item {
+                    stickyHeader {
                         // Shadow Book Filter Chips
-                        LazyRow(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 2.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            item {
-                                FilterChip(
-                                    selected = shadowFilter == "OPEN",
-                                    onClick = { shadowFilter = "OPEN" },
-                                    label = { Text("Open (${openShadowList.size})", fontSize = 12.sp) }
-                                )
-                            }
-                            item {
-                                FilterChip(
-                                    selected = shadowFilter == "BUY_ZONE",
-                                    onClick = { shadowFilter = "BUY_ZONE" },
-                                    label = { Text("In Buy Zone (${inBuyZoneShadowList.size})", fontSize = 12.sp) }
-                                )
-                            }
-                            item {
-                                FilterChip(
-                                    selected = shadowFilter == "WINNING",
-                                    onClick = { shadowFilter = "WINNING" },
-                                    label = { Text("Winning (${winningShadowList.size})", fontSize = 12.sp) }
-                                )
-                            }
-                            item {
-                                FilterChip(
-                                    selected = shadowFilter == "CLOSED",
-                                    onClick = { shadowFilter = "CLOSED" },
-                                    label = { Text("Closed (${closedShadowList.size})", fontSize = 12.sp) }
-                                )
-                            }
-                            item {
-                                FilterChip(
-                                    selected = shadowFilter == "ALL",
-                                    onClick = { shadowFilter = "ALL" },
-                                    label = { Text("All (${shadowList.size})", fontSize = 12.sp) }
-                                )
+                        Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxWidth()) {
+                            LazyRow(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 2.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                item {
+                                    FilterChip(
+                                        selected = shadowFilter == "OPEN",
+                                        onClick = { shadowFilter = "OPEN" },
+                                        label = { Text("Open (${openShadowList.size})", fontSize = 12.sp) }
+                                    )
+                                }
+                                item {
+                                    FilterChip(
+                                        selected = shadowFilter == "BUY_ZONE",
+                                        onClick = { shadowFilter = "BUY_ZONE" },
+                                        label = { Text("In Buy Zone (${inBuyZoneShadowList.size})", fontSize = 12.sp) }
+                                    )
+                                }
+                                item {
+                                    FilterChip(
+                                        selected = shadowFilter == "WINNING",
+                                        onClick = { shadowFilter = "WINNING" },
+                                        label = { Text("Winning (${winningShadowList.size})", fontSize = 12.sp) }
+                                    )
+                                }
+                                item {
+                                    FilterChip(
+                                        selected = shadowFilter == "CLOSED",
+                                        onClick = { shadowFilter = "CLOSED" },
+                                        label = { Text("Closed (${closedShadowList.size})", fontSize = 12.sp) }
+                                    )
+                                }
+                                item {
+                                    FilterChip(
+                                        selected = shadowFilter == "ALL",
+                                        onClick = { shadowFilter = "ALL" },
+                                        label = { Text("All (${shadowList.size})", fontSize = 12.sp) }
+                                    )
+                                }
                             }
                         }
                     }
@@ -714,12 +713,37 @@ fun PortfolioScreen(
                                         fontWeight = FontWeight.Bold,
                                         color = if (isDark) Color(0xFF00C087) else Color(0xFF2E7D32)
                                     )
-                                    Text(
-                                        aiPortfolioAdvice,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
+                                    val bulletArr = aiBriefObj?.optJSONArray("advice_bullets")
+                                    val bullets = if (bulletArr != null && bulletArr.length() > 0) {
+                                        (0 until bulletArr.length()).map { bulletArr.optString(it) }
+                                    } else listOf(aiPortfolioAdvice)
+                                    bullets.forEach { b ->
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Text("•", style = MaterialTheme.typography.bodySmall)
+                                            Text(
+                                                b,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                    }
                                 }
+                            }
+                        }
+                    }
+
+                    val dismissNews: (String) -> Unit = { th ->
+                        if (th.isNotBlank()) {
+                            dismissedCriticalHashes = dismissedCriticalHashes + th
+                            scope.launch {
+                                withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        Python.getInstance().getModule("app_entry")
+                                            .callAttr("dismiss_critical_news", VcpApp.getDataDir(context).absolutePath, th)
+                                    }
+                                }
+                                DriveSyncManager.pushIfEnabledAsync(context, "news_dismiss")
+                                onRefresh()
                             }
                         }
                     }
@@ -733,8 +757,6 @@ fun PortfolioScreen(
                             GroupedNewsCard(
                                 titlePrefix = "🚨 Critical News Alerts (±5%)",
                                 items = visibleCritNews,
-                                expanded = critExpanded,
-                                onToggleExpand = { critExpanded = !critExpanded },
                                 containerColor = if (isDark) Color(0xFF2B1619) else Color(0xFFFFEBEE),
                                 titleColor = redColor,
                                 greenColor = greenColor,
@@ -742,20 +764,7 @@ fun PortfolioScreen(
                                 showScopeBadge = true,
                                 neutralTag = "• CRIT",
                                 neutralColor = Color(0xFFFAB219),
-                                onDismissItem = { th ->
-                                    if (th.isNotBlank()) {
-                                        dismissedCriticalHashes = dismissedCriticalHashes + th
-                                        scope.launch {
-                                            withContext(Dispatchers.IO) {
-                                                runCatching {
-                                                    Python.getInstance().getModule("app_entry")
-                                                        .callAttr("dismiss_critical_news", VcpApp.getDataDir(context).absolutePath, th)
-                                                }
-                                            }
-                                            onRefresh()
-                                        }
-                                    }
-                                },
+                                onDismissItem = dismissNews,
                                 onOpenLink = { link ->
                                     if (link.startsWith("http")) {
                                         readingArticle = "Stock News" to link
@@ -766,11 +775,10 @@ fun PortfolioScreen(
                     }
 
                     // Exit / Trim Alerts & Capital Rotation Swap Advisor
-                    val scanDateKey = statusJson?.optJSONObject("portfolio")?.optString("run_date", "") ?: ""
                     val visibleRealAlerts = (0 until realAlerts.length())
                         .map { realAlerts.getJSONObject(it) }
                         .filter { al ->
-                            val k = "$scanDateKey:${al.optString("symbol")}:${al.optString("type")}:${al.optString("message").hashCode()}"
+                            val k = "${al.optString("symbol")}:${al.optString("type")}"
                             k !in dismissedAlerts
                         }
                     if (visibleRealAlerts.isNotEmpty() || swapSuggestions.length() > 0) {
@@ -788,7 +796,7 @@ fun PortfolioScreen(
                                     if (visibleRealAlerts.isNotEmpty()) {
                                         Text("⚡ Action Required on Holdings", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFEB5757))
                                         visibleRealAlerts.forEach { al ->
-                                            val k = "$scanDateKey:${al.optString("symbol")}:${al.optString("type")}:${al.optString("message").hashCode()}"
+                                            val k = "${al.optString("symbol")}:${al.optString("type")}"
                                             Row(
                                                 modifier = Modifier.fillMaxWidth(),
                                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -843,13 +851,12 @@ fun PortfolioScreen(
 
                     // Today's Holding News Feed (grouped by stock, expandable & bounded scroll)
                     val realNewsList = (0 until realNews.length()).map { realNews.getJSONObject(it) }
+                        .filter { it.optString("title_hash", "") !in dismissedCriticalHashes }
                     if (realNewsList.isNotEmpty()) {
                         item {
                             GroupedNewsCard(
                                 titlePrefix = "📰 Breaking News on Holdings",
                                 items = realNewsList,
-                                expanded = newsExpanded,
-                                onToggleExpand = { newsExpanded = !newsExpanded },
                                 containerColor = if (isDark) Color(0xFF17202A) else Color(0xFFEAF2F8),
                                 titleColor = MaterialTheme.colorScheme.primary,
                                 greenColor = if (isDark) Color(0xFF00C087) else Color(0xFF2E7D32),
@@ -857,7 +864,7 @@ fun PortfolioScreen(
                                 showScopeBadge = false,
                                 neutralTag = "• NEWS",
                                 neutralColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                onDismissItem = null,
+                                onDismissItem = dismissNews,
                                 onOpenLink = { link ->
                                     if (link.startsWith("http")) {
                                         readingArticle = "Stock News" to link
@@ -1416,6 +1423,7 @@ fun PortfolioScreen(
         val tid = h.optInt("id", 0)
         val sym = h.optString("symbol")
         val ltp = h.optDouble("ltp", 0.0)
+        val gtt = h.optJSONObject("gtt")
 
         AlertDialog(
             onDismissRequest = { selectedHolding = null },
@@ -1439,6 +1447,9 @@ fun PortfolioScreen(
                     DetailRow("Current Value", "₹${fmtIn(h.optInt("qty") * ltp)}")
                     DetailRow("P&L", "₹${fmtIn(h.optDouble("pnl"))} (${h.optDouble("pnl_pct")}%)")
                     DetailRow("Current Stop", "₹${h.optDouble("stop")}")
+                    if (gtt?.optBoolean("trailing", false) == true) {
+                        DetailRow("GTT", "Trailing active, edit in Kite")
+                    }
                     if (!h.isNull("target_pct")) {
                         DetailRow("Custom Target", "+${h.optDouble("target_pct")}%")
                     }
@@ -1493,21 +1504,19 @@ fun PortfolioScreen(
                         ) {
                             OutlinedButton(
                                 onClick = {
-                                    val gttId = try {
-                                        JSONObject(h.optString("setup_json", "{}")).optInt("kite_gtt_id", 0)
-                                    } catch (_: Exception) { 0 }
                                     kitePrefill = KiteOrderPrefill(
                                         symbol = sym,
                                         transactionType = "SELL",
                                         qty = h.optInt("qty", 1),
                                         price = ltp,
-                                        stopPrice = h.optDouble("stop", 0.0),
+                                        stopPrice = gtt?.optDouble("trigger", Double.NaN)?.takeIf { it > 0 } ?: h.optDouble("stop", 0.0),
+                                        stopLimit = gtt?.optDouble("limit", 0.0) ?: 0.0,
                                         gttOnly = true,
-                                        existingGttId = gttId,
                                         tradeId = tid
                                     )
                                     selectedHolding = null
                                 },
+                                enabled = gtt?.optBoolean("trailing", false) != true,
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Text("🛡 Update GTT", fontSize = 11.5.sp)
@@ -1528,6 +1537,28 @@ fun PortfolioScreen(
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Text("Sell in Kite", fontSize = 11.5.sp)
+                            }
+                        }
+                        // Manual fallback: Kite's API does not document a trailing flag
+                        if (gtt != null && !gtt.optBoolean("trailing_auto", false)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(
+                                    checked = gtt.optBoolean("trailing", false),
+                                    onCheckedChange = { on ->
+                                        selectedHolding = null
+                                        scope.launch {
+                                            withContext(Dispatchers.IO) {
+                                                runCatching {
+                                                    Python.getInstance().getModule("app_entry")
+                                                        .callAttr("set_gtt_trailing", VcpApp.getDataDir(context).absolutePath, tid, on)
+                                                }
+                                            }
+                                            DriveSyncManager.pushIfEnabledAsync(context, "gtt_trailing")
+                                            onRefresh()
+                                        }
+                                    }
+                                )
+                                Text("GTT is trailing in Kite", fontSize = 12.sp)
                             }
                         }
                     }
@@ -1584,10 +1615,22 @@ fun PortfolioScreen(
             confirmButton = {
                 Button(onClick = {
                     if (dismissMathInput.trim().toIntOrNull() == a + b) {
-                        val updated = dismissedAlerts + alertKey
-                        dismissedAlerts = updated
-                        vcpPrefs.edit().putStringSet("dismissed_real_alerts", updated).apply()
+                        dismissedAlerts = dismissedAlerts + alertKey
                         confirmingDismissAlert = null
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                runCatching {
+                                    Python.getInstance().getModule("app_entry").callAttr(
+                                        "dismiss_real_action",
+                                        VcpApp.getDataDir(context).absolutePath,
+                                        alertKey.substringBeforeLast(":"),
+                                        alertKey.substringAfterLast(":")
+                                    )
+                                }
+                            }
+                            DriveSyncManager.pushIfEnabledAsync(context, "action_dismiss")
+                            onRefresh()
+                        }
                     } else {
                         dismissMathError = "Incorrect sum — try again."
                     }
@@ -2212,6 +2255,9 @@ fun HoldingItemRow(
     val pnlPct = item.optDouble("pnl_pct", 0.0)
     val dayPnlPct = item.optDouble("day_pnl_pct", 0.0)
     val stop = item.optDouble("stop", 0.0)
+    val gtt = item.optJSONObject("gtt")
+    val gttTag = (if (gtt?.optBoolean("trailing", false) == true) "  •  🔁 Trailing" else "") +
+        (if ((gtt?.optInt("count", 1) ?: 1) > 1) "  •  ⚠ ${gtt?.optInt("count")} stop GTTs" else "")
     val isReal = item.optString("account", "") == "REAL"
     val days = item.optInt("days", 0)
     val rs = item.optDouble("rs", 0.0)
@@ -2299,7 +2345,7 @@ fun HoldingItemRow(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                "${if (privacyMode) "Invested ₹•••••" else "Invested ${fmtIn(invested)}"}  •  SL ₹${fmtIn(stop, 1)}",
+                "${if (privacyMode) "Invested ₹•••••" else "Invested ${fmtIn(invested)}"}  •  SL ₹${fmtIn(stop, 1)}$gttTag",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -2515,12 +2561,11 @@ fun DetailRow(label: String, value: String) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun GroupedNewsCard(
     titlePrefix: String,
     items: List<JSONObject>,
-    expanded: Boolean,
-    onToggleExpand: () -> Unit,
     containerColor: Color,
     titleColor: Color,
     greenColor: Color,
@@ -2539,107 +2584,58 @@ private fun GroupedNewsCard(
         }
         map.entries.map { it.key to it.value.toList() }
     }
-    val hasOverflow = grouped.size > 2 || grouped.any { it.second.size > 1 }
-    val shownGroups = if (expanded) grouped else grouped.take(2)
-
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 4.dp),
-        shape = RoundedCornerShape(10.dp),
-        colors = CardDefaults.cardColors(containerColor = containerColor)
-    ) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    "$titlePrefix (${items.size} · ${grouped.size} ${if (grouped.size == 1) "stock" else "stocks"})",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = titleColor,
-                    modifier = Modifier.weight(1f)
-                )
-                if (hasOverflow) {
-                    TextButton(
-                        onClick = onToggleExpand,
-                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                        modifier = Modifier.height(22.dp)
+    var showPopup by remember { mutableStateOf(false) }
+    val newsList: @Composable (Modifier) -> Unit = { listModifier ->
+        Column(
+            modifier = listModifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            grouped.forEach { (sym, stockItems) ->
+                val scopeTag = stockItems.firstOrNull()?.optString("scope", "HOLDING") ?: "HOLDING"
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text(
-                            if (expanded) "Collapse ▲" else "Show all (${items.size}) ▼",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = titleColor
-                        )
-                    }
-                }
-            }
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .then(
-                        if (expanded) Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState())
-                        else Modifier
-                    ),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                shownGroups.forEach { (sym, stockItems) ->
-                    val shownItems = if (expanded) stockItems else stockItems.take(1)
-                    val scopeTag = stockItems.firstOrNull()?.optString("scope", "HOLDING") ?: "HOLDING"
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(sym, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-                            if (showScopeBadge) {
-                                Surface(
-                                    color = titleColor.copy(alpha = 0.16f),
-                                    shape = RoundedCornerShape(4.dp)
-                                ) {
-                                    Text(
-                                        scopeTag,
-                                        fontSize = 9.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = titleColor,
-                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
-                                    )
-                                }
-                            }
-                            if (stockItems.size > 1 && !expanded) {
+                        Text(sym, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                        if (showScopeBadge) {
+                            Surface(
+                                color = titleColor.copy(alpha = 0.16f),
+                                shape = RoundedCornerShape(4.dp)
+                            ) {
                                 Text(
-                                    "+${stockItems.size - 1} more",
-                                    fontSize = 10.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.clickable(onClick = onToggleExpand)
-                                )
-                            } else if (stockItems.size > 1) {
-                                Text(
-                                    "(${stockItems.size})",
-                                    fontSize = 10.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    scopeTag,
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = titleColor,
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
                                 )
                             }
                         }
+                        if (stockItems.size > 1) {
+                            Text(
+                                "(${stockItems.size})",
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
 
-                        shownItems.forEach { item ->
-                            val th = item.optString("title_hash", "")
-                            val sent = item.optString("sentiment", "NEUTRAL").uppercase()
-                            val link = item.optString("link", "").trim()
-                            val src = item.optString("source", "").ifBlank { item.optString("pub_date", "") }
-                            val headline = item.optString("title", "").substringBeforeLast(" - ").trim()
-                            val summary = item.optString("summary", "").trim()
-                            val (tagLabel, tagColor) = when (sent) {
-                                "NEGATIVE" -> "▼ NEG" to redColor
-                                "POSITIVE" -> "▲ POS" to greenColor
-                                else -> neutralTag to neutralColor
-                            }
+                    stockItems.forEach { item ->
+                        val th = item.optString("title_hash", "")
+                        val sent = item.optString("sentiment", "NEUTRAL").uppercase()
+                        val link = item.optString("link", "").trim()
+                        val src = item.optString("source", "").ifBlank { item.optString("pub_date", "") }
+                        val headline = item.optString("title", "").substringBeforeLast(" - ").trim()
+                        val summary = item.optString("summary", "").trim()
+                        val (tagLabel, tagColor) = when (sent) {
+                            "NEGATIVE" -> "▼ NEG" to redColor
+                            "POSITIVE" -> "▲ POS" to greenColor
+                            else -> neutralTag to neutralColor
+                        }
+                        val newsRow: @Composable () -> Unit = {
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier.fillMaxWidth().background(containerColor),
                                 verticalAlignment = Alignment.Top,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
@@ -2688,7 +2684,92 @@ private fun GroupedNewsCard(
                                 }
                             }
                         }
+                        if (onDismissItem != null && th.isNotBlank()) {
+                            key(th) {
+                                val swipeState = rememberSwipeToDismissBoxState()
+                                LaunchedEffect(swipeState.currentValue) {
+                                    if (swipeState.currentValue != SwipeToDismissBoxValue.Settled) onDismissItem(th)
+                                }
+                                SwipeToDismissBox(
+                                    state = swipeState,
+                                    enableDismissFromStartToEnd = false,
+                                    backgroundContent = {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(redColor.copy(alpha = 0.16f), RoundedCornerShape(6.dp))
+                                                .padding(horizontal = 10.dp),
+                                            contentAlignment = Alignment.CenterEnd
+                                        ) {
+                                            Text("🗑 Delete", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = redColor)
+                                        }
+                                    }
+                                ) { newsRow() }
+                            }
+                        } else {
+                            newsRow()
+                        }
                     }
+                }
+            }
+        }
+    }
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 4.dp),
+        shape = RoundedCornerShape(10.dp),
+        colors = CardDefaults.cardColors(containerColor = containerColor)
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "$titlePrefix (${items.size} · ${grouped.size} ${if (grouped.size == 1) "stock" else "stocks"})",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = titleColor,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(
+                    onClick = { showPopup = true },
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                    modifier = Modifier.height(22.dp)
+                ) {
+                    Text("⛶ Expand", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = titleColor)
+                }
+            }
+
+            newsList(Modifier.heightIn(max = 240.dp))
+        }
+    }
+
+    if (showPopup) {
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = { showPopup = false },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(0.95f).fillMaxHeight(0.85f),
+                shape = RoundedCornerShape(14.dp),
+                color = containerColor
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "$titlePrefix (${items.size})",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = titleColor,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = { showPopup = false }) { Text("Close") }
+                    }
+                    newsList(Modifier.weight(1f))
                 }
             }
         }

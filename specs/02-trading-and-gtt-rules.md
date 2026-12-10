@@ -19,9 +19,14 @@
 - **Single-Leg Stop-Loss GTT:** Orders from the app place single-leg (`single`) SELL GTTs for downside protection (no upper OCO target leg, preserving manual trailing flexibility).
 - **Trigger & Limit Price:** Stop-loss GTTs specify a **GTT Trigger** and a **GTT Limit Price** (defaulting to `-0.5%` below Trigger, snapped to `0.10` tick).
 - **Portfolio Stop-Loss Source:** The **GTT Limit Price** is stored and displayed as the active stop-loss (`current_stop`) on Portfolio cards and synced from active Kite SELL GTTs.
+- **One Stop GTT Per Stock:** Before writing, the app refetches Kite GTTs. No active stop GTT → create; exactly one → modify it in place (same id); several, two-leg, trailing, or a failed fetch → block with a message. A failed modify never falls back to create. A BUY on a stock that already has a stop GTT keeps the existing GTT. A single-leg SELL GTT triggering above LTP is a target, not a stop.
+- **GTT State Sync:** `real_holdings[].gtt` exposes `id`, `trigger`, `limit`, `qty`, `count`, `trailing`. A successful fetch with no stop GTT clears it; a failed fetch keeps the last known state. The order sheet pre-fills Trigger and Limit from it; LTP is reference data only, never an editable GTT field.
+- **Trailing GTT:** Detected from the Kite payload, or marked by the user for that GTT id. While active, Kite owns the stop: the app never modifies it, and no Raise Stop advice, AI action or notification is produced. Exit and trim actions still apply.
 - **Biometric / Device PIN Gate:** Submitting a live Kite order or GTT modification requires Android Biometric / Device PIN confirmation (`BiometricPrompt`) when a screen lock is enrolled.
 
 ### Acceptance Criteria
 - **Given** a GTT Trigger of `₹1000.00` without a manual Limit override, **When** the GTT Limit Price is computed, **Then** it defaults to `₹995.00` (`-0.5%` snapped to `0.10` tick).
+- **Given** one active stop GTT, **When** the user updates the stop, **Then** that GTT id is modified and no new GTT is created.
+- **Given** a trailing GTT, **When** a holding qualifies for Raise Stop, **Then** no Raise Stop action appears; a stop breach still shows `EXIT`.
 - **Given** a BUY + GTT submission, **When** the GTT is created via Kite Connect, **Then** it is placed as a single-leg (`single`) Stop-Loss GTT.
 - **Given** an active Kite SELL GTT with trigger `434.10` and limit `431.90`, **When** Kite holdings sync runs, **Then** the open real trade's `current_stop` is set to `431.90`.

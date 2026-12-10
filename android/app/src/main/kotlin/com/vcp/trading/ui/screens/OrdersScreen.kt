@@ -203,21 +203,21 @@ fun OrdersScreen(
                     item {
                         FilterChip(
                             selected = historyFilter == "OPEN",
-                            onClick = { historyFilter == "OPEN" },
+                            onClick = { historyFilter = "OPEN" },
                             label = { Text("Open (${shadowList.count { it.optString("status") != "STOPPED_OUT" }})", fontSize = 12.sp) }
                         )
                     }
                     item {
                         FilterChip(
                             selected = historyFilter == "BUY_ZONE",
-                            onClick = { historyFilter == "BUY_ZONE" },
+                            onClick = { historyFilter = "BUY_ZONE" },
                             label = { Text("In Buy Zone (${shadowList.count { it.optString("status") == "IN_BUY_ZONE" }})", fontSize = 12.sp) }
                         )
                     }
                     item {
                         FilterChip(
                             selected = historyFilter == "CLOSED",
-                            onClick = { historyFilter == "CLOSED" },
+                            onClick = { historyFilter = "CLOSED" },
                             label = { Text("Closed / Stopped (${shadowList.count { it.optString("status") == "STOPPED_OUT" }})", fontSize = 12.sp) }
                         )
                     }

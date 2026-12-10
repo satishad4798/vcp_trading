@@ -369,12 +369,7 @@ object KiteConnectService {
             val holdingsResp = requestKite("GET", "/portfolio/holdings", apiKey, accessToken)
             val holdingsArr = holdingsResp.optJSONArray("data") ?: JSONArray()
 
-            val gttsArr = try {
-                requestKite("GET", "/gtt/triggers", apiKey, accessToken).optJSONArray("data") ?: JSONArray()
-            } catch (e: Exception) {
-                Log.w(TAG, "Optional GTT fetch skipped: ${e.message}")
-                JSONArray()
-            }
+            val gttsJson = fetchGttsJson(apiKey, accessToken)
 
             val dataDir = VcpApp.getDataDir(context)
             val py = Python.getInstance()
@@ -383,7 +378,7 @@ object KiteConnectService {
                 "sync_kite_holdings",
                 dataDir.absolutePath,
                 holdingsArr.toString(),
-                gttsArr.toString()
+                gttsJson
             ).toString()
             val syncJson = JSONObject(syncStr)
             if (!syncJson.optBoolean("success", false)) {
@@ -438,6 +433,52 @@ object KiteConnectService {
             Result.success(orderId)
         } catch (e: Exception) {
             Log.e(TAG, "Kite placeRegularOrder failed: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    /** Active GTT list as JSON, or "null" when the fetch fails (Python then keeps the last known state). */
+    private fun fetchGttsJson(apiKey: String, accessToken: String): String = try {
+        requestKite("GET", "/gtt/triggers", apiKey, accessToken).optJSONArray("data")?.toString() ?: "null"
+    } catch (e: Exception) {
+        Log.w(TAG, "GTT fetch failed: ${e.message}")
+        "null"
+    }
+
+    /**
+     * Sets the single stop-loss GTT for [symbol]: modifies the existing one in place, or creates the first.
+     * Python's plan_gtt_update decides from a fresh GTT list. Never creates after a failed check or modify.
+     */
+    suspend fun upsertGttStop(
+        context: Context,
+        symbol: String,
+        qty: Int,
+        stopTrigger: Double,
+        lastPrice: Double,
+        stopLimit: Double,
+        createOnly: Boolean = false
+    ): Result<Int> = withContext(Dispatchers.IO) {
+        try {
+            if (!isSessionValidToday(context)) {
+                return@withContext Result.failure(IllegalStateException("Kite session expired. Login to Kite first."))
+            }
+            val gttsJson = fetchGttsJson(getApiKey(context), getAccessToken(context))
+            val plan = JSONObject(
+                Python.getInstance().getModule("app_entry").callAttr(
+                    "plan_gtt_update", VcpApp.getDataDir(context).absolutePath, symbol, lastPrice, gttsJson
+                ).toString()
+            )
+            when (plan.optString("action")) {
+                "CREATE" -> placeGttStop(context, symbol, qty, stopTrigger, lastPrice, 0.0, stopLimit)
+                "MODIFY" -> if (createOnly) {
+                    Result.failure(IllegalStateException("existing GTT kept, use Update GTT to change its qty/stop"))
+                } else {
+                    modifyGttStop(context, plan.getInt("gtt_id"), symbol, qty, stopTrigger, lastPrice, stopLimit)
+                }
+                else -> Result.failure(IllegalStateException(plan.optString("error", "GTT check failed")))
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Kite upsertGttStop failed: ${e.message}", e)
             Result.failure(e)
         }
     }

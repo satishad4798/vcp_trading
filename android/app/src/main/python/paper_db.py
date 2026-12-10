@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(os.environ.get("VCP_DATA_DIR", Path(__file__).resolve().parent.parent))
@@ -184,6 +185,13 @@ CREATE TABLE IF NOT EXISTS favorites (
     source TEXT DEFAULT 'MANUAL',
     snapshot_json TEXT
 );
+CREATE TABLE IF NOT EXISTS action_log (
+    symbol TEXT,
+    action TEXT,
+    dismissed_at TEXT,
+    last_pushed_at TEXT,
+    PRIMARY KEY(symbol, action)
+);
 CREATE TABLE IF NOT EXISTS stock_notes (
     symbol TEXT PRIMARY KEY,
     note TEXT,
@@ -222,6 +230,70 @@ def connect(path: str | Path = DEFAULT_DB) -> sqlite3.Connection:
         if col_name not in sn_cols:
             conn.execute(f"ALTER TABLE seen_news ADD COLUMN {col_name} {col_def}")
     return conn
+
+
+SUPPRESS_DAYS = 3
+
+
+def normalize_action(raw_act: str) -> str:
+    a = (raw_act or "").upper().strip()
+    if a in ("EXIT", "SELL"):
+        return "EXIT"
+    if a in ("RAISE_STOP", "STOP_MOVE", "MOVE_STOP", "TRAIL_STOP"):
+        return "RAISE_STOP"
+    if a in ("PARTIAL_TRIM", "BOOK_PROFIT", "TRIM", "PARTIAL_SELL"):
+        return "PARTIAL_TRIM"
+    if a in ("ADD_MORE", "PYRAMID", "ADD"):
+        return "ADD_MORE"
+    return "HOLD"
+
+
+def mark_action(conn, symbol: str, action: str, now: datetime, column: str):
+    """Stamp action_log.dismissed_at or action_log.last_pushed_at."""
+    assert column in ("dismissed_at", "last_pushed_at")
+    conn.execute(
+        f"INSERT INTO action_log(symbol, action, {column}) VALUES(?,?,?) "
+        f"ON CONFLICT(symbol, action) DO UPDATE SET {column}=excluded.{column}",
+        (symbol.upper(), normalize_action(action), now.strftime("%Y-%m-%d %H:%M:%S")),
+    )
+
+
+def is_suppressed(conn, symbol: str, action: str, now: datetime, for_push: bool = False) -> bool:
+    """True if this action was dismissed (or, for pushes, already pushed) recently.
+    EXIT is hidden only for the rest of the day it was dismissed, and never by an earlier push."""
+    act = normalize_action(action)
+    row = conn.execute("SELECT * FROM action_log WHERE symbol=? AND action=?", (symbol.upper(), act)).fetchone()
+    if not row:
+        return False
+    stamps = [row["dismissed_at"]]
+    if for_push and act != "EXIT":
+        stamps.append(row["last_pushed_at"])
+    days = 1 if act == "EXIT" else SUPPRESS_DAYS
+    return any(s and (now.date() - datetime.strptime(s[:10], "%Y-%m-%d").date()).days < days for s in stamps)
+
+
+def gtt_info(setup: dict) -> dict | None:
+    """Active Kite stop GTT stored in a trade's setup_json, or None."""
+    gid = setup.get("kite_gtt_id")
+    if not gid:
+        return None
+    return {
+        "id": gid,
+        "trigger": setup.get("kite_gtt_trigger"),
+        "limit": setup.get("kite_gtt_stop"),
+        "qty": setup.get("kite_gtt_qty"),
+        "count": setup.get("kite_gtt_count") or 1,
+        "trailing_auto": bool(setup.get("kite_gtt_trailing")),
+        "trailing": bool(setup.get("kite_gtt_trailing")) or setup.get("kite_gtt_trailing_id") == gid,
+    }
+
+
+def trade_gtt(trade) -> dict | None:
+    try:
+        setup = json.loads(trade["setup_json"] or "{}")
+    except Exception:
+        return None
+    return gtt_info(setup) if isinstance(setup, dict) else None
 
 
 def cash(conn, capital: float) -> float:

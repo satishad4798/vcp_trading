@@ -21,7 +21,7 @@ Strict SEPA & Institutional Rubric:
 At the very end of your response, output ONE valid JSON block enclosed in ```json and ``` matching this schema:
 {
   "market_brief": "Max 3 short lines separated by newlines: market/sector tone + key upcoming earnings or news highlights across shortlist.",
-  "portfolio_advice": "Max 2-3 short lines on Open Real Holdings (hold, raise stop, trim, or swap into top shortlist), or empty string if none.",
+  "portfolio_advice": "Max 2-4 short bullet lines separated by \n on Open Real Holdings (hold, raise stop, trim, or swap into top shortlist), or empty string if none.",
   "stocks": [
     {
       "symbol": "SYMBOL",

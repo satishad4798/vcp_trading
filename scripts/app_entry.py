@@ -354,7 +354,7 @@ def reset_trading_data(data_dir: str) -> str:
         with sqlite3.connect(db_file) as src, sqlite3.connect(backup_path) as dst:
             src.backup(dst)
         conn = db.connect(db_file)
-        for tbl in ("trade_events", "trades", "orders", "signals", "equity", "ai_reviews", "ai_briefs", "real_ai_reviews", "deep_ai_reviews", "notifications", "runs", "shadow_trades"):
+        for tbl in ("trade_events", "trades", "orders", "signals", "equity", "ai_reviews", "ai_briefs", "real_ai_reviews", "deep_ai_reviews", "notifications", "runs", "shadow_trades", "action_log"):
             try:
                 conn.execute(f"DELETE FROM {tbl}")
             except Exception:
@@ -961,6 +961,14 @@ def get_status(data_dir: str) -> str:
                     advice = f"ADD MORE: Invested ₹{inv:,.0f} vs ₹{ideal_stock_amount:,.0f} ideal — add up to ~₹{headroom:,.0f} ({add_qty} qty) on strength."
                     advice_type = "ADD_MORE"
 
+            gtt = db.gtt_info(setup_d) if account_name == "REAL" else None
+            if gtt and gtt["trailing"]:
+                if advice_type == "STOP_MOVE":
+                    advice, advice_type = "", "HOLD"
+                elif advice_type == "TRIM":
+                    for tail in (" or raise stop", " or trail stop", f" Raise stop to breakeven ₹{entry:,.2f}."):
+                        advice = advice.replace(tail, "")
+
             items.append({
                 "id": t["id"],
                 "symbol": sym,
@@ -974,6 +982,7 @@ def get_status(data_dir: str) -> str:
                 "day_pnl_pct": round(day_pnl_pct, 2),
                 "stop": stop_val,
                 "target_pct": round(float(target_pct), 1) if target_pct is not None else None,
+                "gtt": gtt,
                 "stop_type": t["stop_reason"],
                 "days": h_days,
                 "entry_date": t["entry_date"],
@@ -1249,7 +1258,7 @@ def get_status(data_dir: str) -> str:
     # Build Real Portfolio Advisories & Capital Swap Suggestions (at >=80% of Real Capital or low cash)
     real_alerts = []
     for h in real_holdings:
-        if h.get("advice"):
+        if h.get("advice") and not db.is_suppressed(conn, h["symbol"], h["advice_type"], datetime.now(IST)):
             real_alerts.append({
                 "symbol": h["symbol"],
                 "trade_id": h["id"],
@@ -1333,7 +1342,7 @@ def get_status(data_dir: str) -> str:
             f"SELECT title_hash, symbol, title, link, pub_date, is_high_impact, first_seen, "
             f"sentiment, COALESCE(is_critical,0) AS is_critical, COALESCE(ai_scored,0) AS ai_scored, "
             f"COALESCE(scope,'HOLDING') AS scope, COALESCE(summary,'') AS summary "
-            f"FROM seen_news WHERE symbol IN ({placeholders}) ORDER BY first_seen DESC LIMIT 50",
+            f"FROM seen_news WHERE symbol IN ({placeholders}) AND COALESCE(dismissed,0)=0 ORDER BY first_seen DESC LIMIT 50",
             tuple(held_real_syms),
         ).fetchall()
         for nr in news_rows:
@@ -1358,7 +1367,7 @@ def get_status(data_dir: str) -> str:
         "SELECT title_hash, symbol, title, link, pub_date, is_high_impact, first_seen, "
         "sentiment, COALESCE(is_critical,0) AS is_critical, COALESCE(ai_scored,0) AS ai_scored, "
         "COALESCE(scope,'HOLDING') AS scope, COALESCE(summary,'') AS summary "
-        "FROM seen_news WHERE (first_seen IS NULL OR first_seen >= ?) "
+        "FROM seen_news WHERE (first_seen IS NULL OR first_seen >= ?) AND COALESCE(dismissed,0)=0 "
         "ORDER BY first_seen DESC LIMIT 120",
         (cutoff_7d_news,),
     ).fetchall()
@@ -1415,27 +1424,17 @@ def get_status(data_dir: str) -> str:
     ).fetchall()
     real_ai_map = {r["symbol"]: dict(r) for r in real_ai_rows}
 
-    def _normalize_real_action(raw_act: str) -> str:
-        a = (raw_act or "").upper().strip()
-        if a in ("EXIT", "SELL"):
-            return "EXIT"
-        if a in ("RAISE_STOP", "STOP_MOVE", "MOVE_STOP", "TRAIL_STOP"):
-            return "RAISE_STOP"
-        if a in ("PARTIAL_TRIM", "BOOK_PROFIT", "TRIM", "PARTIAL_SELL"):
-            return "PARTIAL_TRIM"
-        if a in ("ADD_MORE", "PYRAMID", "ADD"):
-            return "ADD_MORE"
-        return "HOLD"
-
     for h in real_holdings:
         ai_r = real_ai_map.get(h["symbol"])
+        if ai_r and (h.get("gtt") or {}).get("trailing"):
+            _mark_trailing_review(ai_r)
         h["ai_review"] = ai_r
         if h.get("advice_type") == "EXIT":
             h["effective_action"] = "EXIT"
         elif ai_r:
-            h["effective_action"] = _normalize_real_action(ai_r.get("action"))
+            h["effective_action"] = db.normalize_action(ai_r.get("action"))
         else:
-            h["effective_action"] = _normalize_real_action(h.get("advice_type"))
+            h["effective_action"] = db.normalize_action(h.get("advice_type"))
     deep_ai_rows = conn.execute(
         "SELECT d.* FROM deep_ai_reviews d "
         "WHERE d.review_date = (SELECT MAX(review_date) FROM deep_ai_reviews WHERE symbol = d.symbol) "
@@ -1525,7 +1524,7 @@ def get_status(data_dir: str) -> str:
         "executed_trades": executed_trades,
         "signals": signals,
         "favorites": favorites_list,
-        "ai_brief": dict(ai_brief_row) if ai_brief_row else None,
+        "ai_brief": {**dict(ai_brief_row), "advice_bullets": _advice_bullets(ai_brief_row["portfolio_advice"])} if ai_brief_row else None,
         "ad_hoc_checks": ad_hoc_checks,
         "shadow_tracker": tracker_data,
         "dashboard_path": str(root / "reports" / "dashboard.html")
@@ -1752,8 +1751,178 @@ def close_real_trade(data_dir: str, trade_id: int, exit_date: str, exit_price: f
     return json.dumps({"success": True})
 
 
-def sync_kite_holdings(data_dir: str, holdings_json: str, gtts_json: str = "[]") -> str:
-    """Sync live Zerodha Kite CNC holdings & active SELL GTT stops into Real Trades (account='REAL')."""
+def _load_gtts(gtts_json: str):
+    """Kite GTT list, or None when the fetch failed."""
+    try:
+        raw = json.loads(gtts_json or "null")
+    except Exception:
+        return None
+    if isinstance(raw, dict):
+        raw = raw.get("data")
+    return raw if isinstance(raw, list) else None
+
+
+def _has_trailing(node) -> bool:
+    """Kite has no documented trailing field, so look for any non-empty key mentioning 'trail'."""
+    if isinstance(node, dict):
+        return any(
+            ("trail" in str(k).lower() and v not in (None, False, 0, "", "0", "false", {}, [])) or _has_trailing(v)
+            for k, v in node.items()
+        )
+    if isinstance(node, list):
+        return any(_has_trailing(x) for x in node)
+    return False
+
+
+def _stop_gtts(raw_gtts, symbol: str, ltp: float) -> list[dict]:
+    """Active stop-loss SELL GTTs for symbol, highest trigger first. Triggers above LTP are targets."""
+    out = []
+    for g in raw_gtts or []:
+        if str(g.get("status", "")).lower() != "active":
+            continue
+        cond = g.get("condition") or {}
+        if str(cond.get("tradingsymbol") or "").strip().upper() != symbol:
+            continue
+        sells = [o for o in g.get("orders") or [] if str(o.get("transaction_type", "")).upper() == "SELL"]
+        trigs = [float(x) for x in (cond.get("trigger_values") or []) if x]
+        if not sells or not trigs:
+            continue
+        trig = min(trigs)
+        two_leg = len(trigs) > 1 or str(g.get("type") or "").lower() == "two-leg"
+        if not two_leg and ltp > 0 and trig > ltp:
+            continue
+        prices = [float(o.get("price") or 0.0) for o in sells if float(o.get("price") or 0.0) > 0]
+        out.append({
+            "gtt_id": g.get("id"),
+            "trigger": round(trig, 2),
+            "stop": round(min(prices) if prices else trig, 2),
+            "qty": int(sells[0].get("quantity") or 0),
+            "trailing": _has_trailing(g),
+            "two_leg": two_leg,
+            "keys": sorted(set(g) | set(cond) | set(sells[0]) | set(g.get("meta") or {})),
+        })
+    return sorted(out, key=lambda x: -x["trigger"])
+
+
+def _set_gtt_setup(setup: dict, ginfo: dict | None):
+    """Write (or clear) the Kite stop GTT fields of a trade's setup dict."""
+    for k in ("id", "stop", "trigger", "qty", "count", "trailing"):
+        setup.pop(f"kite_gtt_{k}", None)
+    if ginfo:
+        setup["kite_gtt_id"] = ginfo["gtt_id"]
+        for k in ("stop", "trigger", "qty", "count", "trailing"):
+            setup[f"kite_gtt_{k}"] = ginfo.get(k)
+
+
+def plan_gtt_update(data_dir: str, symbol: str, ltp: float, gtts_json: str) -> str:
+    """Decide from freshly fetched Kite GTTs whether a stop update must CREATE, MODIFY or BLOCK."""
+    sym = symbol.strip().upper()
+
+    def block(msg):
+        return json.dumps({"action": "BLOCK", "error": msg})
+
+    raw = _load_gtts(gtts_json)
+    if raw is None:
+        return block("Could not read your GTTs from Kite, so nothing was changed. Try again.")
+    stops = _stop_gtts(raw, sym, float(ltp))
+    if not stops:
+        return json.dumps({"action": "CREATE"})
+    if len(stops) > 1:
+        return block(f"{sym} has {len(stops)} active stop GTTs. Delete the extras in Kite first, then update.")
+    g = stops[0]
+    if g["two_leg"]:
+        return block(f"{sym} has a two-leg (OCO) GTT. Edit it in Kite.")
+    root = setup_env(data_dir)
+    conn = db.connect(root / "data" / "paper" / "paper.db")
+    manual = any(
+        (db.trade_gtt(t) or {}).get("id") == g["gtt_id"] and db.trade_gtt(t)["trailing"]
+        for t in db.open_trades(conn, "REAL") if t["symbol"] == sym
+    )
+    conn.close()
+    if g["trailing"] or manual:
+        return block(f"{sym} has a trailing GTT. Edit it in Kite so trailing is not lost.")
+    return json.dumps({"action": "MODIFY", "gtt_id": g["gtt_id"]})
+
+
+def _edit_setup(data_dir: str, trade_id: int, edit) -> str:
+    root = setup_env(data_dir)
+    conn = db.connect(root / "data" / "paper" / "paper.db")
+    t = conn.execute("SELECT * FROM trades WHERE id=?", (trade_id,)).fetchone()
+    if not t:
+        conn.close()
+        return json.dumps({"success": False, "error": "Trade not found"})
+    try:
+        setup = json.loads(t["setup_json"] or "{}")
+        if not isinstance(setup, dict):
+            setup = {}
+    except Exception:
+        setup = {}
+    edit(setup)
+    conn.execute("UPDATE trades SET setup_json=? WHERE id=?", (json.dumps(setup), trade_id))
+    conn.commit()
+    conn.close()
+    return json.dumps({"success": True})
+
+
+def record_gtt(data_dir: str, trade_id: int, gtt_id: int, trigger: float, limit: float, qty: int) -> str:
+    """Save the GTT just created/modified on Kite so the next update targets the same id."""
+    ginfo = {"gtt_id": int(gtt_id), "trigger": float(trigger), "stop": float(limit), "qty": int(qty), "count": 1}
+    res = _edit_setup(data_dir, trade_id, lambda s: _set_gtt_setup(s, ginfo))
+    if json.loads(res)["success"]:
+        return update_real_trade(data_dir, trade_id, float(limit), _target_pct(data_dir, trade_id))
+    return res
+
+
+def _target_pct(data_dir: str, trade_id: int):
+    conn = db.connect(Path(data_dir) / "data" / "paper" / "paper.db")
+    row = conn.execute("SELECT target_pct FROM trades WHERE id=?", (trade_id,)).fetchone()
+    conn.close()
+    return row["target_pct"] if row else None
+
+
+def set_gtt_trailing(data_dir: str, trade_id: int, enabled: bool) -> str:
+    """User marks the current GTT as trailing. Tied to the GTT id, so it lapses when that GTT is replaced."""
+    def edit(s):
+        s["kite_gtt_trailing_id"] = s.get("kite_gtt_id") if enabled else None
+    return _edit_setup(data_dir, trade_id, edit)
+
+
+def dismiss_real_action(data_dir: str, symbol: str, action: str) -> str:
+    """Hide this stock + action for a few days (see paper_db.is_suppressed)."""
+    root = setup_env(data_dir)
+    conn = db.connect(root / "data" / "paper" / "paper.db")
+    db.mark_action(conn, symbol, action, datetime.now(IST), "dismissed_at")
+    conn.commit()
+    conn.close()
+    return json.dumps({"success": True})
+
+
+def _advice_text(raw) -> str:
+    """AI advice may arrive as a list of bullets or as plain text."""
+    if isinstance(raw, list):
+        raw = "\n".join(str(x) for x in raw)
+    return str(raw or "").strip()
+
+
+def _advice_bullets(text: str | None) -> list[str]:
+    """One bullet per line; a single paragraph is split into sentences."""
+    lines = [ln for ln in (text or "").replace("\\n", "\n").splitlines() if ln.strip()]
+    if len(lines) == 1:
+        lines = re.split(r"(?<!\bRs\.)(?<=[.!?;])\s+(?=[A-Z₹])", lines[0])
+    return [b for b in (re.sub(r"^\s*(?:[-•*]|\d+[.)])\s+", "", ln).strip() for ln in lines) if b]
+
+
+def _mark_trailing_review(review: dict):
+    """A trailing GTT moves the stop by itself, so a Raise Stop verdict becomes Hold."""
+    if db.normalize_action(review.get("action")) == "RAISE_STOP":
+        review["action"] = "HOLD"
+        review["action_summary"] = ""
+        review["stop_plan"] = "Trailing GTT active in Kite"
+
+
+def sync_kite_holdings(data_dir: str, holdings_json: str, gtts_json: str = "null") -> str:
+    """Sync live Zerodha Kite CNC holdings & active SELL GTT stops into Real Trades (account='REAL').
+    gtts_json "null" means the GTT fetch failed: last known GTT state is kept."""
     root = setup_env(data_dir)
     conn = db.connect(root / "data" / "paper" / "paper.db")
     today = datetime.now(IST).strftime("%Y-%m-%d")
@@ -1765,33 +1934,7 @@ def sync_kite_holdings(data_dir: str, holdings_json: str, gtts_json: str = "[]")
     except Exception as e:
         return json.dumps({"success": False, "error": f"Invalid holdings JSON: {e}"})
 
-    try:
-        raw_gtts = json.loads(gtts_json or "[]")
-        if isinstance(raw_gtts, dict):
-            raw_gtts = raw_gtts.get("data", [])
-    except Exception:
-        raw_gtts = []
-
-    # Map symbol -> active SELL GTT stop & id
-    gtt_map: dict[str, dict] = {}
-    for g in raw_gtts or []:
-        if str(g.get("status", "")).lower() != "active":
-            continue
-        cond = g.get("condition") or {}
-        sym = str(cond.get("tradingsymbol") or "").strip().upper()
-        if not sym:
-            continue
-        orders = g.get("orders") or []
-        sell_orders = [o for o in orders if str(o.get("transaction_type", "")).upper() == "SELL"]
-        if not sell_orders:
-            continue
-        trigs = [float(x) for x in (cond.get("trigger_values") or []) if x]
-        if not trigs:
-            continue
-        sl_trig = min(trigs)
-        sell_prices = [float(o.get("price") or 0.0) for o in sell_orders if float(o.get("price") or 0.0) > 0]
-        sl_limit = min(sell_prices) if sell_prices else sl_trig
-        gtt_map[sym] = {"gtt_id": g.get("id"), "stop": round(sl_limit, 2), "trigger": round(sl_trig, 2)}
+    raw_gtts = _load_gtts(gtts_json)
 
     kite_map: dict[str, dict] = {}
     for h in raw_holdings or []:
@@ -1812,6 +1955,13 @@ def sync_kite_holdings(data_dir: str, holdings_json: str, gtts_json: str = "[]")
     ).fetchall()
     open_by_sym = {r["symbol"]: r for r in open_rows}
 
+    gtt_map = {}
+    for sym, kd in kite_map.items():
+        stops = _stop_gtts(raw_gtts, sym, kd["ltp"])
+        if stops:
+            gtt_map[sym] = {**stops[0], "count": len(stops)}
+            print(f"[GTT] {sym} trailing={stops[0]['trailing']} keys={stops[0]['keys']}")
+
     added, updated, closed = [], [], []
 
     for sym, kd in kite_map.items():
@@ -1826,9 +1976,8 @@ def sync_kite_holdings(data_dir: str, holdings_json: str, gtts_json: str = "[]")
                 setup = {}
             setup["source"] = setup.get("source") or "KITE"
             setup["last_ltp"] = kd["ltp"]
-            if ginfo:
-                setup["kite_gtt_id"] = ginfo["gtt_id"]
-                setup["kite_gtt_stop"] = ginfo["stop"]
+            if raw_gtts is not None:
+                _set_gtt_setup(setup, ginfo)
 
             new_qty = kd["qty"]
             new_avg = kd["avg"] if tr["entry_type"] == "KITE_SYNC" else float(tr["entry_price"])
@@ -1836,21 +1985,15 @@ def sync_kite_holdings(data_dir: str, holdings_json: str, gtts_json: str = "[]")
             if ginfo and ginfo["stop"] > 0 and ginfo["stop"] < kd["ltp"]:
                 new_stop = ginfo["stop"]
 
-            if (new_qty != int(tr["qty_open"] or 0)
-                    or abs(new_avg - float(tr["entry_price"] or 0.0)) > 0.01
-                    or abs(new_stop - float(tr["current_stop"] or 0.0)) > 0.01
-                    or ginfo):
-                conn.execute(
-                    "UPDATE trades SET qty_open=?, entry_price=?, current_stop=?, setup_json=?, last_update=? WHERE id=?",
-                    (new_qty, new_avg, new_stop, json.dumps(setup), today, tr["id"]),
-                )
-                updated.append(sym)
+            conn.execute(
+                "UPDATE trades SET qty_open=?, entry_price=?, current_stop=?, setup_json=?, last_update=? WHERE id=?",
+                (new_qty, new_avg, new_stop, json.dumps(setup), today, tr["id"]),
+            )
+            updated.append(sym)
         else:
             init_stop = ginfo["stop"] if (ginfo and 0 < ginfo["stop"] < kd["avg"] * 1.05) else round(kd["avg"] * 0.92, 2)
             setup = {"source": "KITE", "synced_at": today, "last_ltp": kd["ltp"]}
-            if ginfo:
-                setup["kite_gtt_id"] = ginfo["gtt_id"]
-                setup["kite_gtt_stop"] = ginfo["stop"]
+            _set_gtt_setup(setup, ginfo)
             cur = conn.execute(
                 "INSERT INTO trades(symbol,strategy_version,params_hash,entry_type,entry_date,entry_price,qty_initial,"
                 "qty_open,initial_stop,current_stop,stop_reason,pivot,market_state,setup_json,status,realized_pnl,fees,"
@@ -2080,7 +2223,7 @@ def record_ai_review(data_dir: str, review_text: str) -> str:
         if isinstance(payload, dict):
             grades = payload.get("stocks") or []
             market_brief = str(payload.get("market_brief") or "").strip()
-            portfolio_advice = str(payload.get("portfolio_advice") or "").strip()
+            portfolio_advice = _advice_text(payload.get("portfolio_advice"))
         elif isinstance(payload, list):
             grades = payload
         else:
@@ -2157,6 +2300,14 @@ def _compute_stock_volume_ma_context(df, ltp: float) -> str:
         f"Last 10d heavy-vol up/down days={up_days} up / {down_days} down, "
         f"Pullback from 20D high={pullback_pct:+.1f}%, 5D price range={rng5:.1f}%"
     )
+
+
+def _trailing_prompt_note(trade) -> str:
+    g = db.trade_gtt(trade)
+    if not g or not g["trailing"]:
+        return ""
+    trig = f" (trigger ₹{float(g['trigger']):,.2f})" if g["trigger"] else ""
+    return f", TrailingGTT=ACTIVE{trig}, do NOT suggest RAISE_STOP"
 
 
 def export_real_ai_prompt(data_dir: str, symbols_csv: str = "") -> str:
@@ -2237,6 +2388,7 @@ def export_real_ai_prompt(data_dir: str, symbols_csv: str = "") -> str:
             f"Overall P&L={pnl_pct:+.2f}% (₹{pnl_inr:+,.0f}), CurrentStop=₹{stop:,.2f} ({stop_dist_pct:.1f}% cushion), "
             + alloc_line
             + (f", CustomTarget=+{float(target_pct):.1f}%" if target_pct else "")
+            + _trailing_prompt_note(r)
             + f"\n  Price & Volume Action: {vol_line}\n  Recent News: {news_str}"
         )
 
@@ -2265,7 +2417,7 @@ def record_real_ai_review(data_dir: str, review_text: str) -> str:
             return json.dumps({"success": False, "error": "JSON must contain holdings[] list"})
 
         conn = db.connect(db_file)
-        portfolio_summary = str(payload.get("portfolio_summary") or "").strip() if isinstance(payload, dict) else ""
+        portfolio_summary = _advice_text(payload.get("portfolio_summary")) if isinstance(payload, dict) else ""
         if portfolio_summary:
             conn.execute(
                 "INSERT INTO ai_briefs(review_date, market_brief, portfolio_advice, created_at) "
@@ -2288,6 +2440,8 @@ def record_real_ai_review(data_dir: str, review_text: str) -> str:
             if not sym:
                 continue
             tr = real_by_sym.get(sym, {})
+            if tr and (db.trade_gtt(tr) or {}).get("trailing"):
+                _mark_trailing_review(h)
             entry = float(tr.get("entry_price") or 0.0)
             ltp = float((quotes.get(sym) or {}).get("ltp") or entry)
             pnl_pct = round(((ltp / entry) - 1.0) * 100.0, 2) if entry else 0.0
@@ -2309,8 +2463,13 @@ def record_real_ai_review(data_dir: str, review_text: str) -> str:
                 (today, sym, action, action_summary, horizon, vp, stop_plan, detail, entry, ltp, pnl_pct, now_ts),
             )
 
+            now_dt = datetime.now(IST)
             should_notify = (action != "HOLD") or notify_hold
+            if action != "HOLD" and db.is_suppressed(conn, sym, action, now_dt, for_push=True):
+                should_notify = False
             if should_notify:
+                if action != "HOLD":
+                    db.mark_action(conn, sym, action, now_dt, "last_pushed_at")
                 notif_title = f"🤖 AI Review: {sym} → {action} ({pnl_pct:+.1f}%)"
                 parts = []
                 if action_summary:

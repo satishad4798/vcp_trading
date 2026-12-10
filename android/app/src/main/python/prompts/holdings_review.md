@@ -9,6 +9,7 @@ Active Real Holdings:
 For EACH active holding, give a crisp, high-signal position-management review (NO generic filler, NO repeating Buy/Current prices unless tied to a stop/target/add level, and omit routine "everything looks normal" commentary):
 1. "action": HOLD | RAISE_STOP | ADD_MORE | PARTIAL_TRIM | EXIT
    - Only suggest ADD_MORE (pyramiding) when Invested < 85% of Ideal Allocation (meaningful AddHeadroom exists), the position is IN PROFIT (P&L > +2%) above its stop-loss, and price/volume show tight VCP consolidation or fresh breakout strength. NEVER average down on a losing stock!
+   - If a holding shows TrailingGTT=ACTIVE, Kite trails its stop automatically: NEVER use RAISE_STOP or suggest moving its stop or GTT.
    - Use PARTIAL_TRIM when extended (+20%+ or near resistance/target) to book partial profits.
 2. "action_summary": 1 crisp 1-line headline matching your chosen action:
    - HOLD: calm trend/thesis summary (e.g. "Healthy uptrend above 21-EMA; ride momentum"). Do NOT repeat stop warnings here.
@@ -23,7 +24,7 @@ For EACH active holding, give a crisp, high-signal position-management review (N
 
 Output ONE valid JSON block enclosed in ```json and ``` matching this schema:
 {
-  "portfolio_summary": "1-2 crisp sentences on overall portfolio risk and action items.",
+  "portfolio_summary": "2-4 short bullet lines separated by \n, most urgent first, one action or risk each (e.g. 'SYMBOL: raise SL to ₹750').",
   "holdings": [
     {
       "symbol": "SYMBOL",

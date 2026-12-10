@@ -905,7 +905,8 @@
     }
 
     function renderNewsPage() {
-      const items = DATA?.all_news || [];
+      const dismissedNews = new Set(JSON.parse(localStorage.getItem('vcp_dismissed_critical_news') || '[]'));
+      const items = (DATA?.all_news || []).filter(n => !dismissedNews.has(n.title_hash));
       const q = (STATE.newsQuery || '').trim().toLowerCase();
       const flt = STATE.newsFilter || 'ALL';
       const highCnt = items.filter(n => n.is_critical || ['POSITIVE', 'NEGATIVE'].includes((n.sentiment || '').toUpperCase())).length;
@@ -1267,7 +1268,7 @@
             <button onclick="openSingleStockModal()">🔍 Check Stock</button>
           </div>
           ${!(mode === 'actionable' && STATE.planSubTab === 'FAV') ? `
-          <div class="chip-row">
+          <div class="chip-row" style="position:sticky;top:52px;z-index:10;background:var(--bg);padding:6px 0;">
             <div class="chip ${STATE.tpSort === 'RANK' ? 'active' : ''}" onclick="STATE.tpSort='RANK';render()">🔥 Top Ranked</div>
             <div class="chip ${STATE.tpSort === 'AI' ? 'active' : ''}" onclick="STATE.tpSort='AI';render()">✨ AI Grade</div>
             <div class="chip ${STATE.tpSort === 'VCP' ? 'active' : ''}" onclick="STATE.tpSort='VCP';render()">VCP (5→1)</div>
@@ -1314,7 +1315,7 @@
             <div><div class="metric-label">Open Shadow P&amp;L (${openShadow.length} active)</div><div class="metric-val ${cls(sPnl)}">${sign(sPnl)}₹${fmtInt(sPnl)} (${sign(sPct)}${fmtNum(sPct)}%)</div></div>
             <div><div class="metric-label">Realized (Closed ${closed.length}) / Net Total</div><div class="metric-val ${cls(sNetTotal)}">${sign(sClosedRealized)}₹${fmtInt(sClosedRealized)} / Net ${sign(sNetTotal)}₹${fmtInt(sNetTotal)}</div></div>
           </div>
-          <div class="chip-row" style="margin-bottom:12px;">
+          <div class="chip-row" style="position:sticky;top:52px;z-index:10;background:var(--bg);padding:6px 0;margin-bottom:12px;">
             <div class="chip ${STATE.pfFilter === 'OPEN' ? 'active' : ''}" onclick="STATE.pfFilter='OPEN';render()">Open (${openShadow.length})</div>
             <div class="chip ${STATE.pfFilter === 'BUY_ZONE' ? 'active' : ''}" onclick="STATE.pfFilter='BUY_ZONE';render()">In Buy Zone (${buyZone.length})</div>
             <div class="chip ${STATE.pfFilter === 'WINNING' ? 'active' : ''}" onclick="STATE.pfFilter='WINNING';render()">Winning (${winning.length})</div>
@@ -1361,17 +1362,20 @@
           }).join('')}
         `;
       } else if (pfMode === 'real') {
-        const dismissedSet = new Set(JSON.parse(localStorage.getItem('vcp_dismissed_alerts') || '[]'));
-        const scanKey = DATA.portfolio?.run_date || '';
-        const alertKey = (a) => `${scanKey}:${a.symbol || ''}:${a.type || ''}:${a.message || ''}`;
-        const alerts = (DATA.real_alerts || []).filter(a => !dismissedSet.has(alertKey(a)));
+        const dismissedAt = JSON.parse(localStorage.getItem('vcp_dismissed_actions') || '{}');
+        const alertKey = (a) => `${a.symbol || ''}:${a.type || ''}`;
+        const dayNo = (ms) => Math.floor((ms + 19800000) / 86400000); // IST calendar day
+        const alerts = (DATA.real_alerts || []).filter(a => {
+          const ts = dismissedAt[alertKey(a)];
+          return !ts || dayNo(Date.now()) - dayNo(ts) >= (a.type === 'EXIT' ? 1 : 3);
+        });
         const swaps = DATA.swap_suggestions || [];
         const news = DATA.real_news || [];
         const aiBrief = DATA.ai_brief || null;
         const adviceHtml = (aiBrief && aiBrief.portfolio_advice) ? `
           <div class="card" style="margin-bottom:14px;border-color:var(--primary);">
             <div style="font-weight:700;color:var(--green);font-size:13px;">💼 AI Holdings Advice${aiBrief.review_date ? ` (${esc(aiBrief.review_date)})` : ''}</div>
-            <div style="font-size:12.5px;white-space:pre-line;">${esc(aiBrief.portfolio_advice)}</div>
+            <ul style="font-size:12.5px;margin:4px 0 0;padding-left:18px;">${(aiBrief.advice_bullets || [aiBrief.portfolio_advice]).map(b => `<li>${esc(b)}</li>`).join('')}</ul>
           </div>` : '';
         const renderGroupedNewsCard = ({ titlePrefix, items, expanded, stateKey, borderColor, titleColor, showScopeBadge, neutralTxt, neutralStyle, dismissible }) => {
           if (!items.length) return '';
@@ -1382,26 +1386,23 @@
             groupMap.get(sym).push(it);
           });
           const groups = [...groupMap.entries()];
-          const hasOverflow = groups.length > 2 || groups.some(([, arr]) => arr.length > 1);
-          const shownGroups = expanded ? groups : groups.slice(0, 2);
-          const boxStyle = expanded ? 'max-height:240px;overflow-y:auto;padding-right:4px;' : '';
-          return `
-            <div class="card" style="margin-bottom:14px;border-color:${borderColor};">
+          const popStyle = expanded ? 'position:fixed;inset:6vh 5vw;z-index:90;overflow-y:auto;' : 'margin-bottom:14px;';
+          const boxStyle = expanded ? '' : 'max-height:240px;overflow-y:auto;padding-right:4px;';
+          const backdropHtml = expanded ? `<div style="position:fixed;inset:0;background:rgba(0,0,0,0.65);z-index:89;" onclick="STATE['${stateKey}']=false;renderPortfolio();"></div>` : '';
+          return `${backdropHtml}
+            <div class="card" style="${popStyle}border-color:${borderColor};">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
                 <div style="font-weight:700;color:${titleColor};font-size:13px;">${titlePrefix} (${items.length} · ${groups.length} ${groups.length === 1 ? 'stock' : 'stocks'})</div>
-                ${hasOverflow ? `<button onclick="STATE['${stateKey}']=!STATE['${stateKey}'];renderPortfolio();" style="font-size:11px;padding:2px 8px;">${expanded ? 'Collapse ▲' : `Show all (${items.length}) ▼`}</button>` : ''}
+                <button onclick="STATE['${stateKey}']=!STATE['${stateKey}'];renderPortfolio();" style="font-size:11px;padding:2px 8px;">${expanded ? 'Close ✕' : '⛶ Expand'}</button>
               </div>
               <div style="${boxStyle}">
-                ${shownGroups.map(([sym, arr]) => {
-                  const shown = expanded ? arr : arr.slice(0, 1);
+                ${groups.map(([sym, arr]) => {
                   const scopeTag = arr[0]?.scope || 'HOLDING';
-                  const moreBadge = (!expanded && arr.length > 1)
-                    ? `<button onclick="STATE['${stateKey}']=true;renderPortfolio();" style="font-size:10px;padding:0 5px;margin-left:6px;">+${arr.length - 1} more</button>`
-                    : (arr.length > 1 ? `<span class="muted" style="font-size:11px;margin-left:4px;">(${arr.length})</span>` : '');
+                  const moreBadge = arr.length > 1 ? `<span class="muted" style="font-size:11px;margin-left:4px;">(${arr.length})</span>` : '';
                   return `
                     <div style="margin-top:6px;">
                       <div style="font-weight:700;font-size:12px;">${esc(sym)}${showScopeBadge ? ` <span class="pill pill-blue" style="font-size:10px;margin-left:4px;">${esc(scopeTag)}</span>` : ''}${moreBadge}</div>
-                      ${shown.map(n => {
+                      ${arr.map(n => {
                         const sent = (n.sentiment || 'NEUTRAL').toUpperCase();
                         const tagStyle = sent === 'NEGATIVE' ? 'background:rgba(235,87,87,0.18);color:var(--red);' : (sent === 'POSITIVE' ? 'background:rgba(0,192,135,0.18);color:var(--green);' : neutralStyle);
                         const tagTxt = sent === 'NEGATIVE' ? '▼ NEG' : (sent === 'POSITIVE' ? '▲ POS' : neutralTxt);
@@ -1440,7 +1441,7 @@
           </div>` : '';
         const newsHtml = renderGroupedNewsCard({
           titlePrefix: '📰 Breaking News on Holdings',
-          items: news,
+          items: news.filter(n => !dismissedCritSet.has(n.title_hash)),
           expanded: STATE.realNewsExpanded,
           stateKey: 'realNewsExpanded',
           borderColor: 'var(--primary)',
@@ -1448,7 +1449,7 @@
           showScopeBadge: false,
           neutralTxt: '• NEWS',
           neutralStyle: 'background:rgba(130,140,150,0.18);color:var(--muted);',
-          dismissible: false
+          dismissible: true
         });
         const isPriv = localStorage.getItem('vcp_privacy_mode') === '1';
         const maskAmt = (v, pfx = '') => isPriv ? '₹•••••' : `${pfx}₹${fmtNum(v)}`;
@@ -1513,7 +1514,7 @@
                 </div>
                 <span style="font-weight:700;" class="${cls(h.pnl)}">${maskAmt(h.pnl, sign(h.pnl))}</span>
               </div>
-              <div class="row-line muted"><span>Invested ${maskAmt(h.invested)} • SL ₹${fmtNum(h.stop, 1)}</span><span>LTP ₹${fmtNum(h.ltp)} <span class="${cls(h.day_pnl_pct || 0)}" style="font-weight:600;">(${sign(h.day_pnl_pct || 0)}${fmtNum(h.day_pnl_pct || 0)}%)</span></span></div>
+              <div class="row-line muted"><span>Invested ${maskAmt(h.invested)} • SL ₹${fmtNum(h.stop, 1)}${h.gtt?.trailing ? ' • 🔁 Trailing GTT' : ''}${h.gtt?.count > 1 ? ` • ⚠ ${h.gtt.count} stop GTTs` : ''}</span><span>LTP ₹${fmtNum(h.ltp)} <span class="${cls(h.day_pnl_pct || 0)}" style="font-weight:600;">(${sign(h.day_pnl_pct || 0)}${fmtNum(h.day_pnl_pct || 0)}%)</span></span></div>
               ${h.user_note ? `<div style="font-size:11.5px;color:var(--amber);margin-top:4px;">📝 Note: ${esc(h.user_note)}</div>` : ''}
               ${h.advice ? `<div style="font-size:12px;font-weight:600;color:${h.advice_type === 'EXIT' ? 'var(--red)' : (h.advice_type === 'TRIM' ? 'var(--violet)' : (h.advice_type === 'ADD_MORE' ? 'var(--primary)' : 'var(--amber)'))};margin-top:4px;">${esc(h.advice)}</div>` : ''}
               ${h.ai_review ? (() => {
@@ -1709,9 +1710,9 @@
         alert('Incorrect sum — alert not dismissed.');
         return;
       }
-      const list = JSON.parse(localStorage.getItem('vcp_dismissed_alerts') || '[]');
-      if (!list.includes(key)) list.push(key);
-      localStorage.setItem('vcp_dismissed_alerts', JSON.stringify(list.slice(-100)));
+      const map = JSON.parse(localStorage.getItem('vcp_dismissed_actions') || '{}');
+      map[key] = Date.now();
+      localStorage.setItem('vcp_dismissed_actions', JSON.stringify(map));
       render();
     }
 

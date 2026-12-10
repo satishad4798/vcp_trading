@@ -724,5 +724,152 @@ class NotificationPrefsSpecTest(unittest.TestCase):
         )
 
 
+class GttTrailingAndDismissalSpecTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.d = self.tmp.name
+        (Path(self.d) / "data" / "paper").mkdir(parents=True)
+        self._conn().close()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _conn(self):
+        return db.connect(Path(self.d) / "data" / "paper" / "paper.db")
+
+    def _gtt(self, gid=1, trig=90.0, limit=89.5, **kw):
+        return {"id": gid, "status": "active", "type": "single",
+                "condition": {"tradingsymbol": "ABC", "trigger_values": [trig]},
+                "orders": [{"transaction_type": "SELL", "price": limit, "quantity": 10}], **kw}
+
+    def _sync(self, gtts, ltp=112.0):
+        h = [{"tradingsymbol": "ABC", "quantity": 10, "average_price": 100.0, "last_price": ltp}]
+        app_entry.sync_kite_holdings(self.d, json.dumps(h), json.dumps(gtts))
+        return self._holding()
+
+    def _status(self):
+        return json.loads(app_entry.get_status(self.d))
+
+    def _holding(self):
+        return self._status()["real_holdings"][0]
+
+    def _plan(self, gtts):
+        return json.loads(app_entry.plan_gtt_update(self.d, "ABC", 112.0, json.dumps(gtts)))
+
+    def test_holding_exposes_gtt_and_fetch_failure_keeps_it(self):
+        g = self._sync([self._gtt(7)])["gtt"]
+        self.assertEqual((g["id"], g["trigger"], g["limit"], g["qty"], g["count"], g["trailing"]),
+                         (7, 90.0, 89.5, 10, 1, False))
+        self.assertEqual(self._sync(None)["gtt"]["id"], 7)
+        self.assertIsNone(self._sync([])["gtt"])
+
+    def test_duplicate_and_target_gtts(self):
+        g = self._sync([self._gtt(1, 95.0), self._gtt(2, 90.0), self._gtt(3, 150.0, 149.0)])["gtt"]
+        self.assertEqual((g["id"], g["count"]), (1, 2))
+
+    def test_plan_gtt_update(self):
+        self._sync([])
+        self.assertEqual(self._plan([])["action"], "CREATE")
+        p = self._plan([self._gtt(7)])
+        self.assertEqual((p["action"], p["gtt_id"]), ("MODIFY", 7))
+        for bad in (None, [self._gtt(1), self._gtt(2)], [self._gtt(1, meta={"trailing_points": 5})],
+                    [self._gtt(1, type="two-leg")]):
+            self.assertEqual(self._plan(bad)["action"], "BLOCK")
+        self.assertEqual(self._plan([self._gtt(1, meta={"trailing_points": 0})])["action"], "MODIFY")
+
+    def test_manual_trailing_expires_with_gtt_id(self):
+        h = self._sync([self._gtt(7)])
+        app_entry.set_gtt_trailing(self.d, h["id"], True)
+        self.assertTrue(self._sync([self._gtt(7)])["gtt"]["trailing"])
+        self.assertEqual(self._plan([self._gtt(7)])["action"], "BLOCK")
+        self.assertFalse(self._sync([self._gtt(8)])["gtt"]["trailing"])
+
+    def test_record_gtt_saves_id(self):
+        h = self._sync([])
+        app_entry.record_gtt(self.d, h["id"], 55, 95.0, 94.5, 10)
+        h = self._holding()
+        self.assertEqual((h["gtt"]["id"], h["gtt"]["trigger"], h["stop"]), (55, 95.0, 94.5))
+
+    def test_trailing_suppresses_raise_stop_but_not_exit(self):
+        trail = self._gtt(7, meta={"trailing_points": 5})
+        self.assertEqual(self._sync([self._gtt(7)])["advice_type"], "STOP_MOVE")
+        self.assertEqual(self._sync([trail])["advice_type"], "HOLD")
+        review = json.dumps({"holdings": [{"symbol": "ABC", "action": "RAISE_STOP", "action_summary": "Raise SL"}]})
+        with patch("app_entry.yahoo_fetch.fetch_live_quotes", return_value={}):
+            res = json.loads(app_entry.record_real_ai_review(self.d, review))
+        self.assertEqual(res["notifications_to_post"], [])
+        self.assertEqual(self._holding()["effective_action"], "HOLD")
+        self.assertEqual(self._sync(None, ltp=85.0)["effective_action"], "EXIT")
+
+    def _age(self, days):
+        c = self._conn()
+        ts = app_entry.datetime.now(app_entry.IST) - app_entry.timedelta(days=days)
+        c.execute("UPDATE action_log SET dismissed_at=?, last_pushed_at=NULL", (ts.strftime("%Y-%m-%d %H:%M:%S"),))
+        c.commit()
+        c.close()
+
+    def test_dismissed_action_hidden_three_days(self):
+        self._sync([self._gtt(7)])
+        self.assertEqual(len(self._status()["real_alerts"]), 1)
+        app_entry.dismiss_real_action(self.d, "ABC", "STOP_MOVE")
+        self.assertEqual(self._status()["real_alerts"], [])
+        self._age(2)
+        self.assertEqual(self._status()["real_alerts"], [])
+        self.assertEqual(self._sync([self._gtt(7)], ltp=85.0)["advice_type"], "EXIT")
+        self.assertEqual(self._status()["real_alerts"][0]["type"], "EXIT")
+        app_entry.dismiss_real_action(self.d, "ABC", "EXIT")
+        self.assertEqual(self._status()["real_alerts"], [])
+        self._age(1)
+        self.assertEqual(len(self._status()["real_alerts"]), 1)
+        self._sync([self._gtt(7)], ltp=112.0)
+        self._age(4)
+        self.assertEqual(self._status()["real_alerts"][0]["type"], "STOP_MOVE")
+
+    def test_repeat_push_skipped_next_day(self):
+        self._sync([self._gtt(7)])
+        q = {"ABC": {"ltp": 112.0, "intraday_pct": 0.0}}
+
+        def run():
+            with patch("real_monitor.yahoo_fetch.fetch_live_quotes", return_value=q):
+                out = json.loads(real_monitor.run_hourly_real_monitor(self.d, include_news=False))
+            c = self._conn()
+            c.execute("DELETE FROM real_monitor_state")  # simulates a new day
+            c.commit()
+            c.close()
+            return [n["title"] for n in out["notifications_to_post"] if "RAISE STOP" in n["title"]]
+
+        self.assertEqual(len(run()), 1)
+        self.assertEqual(run(), [])
+
+    def test_ai_holdings_advice_bullets(self):
+        self._sync([])
+        for advice, want in (
+            (["ABC: hold", "• XYZ: trim"], ["ABC: hold", "XYZ: trim"]),
+            ("- ABC: hold.\n2. XYZ: trim", ["ABC: hold.", "XYZ: trim"]),
+            ("ABC is strong at Rs. 500. Trim XYZ at 1.5x.", ["ABC is strong at Rs. 500.", "Trim XYZ at 1.5x."]),
+        ):
+            with patch("app_entry.yahoo_fetch.fetch_live_quotes", return_value={}):
+                app_entry.record_real_ai_review(self.d, json.dumps({"portfolio_summary": advice, "holdings": []}))
+            self.assertEqual(self._status()["ai_brief"]["advice_bullets"], want)
+
+    def test_dismissed_news_never_shown_again(self):
+        self._sync([])
+        c = self._conn()
+        args = (c, "ABC", "ABC wins Rs 2,500 cr order - Mint", "", app_entry.datetime.now(app_entry.IST).strftime("%Y-%m-%d %H:%M"))
+        item = real_monitor._insert_news_if_unique(*args)
+        c.commit()
+        self.assertEqual(len(self._status()["real_news"]), 1)
+        app_entry.dismiss_critical_news(self.d, item["title_hash"])
+        st = self._status()
+        self.assertEqual(st["real_news"], [])
+        self.assertEqual(st["all_news"], [])
+        # A near-duplicate from another outlet on a later day must not bring it back
+        c.execute("UPDATE seen_news SET pub_date='2020-01-01 10:00'")
+        self.assertIsNone(real_monitor._insert_news_if_unique(
+            c, "ABC", "ABC wins Rs 2,500 cr new order - ET", "", args[4]))
+        self.assertIsNone(real_monitor._insert_news_if_unique(*args))
+        c.close()
+
+
 if __name__ == "__main__":
     unittest.main()
