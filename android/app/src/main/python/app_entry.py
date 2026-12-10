@@ -1392,23 +1392,7 @@ def get_status(data_dir: str) -> str:
         all_news.append(item)
 
     # Sticky critical news alerts across Holdings, Plan, and Watchlist until dismissed
-    crit_rows = conn.execute(
-        "SELECT title_hash, symbol, title, link, pub_date, first_seen, sentiment, "
-        "COALESCE(ai_scored,0) AS ai_scored, COALESCE(scope,'HOLDING') AS scope, COALESCE(summary,'') AS summary "
-        "FROM seen_news WHERE COALESCE(is_critical,0)=1 AND COALESCE(dismissed,0)=0 "
-        "ORDER BY first_seen DESC LIMIT 30"
-    ).fetchall()
-    critical_news_alerts = []
-    for cr in crit_rows:
-        citem = dict(cr)
-        raw_t = str(citem.get("title") or "")
-        sym_u = str(citem.get("symbol") or "").upper()
-        if not real_monitor._headline_matches_symbol(sym_u, raw_t, company_name=cname_map.get(sym_u, "")):
-            continue
-        citem["sentiment"] = citem.get("sentiment") or real_monitor.classify_news_sentiment(raw_t)
-        citem["ai_scored"] = bool(citem.get("ai_scored"))
-        citem["source"] = raw_t.rsplit(" - ", 1)[1].strip() if " - " in raw_t else ""
-        critical_news_alerts.append(citem)
+    critical_news_alerts = _load_active_critical_news(conn, cname_map)
 
     # Recent single-stock ad-hoc checks
     adhoc_rows = conn.execute("SELECT symbol, checked_at, payload_json FROM ad_hoc_checks ORDER BY checked_at DESC LIMIT 10").fetchall()
@@ -1648,14 +1632,43 @@ def set_notification_prefs(
     return json.dumps(prefs)
 
 
+def _load_active_critical_news(conn: sqlite3.Connection, cname_map: dict[str, str] | None = None) -> list[dict]:
+    """Load undismissed sticky critical news items with normalized metadata."""
+    if cname_map is None:
+        cname_map = {
+            r["symbol"].upper(): r["company_name"]
+            for r in conn.execute("SELECT symbol, company_name FROM symbol_meta").fetchall()
+            if r["company_name"]
+        }
+    crit_rows = conn.execute(
+        "SELECT title_hash, symbol, title, link, pub_date, first_seen, sentiment, "
+        "COALESCE(ai_scored,0) AS ai_scored, COALESCE(scope,'HOLDING') AS scope, COALESCE(summary,'') AS summary "
+        "FROM seen_news WHERE COALESCE(is_critical,0)=1 AND COALESCE(dismissed,0)=0 "
+        "ORDER BY first_seen DESC LIMIT 30"
+    ).fetchall()
+    out = []
+    for cr in crit_rows:
+        citem = dict(cr)
+        raw_t = str(citem.get("title") or "")
+        sym_u = str(citem.get("symbol") or "").upper()
+        if not real_monitor._headline_matches_symbol(sym_u, raw_t, company_name=cname_map.get(sym_u, "")):
+            continue
+        citem["sentiment"] = citem.get("sentiment") or real_monitor.classify_news_sentiment(raw_t)
+        citem["ai_scored"] = bool(citem.get("ai_scored"))
+        citem["source"] = raw_t.rsplit(" - ", 1)[1].strip() if " - " in raw_t else ""
+        out.append(citem)
+    return out
+
+
 def get_notifications(data_dir: str) -> str:
-    """Return all notifications grouped by date (real alerts only, no fake seeds)."""
+    """Return all notifications grouped by date plus undismissed sticky critical alerts."""
     root = setup_env(data_dir)
     db_file = root / "data" / "paper" / "paper.db"
     conn = db.connect(db_file)
 
     rows = conn.execute("SELECT * FROM notifications ORDER BY created_at DESC, id DESC").fetchall()
     unread = conn.execute("SELECT COUNT(*) FROM notifications WHERE is_read=0").fetchone()[0]
+    critical_news = _load_active_critical_news(conn)
 
     grouped = {}
     for r in rows:
@@ -1666,7 +1679,8 @@ def get_notifications(data_dir: str) -> str:
 
     return json.dumps({
         "unread_count": unread,
-        "grouped": grouped
+        "grouped": grouped,
+        "critical_news": critical_news,
     }, default=str)
 
 

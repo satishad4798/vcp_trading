@@ -1253,32 +1253,49 @@
       if (unread > 0) {
         badge.textContent = String(unread);
         badge.style.display = 'inline-block';
-      } else if (STATE.ordTab === 'real') {
-        const totPnl = realClosed.reduce((a, b) => a + (b.realized_pnl || 0), 0);
-        const wins = realClosed.filter(b => (b.realized_pnl || 0) > 0).length;
-        const winPct = realClosed.length ? (wins / realClosed.length) * 100 : 0;
-        const rList = realClosed.map(b => b.r_multiple).filter(r => r !== null && r !== undefined);
-        const avgR = rList.length ? rList.reduce((a, b) => a + b, 0) / rList.length : 0;
-        bodyHtml = realClosed.length ? `
-          <div class="summary-card" style="margin-bottom:14px;">
-            <div><div class="metric-label">Realized P&amp;L</div><div class="metric-val ${cls(totPnl)}">${sign(totPnl)}₹${fmtNum(totPnl)}</div></div>
-            <div><div class="metric-label">Win Rate</div><div class="metric-val">${fmtNum(winPct, 0)}% (${wins}/${realClosed.length})</div></div>
-            <div><div class="metric-label">Avg R</div><div class="metric-val ${cls(avgR)}">${sign(avgR)}${fmtNum(avgR)}R</div></div>
-          </div>
-          <div class="grid">
-            ${realClosed.map(t => `
-              <div class="card">
-                <div class="card-head">
-                  <span class="sym">${esc(t.symbol)}</span>
-                  <span style="font-weight:700;" class="${cls(t.realized_pnl)}">${sign(t.realized_pnl)}₹${fmtNum(t.realized_pnl)}${t.r_multiple != null ? ` (${sign(t.r_multiple)}${fmtNum(t.r_multiple)}R)` : ''}</span>
-                </div>
-                <div class="muted" style="font-size:12px;">Entry ₹${fmtNum(t.entry_price)} → Exit ₹${fmtNum(t.avg_exit_price)} • ${t.holding_days || 0}d</div>
-                <div class="muted" style="font-size:11px;margin-top:4px;">${esc(t.exit_date)} • ${esc(t.exit_reason)}</div>
-              </div>`).join('')}
-          </div>` : `<div class="empty">No closed Real Trades yet.</div>`;
       } else {
         badge.style.display = 'none';
       }
+    }
+
+    function renderGroupedNewsCard({ titlePrefix, items, expanded, stateKey, borderColor, titleColor, showScopeBadge, neutralTxt, neutralStyle, dismissible }) {
+      if (!items || !items.length) return '';
+      const groupMap = new Map();
+      items.forEach(it => {
+        const sym = it.symbol || 'NEWS';
+        if (!groupMap.has(sym)) groupMap.set(sym, []);
+        groupMap.get(sym).push(it);
+      });
+      const groups = [...groupMap.entries()];
+      const popStyle = expanded ? 'position:fixed;inset:6vh 5vw;z-index:90;overflow-y:auto;' : 'margin-bottom:14px;';
+      const boxStyle = expanded ? '' : 'max-height:240px;overflow-y:auto;padding-right:4px;';
+      const backdropHtml = expanded ? `<div style="position:fixed;inset:0;background:rgba(0,0,0,0.65);z-index:89;" onclick="STATE['${stateKey}']=false;render();"></div>` : '';
+      return `${backdropHtml}
+        <div class="card" style="${popStyle}border-color:${borderColor};">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
+            <div style="font-weight:700;color:${titleColor};font-size:13px;">${titlePrefix} (${items.length} · ${groups.length} ${groups.length === 1 ? 'stock' : 'stocks'})</div>
+            <button onclick="STATE['${stateKey}']=!STATE['${stateKey}'];render();" style="font-size:11px;padding:2px 8px;">${expanded ? 'Close ✕' : '⛶ Expand'}</button>
+          </div>
+          <div style="${boxStyle}">
+            ${groups.map(([sym, arr]) => {
+              const scopeTag = arr[0]?.scope || 'HOLDING';
+              const moreBadge = arr.length > 1 ? `<span class="muted" style="font-size:11px;margin-left:4px;">(${arr.length})</span>` : '';
+              return `
+                <div style="margin-top:6px;">
+                  <div style="font-weight:700;font-size:12px;">${esc(sym)}${showScopeBadge ? ` <span class="pill pill-blue" style="font-size:10px;margin-left:4px;">${esc(scopeTag)}</span>` : ''}${moreBadge}</div>
+                  ${arr.map(n => {
+                    const sent = (n.sentiment || 'NEUTRAL').toUpperCase();
+                    const tagStyle = sent === 'NEGATIVE' ? 'background:rgba(235,87,87,0.18);color:var(--red);' : (sent === 'POSITIVE' ? 'background:rgba(0,192,135,0.18);color:var(--green);' : neutralStyle);
+                    const tagTxt = sent === 'NEGATIVE' ? '▼ NEG' : (sent === 'POSITIVE' ? '▲ POS' : neutralTxt);
+                    const headline = (n.title || '').split(' - ')[0];
+                    const linkHtml = n.link ? `<a href="#" onclick='event.preventDefault();openArticleModal(${JSON.stringify(headline)}, ${JSON.stringify(n.link)})' style="color:var(--text);text-decoration:underline;">${esc(headline)} →</a>` : esc(headline);
+                    const disBtn = dismissible ? `<button onclick='const s=new Set(JSON.parse(localStorage.getItem("vcp_dismissed_critical_news")||"[]"));s.add(${JSON.stringify(n.title_hash)});localStorage.setItem("vcp_dismissed_critical_news",JSON.stringify([...s]));render();' style="padding:1px 6px;font-size:11px;" title="Dismiss">✕</button>` : '';
+                    return `<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;font-size:12px;margin-top:4px;"><div><span style="${tagStyle}padding:1px 5px;border-radius:4px;font-weight:700;font-size:10px;margin-right:4px;">${tagTxt}</span>${linkHtml} <span class="muted">(${esc(n.source || n.pub_date)})</span>${n.summary ? `<div class="muted" style="font-size:11px;margin-top:2px;">${esc(n.summary)}</div>` : ''}</div>${disBtn}</div>`;
+                  }).join('')}
+                </div>`;
+            }).join('')}
+          </div>
+        </div>`;
     }
 
     let _notifFilterState = 'UNREAD';
@@ -1336,13 +1353,31 @@
                 ${n.symbol ? `<span class="pill pill-blue">${esc(n.symbol)}</span>` : ''}
                 ${!read ? `<span class="pill pill-red">NEW</span>` : ''}
               </div>
-              <span class="muted">${esc(n.created_at || '')}</span>
+              <div style="display:flex;align-items:center;gap:6px;">
+                <span class="muted">${esc(n.created_at || '')}</span>
+                ${!read ? `<button onclick="event.stopPropagation();_markNotifReadLocal(${Number(n.id)});render();" style="padding:1px 6px;font-size:11px;" title="Dismiss">✕</button>` : ''}
+              </div>
             </div>
             <div style="font-weight:${!read ? '700' : '600'};font-size:14px;margin-bottom:4px;">${esc(n.title || '')}</div>
             <div class="muted" style="font-size:12.5px;white-space:pre-line;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;">${esc(n.body || '')}</div>
           </div>
         `;
       };
+
+      const dismissedCritNotif = new Set(JSON.parse(localStorage.getItem('vcp_dismissed_critical_news') || '[]'));
+      const stickyCritNotif = (DATA?.critical_news_alerts || []).filter(c => !dismissedCritNotif.has(c.title_hash));
+      const critNotifHtml = renderGroupedNewsCard({
+        titlePrefix: '🚨 Critical News Alerts (±5%)',
+        items: stickyCritNotif,
+        expanded: STATE.critNewsExpanded,
+        stateKey: 'critNewsExpanded',
+        borderColor: 'var(--red)',
+        titleColor: 'var(--red)',
+        showScopeBadge: true,
+        neutralTxt: '• CRIT',
+        neutralStyle: 'background:rgba(250,178,25,0.2);color:var(--amber);',
+        dismissible: true
+      });
 
       const headerHtml = `
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
@@ -1375,7 +1410,7 @@
         </div>
       `).join('');
 
-      return headerHtml + ((unreadHtml || readHtml) ? (unreadHtml + readHtml) : `<div class="empty">${filter === 'UNREAD' ? 'All caught up! No unread notifications. <button onclick="openNotificationsModal(\'ALL\')" style="margin-left:8px;">Show All History</button>' : 'No notifications in this filter.'}</div>`);
+      return headerHtml + critNotifHtml + ((unreadHtml || readHtml || critNotifHtml) ? (unreadHtml + readHtml) : `<div class="empty">${filter === 'UNREAD' ? 'All caught up! No unread notifications. <button onclick="openNotificationsModal(\'ALL\')" style="margin-left:8px;">Show All History</button>' : 'No notifications in this filter.'}</div>`);
     }
 
     function openNewsPage(filter = null) {
@@ -1872,6 +1907,29 @@
           </div>`;
       }).join('');
 
+      const dismissedCritTp = new Set(JSON.parse(localStorage.getItem('vcp_dismissed_critical_news') || '[]'));
+      const favSymSet = new Set(favorites.map(f => (f.symbol || '').toUpperCase()));
+      const tabCritItems = (DATA.critical_news_alerts || []).filter(c => {
+        if (dismissedCritTp.has(c.title_hash)) return false;
+        const sc = (c.scope || 'HOLDING').toUpperCase();
+        const sy = (c.symbol || '').toUpperCase();
+        if (mode === 'actionable' && STATE.planSubTab === 'FAV') return favSymSet.has(sy);
+        if (mode === 'actionable') return sc === 'PLAN';
+        return sc === 'WATCHLIST' || sc === 'PLAN';
+      });
+      const critNewsBanner = renderGroupedNewsCard({
+        titlePrefix: mode === 'watchlist' ? '🚨 Watchlist Critical Alerts (±5%)' : '🚨 Plan Critical Alerts (±5%)',
+        items: tabCritItems,
+        expanded: STATE.critNewsExpanded,
+        stateKey: 'critNewsExpanded',
+        borderColor: 'var(--red)',
+        titleColor: 'var(--red)',
+        showScopeBadge: true,
+        neutralTxt: '• CRIT',
+        neutralStyle: 'background:rgba(250,178,25,0.2);color:var(--amber);',
+        dismissible: true
+      });
+
       return `
         ${mode === 'actionable' ? `
           <div style="display:flex;border-bottom:1px solid var(--border);margin-bottom:12px;background:var(--surface);border-radius:8px 8px 0 0;">
@@ -1896,6 +1954,7 @@
         </div>
         ${aiBriefBanner}
         ${swapBanner}
+        ${critNewsBanner}
         ${cards ? `<div class="grid">${cards}</div>` : `<div class="empty">No signals in this view.</div>`}
       `;
     }
@@ -1995,48 +2054,10 @@
             <div style="font-weight:700;color:var(--green);font-size:13px;">💼 AI Holdings Advice${aiBrief.review_date ? ` (${esc(aiBrief.review_date)})` : ''}</div>
             <ul style="font-size:12.5px;margin:4px 0 0;padding-left:18px;line-height:1.5;">${(aiBrief.advice_bullets || splitAiBullets(aiBrief.portfolio_advice)).map(b => `<li>${highlightAiHtml(b)}</li>`).join('')}</ul>
           </div>` : '';
-        const renderGroupedNewsCard = ({ titlePrefix, items, expanded, stateKey, borderColor, titleColor, showScopeBadge, neutralTxt, neutralStyle, dismissible }) => {
-          if (!items.length) return '';
-          const groupMap = new Map();
-          items.forEach(it => {
-            const sym = it.symbol || 'NEWS';
-            if (!groupMap.has(sym)) groupMap.set(sym, []);
-            groupMap.get(sym).push(it);
-          });
-          const groups = [...groupMap.entries()];
-          const popStyle = expanded ? 'position:fixed;inset:6vh 5vw;z-index:90;overflow-y:auto;' : 'margin-bottom:14px;';
-          const boxStyle = expanded ? '' : 'max-height:240px;overflow-y:auto;padding-right:4px;';
-          const backdropHtml = expanded ? `<div style="position:fixed;inset:0;background:rgba(0,0,0,0.65);z-index:89;" onclick="STATE['${stateKey}']=false;renderPortfolio();"></div>` : '';
-          return `${backdropHtml}
-            <div class="card" style="${popStyle}border-color:${borderColor};">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
-                <div style="font-weight:700;color:${titleColor};font-size:13px;">${titlePrefix} (${items.length} · ${groups.length} ${groups.length === 1 ? 'stock' : 'stocks'})</div>
-                <button onclick="STATE['${stateKey}']=!STATE['${stateKey}'];renderPortfolio();" style="font-size:11px;padding:2px 8px;">${expanded ? 'Close ✕' : '⛶ Expand'}</button>
-              </div>
-              <div style="${boxStyle}">
-                ${groups.map(([sym, arr]) => {
-                  const scopeTag = arr[0]?.scope || 'HOLDING';
-                  const moreBadge = arr.length > 1 ? `<span class="muted" style="font-size:11px;margin-left:4px;">(${arr.length})</span>` : '';
-                  return `
-                    <div style="margin-top:6px;">
-                      <div style="font-weight:700;font-size:12px;">${esc(sym)}${showScopeBadge ? ` <span class="pill pill-blue" style="font-size:10px;margin-left:4px;">${esc(scopeTag)}</span>` : ''}${moreBadge}</div>
-                      ${arr.map(n => {
-                        const sent = (n.sentiment || 'NEUTRAL').toUpperCase();
-                        const tagStyle = sent === 'NEGATIVE' ? 'background:rgba(235,87,87,0.18);color:var(--red);' : (sent === 'POSITIVE' ? 'background:rgba(0,192,135,0.18);color:var(--green);' : neutralStyle);
-                        const tagTxt = sent === 'NEGATIVE' ? '▼ NEG' : (sent === 'POSITIVE' ? '▲ POS' : neutralTxt);
-                        const headline = (n.title || '').split(' - ')[0];
-                        const linkHtml = n.link ? `<a href="#" onclick='event.preventDefault();openArticleModal(${JSON.stringify(headline)}, ${JSON.stringify(n.link)})' style="color:var(--text);text-decoration:underline;">${esc(headline)} →</a>` : esc(headline);
-                        const disBtn = dismissible ? `<button onclick='const s=new Set(JSON.parse(localStorage.getItem("vcp_dismissed_critical_news")||"[]"));s.add(${JSON.stringify(n.title_hash)});localStorage.setItem("vcp_dismissed_critical_news",JSON.stringify([...s]));renderPortfolio();' style="padding:1px 6px;font-size:11px;">✕</button>` : '';
-                        return `<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;font-size:12px;margin-top:4px;"><div><span style="${tagStyle}padding:1px 5px;border-radius:4px;font-weight:700;font-size:10px;margin-right:4px;">${tagTxt}</span>${linkHtml} <span class="muted">(${esc(n.source || n.pub_date)})</span>${n.summary ? `<div class="muted" style="font-size:11px;margin-top:2px;">${esc(n.summary)}</div>` : ''}</div>${disBtn}</div>`;
-                      }).join('')}
-                    </div>`;
-                }).join('')}
-              </div>
-            </div>`;
-        };
-
         const dismissedCritSet = new Set(JSON.parse(localStorage.getItem('vcp_dismissed_critical_news') || '[]'));
-        const critNews = (DATA.critical_news_alerts || []).filter(c => !dismissedCritSet.has(c.title_hash));
+        const critNews = (DATA.critical_news_alerts || []).filter(c =>
+          (c.scope || 'HOLDING').toUpperCase() === 'HOLDING' && !dismissedCritSet.has(c.title_hash)
+        );
         const critNewsHtml = renderGroupedNewsCard({
           titlePrefix: '🚨 Critical News Alerts (±5%)',
           items: critNews,

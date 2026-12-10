@@ -80,6 +80,8 @@ fun TradePlanScreen(
     var inspectingSignal by remember { mutableStateOf<JSONObject?>(null) }
     var isRunningDeepAiFor by remember { mutableStateOf<String?>(null) }
     var kitePrefill by remember { mutableStateOf<KiteOrderPrefill?>(null) }
+    var dismissedCriticalHashes by remember { mutableStateOf(setOf<String>()) }
+    var readingArticle by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     val deepAiReviewsMap = statusJson?.optJSONObject("deep_ai_reviews")
 
@@ -525,6 +527,53 @@ fun TradePlanScreen(
                                     }
                                 }
                             }
+                        }
+                    }
+
+                    val critAlertsArr = statusJson?.optJSONArray("critical_news_alerts") ?: JSONArray()
+                    val favSymbolsSet = favoritesList.map { it.optString("symbol").uppercase() }.toSet()
+                    val tabCritNews = (0 until critAlertsArr.length())
+                        .map { critAlertsArr.getJSONObject(it) }
+                        .filter { item ->
+                            val th = item.optString("title_hash", "")
+                            val sc = item.optString("scope", "HOLDING").uppercase()
+                            val symU = item.optString("symbol", "").uppercase()
+                            val matchesTab = when {
+                                mode == "actionable" && planSubTab == "FAV" -> symU in favSymbolsSet
+                                mode == "actionable" -> sc == "PLAN"
+                                else -> sc in listOf("WATCHLIST", "PLAN")
+                            }
+                            matchesTab && th !in dismissedCriticalHashes
+                        }
+                    if (tabCritNews.isNotEmpty()) {
+                        item {
+                            GroupedNewsCard(
+                                titlePrefix = if (mode == "watchlist") "🚨 Watchlist Critical Alerts (±5%)" else "🚨 Plan Critical Alerts (±5%)",
+                                items = tabCritNews,
+                                containerColor = if (isDark) Color(0xFF2B1619) else Color(0xFFFFEBEE),
+                                titleColor = if (isDark) Color(0xFFEB5757) else Color(0xFFC62828),
+                                greenColor = if (isDark) Color(0xFF00C087) else Color(0xFF2E7D32),
+                                redColor = if (isDark) Color(0xFFEB5757) else Color(0xFFC62828),
+                                showScopeBadge = true,
+                                neutralTag = "• CRIT",
+                                neutralColor = Color(0xFFFAB219),
+                                onDismissItem = { th ->
+                                    if (th.isNotBlank()) {
+                                        dismissedCriticalHashes = dismissedCriticalHashes + th
+                                        scope.launch(Dispatchers.IO) {
+                                            runCatching {
+                                                Python.getInstance().getModule("app_entry")
+                                                    .callAttr("dismiss_critical_news", dataDir.absolutePath, th)
+                                            }
+                                            com.vcp.trading.sync.DriveSyncManager.pushIfEnabledAsync(context, "news_dismiss")
+                                            withContext(Dispatchers.Main) { onRefresh() }
+                                        }
+                                    }
+                                },
+                                onOpenLink = { link ->
+                                    if (link.startsWith("http")) readingArticle = "Critical News" to link
+                                }
+                            )
                         }
                     }
                     items(
@@ -1049,6 +1098,14 @@ fun TradePlanScreen(
                 onRefresh()
             },
             onDismiss = { kitePrefill = null }
+        )
+    }
+
+    readingArticle?.let { (artTitle, artUrl) ->
+        InAppArticleDialog(
+            title = artTitle,
+            url = artUrl,
+            onDismiss = { readingArticle = null }
         )
     }
 }

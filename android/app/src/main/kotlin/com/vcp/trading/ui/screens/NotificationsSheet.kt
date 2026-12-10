@@ -51,6 +51,8 @@ fun NotificationsSheet(
     var loading by remember { mutableStateOf(true) }
     var selectedFilter by remember { mutableStateOf("UNREAD") } // UNREAD, ALL, NEGATIVE, REAL_AI, POSITIVE
     var readingNotif by remember { mutableStateOf<JSONObject?>(null) }
+    var readingArticle by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var dismissedCriticalHashes by remember { mutableStateOf(setOf<String>()) }
 
     fun loadNotifications() {
         scope.launch(Dispatchers.IO) {
@@ -109,6 +111,13 @@ fun NotificationsSheet(
 
     val unreadCount = notificationsJson?.optInt("unread_count", 0) ?: 0
     val grouped = notificationsJson?.optJSONObject("grouped")
+    val critArr = notificationsJson?.optJSONArray("critical_news")
+    val criticalItems = remember(critArr, dismissedCriticalHashes) {
+        if (critArr == null) emptyList()
+        else (0 until critArr.length())
+            .map { critArr.getJSONObject(it) }
+            .filter { it.optString("title_hash", "") !in dismissedCriticalHashes }
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -225,7 +234,7 @@ fun NotificationsSheet(
                         unreadList.toList() to readListByDate.toList()
                     }
 
-                    if (unreadItems.isEmpty() && readByDate.isEmpty()) {
+                    if (unreadItems.isEmpty() && readByDate.isEmpty() && criticalItems.isEmpty()) {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(
@@ -246,6 +255,40 @@ fun NotificationsSheet(
                             contentPadding = PaddingValues(vertical = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
+                            if (criticalItems.isNotEmpty()) {
+                                item(key = "sticky_critical_notifs") {
+                                    GroupedNewsCard(
+                                        titlePrefix = "🚨 Critical News Alerts (±5%)",
+                                        items = criticalItems,
+                                        containerColor = if (isDark) Color(0xFF2B1619) else Color(0xFFFFEBEE),
+                                        titleColor = if (isDark) Color(0xFFEB5757) else Color(0xFFC62828),
+                                        greenColor = if (isDark) Color(0xFF00C087) else Color(0xFF2E7D32),
+                                        redColor = if (isDark) Color(0xFFEB5757) else Color(0xFFC62828),
+                                        showScopeBadge = true,
+                                        neutralTag = "• CRIT",
+                                        neutralColor = Color(0xFFFAB219),
+                                        onDismissItem = { th ->
+                                            if (th.isNotBlank()) {
+                                                dismissedCriticalHashes = dismissedCriticalHashes + th
+                                                scope.launch(Dispatchers.IO) {
+                                                    runCatching {
+                                                        Python.getInstance().getModule("app_entry")
+                                                            .callAttr("dismiss_critical_news", dataDir.absolutePath, th)
+                                                    }
+                                                    DriveSyncManager.pushIfEnabledAsync(context, "news_dismiss")
+                                                    withContext(Dispatchers.Main) {
+                                                        loadNotifications()
+                                                        onNotificationUpdated()
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        onOpenLink = { link ->
+                                            if (link.startsWith("http")) readingArticle = "Critical News" to link
+                                        }
+                                    )
+                                }
+                            }
                             if (unreadItems.isNotEmpty()) {
                                 item {
                                     Surface(
@@ -263,15 +306,16 @@ fun NotificationsSheet(
                                     }
                                 }
                                 for (notif in unreadItems) {
+                                    val nId = notif.optInt("id", 0)
                                     item(key = "u_${notif.optInt("id", notif.hashCode())}") {
                                         NotificationItemCard(
                                             notif = notif,
                                             isDark = isDark,
+                                            onDismiss = if (nId > 0) { { markRead(nId) } } else null,
                                             onClick = {
                                                 readingNotif = notif
-                                                val notifId = notif.optInt("id", 0)
-                                                if (notif.optInt("is_read", 0) == 0 && notifId > 0) {
-                                                    markRead(notifId)
+                                                if (notif.optInt("is_read", 0) == 0 && nId > 0) {
+                                                    markRead(nId)
                                                 }
                                             }
                                         )
@@ -338,12 +382,21 @@ fun NotificationsSheet(
             onDismiss = { readingNotif = null }
         )
     }
+
+    readingArticle?.let { (artTitle, artUrl) ->
+        InAppArticleDialog(
+            title = artTitle,
+            url = artUrl,
+            onDismiss = { readingArticle = null }
+        )
+    }
 }
 
 @Composable
 fun NotificationItemCard(
     notif: JSONObject,
     isDark: Boolean,
+    onDismiss: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
     val id = notif.optInt("id", 0)
@@ -427,15 +480,28 @@ fun NotificationItemCard(
                         title,
                         fontWeight = if (!isRead) FontWeight.Bold else FontWeight.SemiBold,
                         fontSize = 14.sp,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f)
                     )
-                    if (!isRead) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary)
-                        )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (!isRead) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primary)
+                            )
+                        }
+                        if (onDismiss != null) {
+                            IconButton(onClick = onDismiss, modifier = Modifier.size(22.dp)) {
+                                Icon(
+                                    Icons.Filled.Close,
+                                    contentDescription = "Dismiss notification",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
                     }
                 }
 

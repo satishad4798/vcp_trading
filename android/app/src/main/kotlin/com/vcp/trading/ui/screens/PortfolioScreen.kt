@@ -761,10 +761,13 @@ fun PortfolioScreen(
                         }
                     }
 
-                    // Sticky Critical News Alerts (grouped by stock, expandable & bounded scroll)
+                    // Sticky Critical News Alerts strictly for HOLDING scope
                     val visibleCritNews = (0 until criticalNewsAlerts.length())
                         .map { criticalNewsAlerts.getJSONObject(it) }
-                        .filter { it.optString("title_hash", "") !in dismissedCriticalHashes }
+                        .filter {
+                            it.optString("scope", "HOLDING").uppercase() == "HOLDING" &&
+                                it.optString("title_hash", "") !in dismissedCriticalHashes
+                        }
                     if (visibleCritNews.isNotEmpty()) {
                         item {
                             GroupedNewsCard(
@@ -2566,7 +2569,7 @@ fun DetailRow(label: String, value: String) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun GroupedNewsCard(
+fun GroupedNewsCard(
     titlePrefix: String,
     items: List<JSONObject>,
     containerColor: Color,
