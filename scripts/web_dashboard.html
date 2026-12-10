@@ -759,7 +759,7 @@
           grid: { vertLines: { color: gridCol }, horzLines: { color: gridCol } },
           crosshair: { mode: window.LightweightCharts.CrosshairMode.Normal },
           rightPriceScale: { borderColor: gridCol, scaleMargins: { top: 0.08, bottom: 0.26 } },
-          timeScale: { borderColor: gridCol, timeVisible: data.mode !== 'vcp', secondsVisible: false, rightOffset: 4 },
+          timeScale: { borderColor: gridCol, timeVisible: (data.mode === '1d' || data.mode === '5d'), secondsVisible: false, rightOffset: 4 },
           handleScroll: extra.lockWheel ? { mouseWheel: false, pressedMouseMove: true, horzTouchDrag: false, vertTouchDrag: false } : true,
           handleScale: extra.lockWheel ? { mouseWheel: false, pinch: true, axisPressedMouseMove: true } : true
         });
@@ -1022,9 +1022,11 @@
 
       title.innerHTML = `${esc(sym)} <span class="muted" style="margin-left:8px;">LTP ₹${fmtNum(ltp)} • Pivot ₹${fmtNum(pivot)} • Stop ₹${fmtNum(stop, 1)}</span>`;
       actions.innerHTML = `
-        <button onclick="openChartModal('${esc(sym)}','${esc(chartPath)}',${pivot},${stop},${ltp},'6mo')">📐 VCP Contractions</button>
-        <button onclick="openChartModal('${esc(sym)}','${esc(chartPath)}',${pivot},${stop},${ltp},'1d')">⚡ 1D Live</button>
-        <button onclick="openChartModal('${esc(sym)}','${esc(chartPath)}',${pivot},${stop},${ltp},'5d')">5D (15m)</button>
+        <button onclick="openChartModal('${esc(sym)}','${esc(chartPath)}',${pivot},${stop},${ltp},'6mo')">📐 6M VCP</button>
+        <button onclick="openChartModal('${esc(sym)}','${esc(chartPath)}',${pivot},${stop},${ltp},'1y')">1Y</button>
+        <button onclick="openChartModal('${esc(sym)}','${esc(chartPath)}',${pivot},${stop},${ltp},'max')">All</button>
+        <button onclick="openChartModal('${esc(sym)}','${esc(chartPath)}',${pivot},${stop},${ltp},'1d')">⚡ 1D</button>
+        <button onclick="openChartModal('${esc(sym)}','${esc(chartPath)}',${pivot},${stop},${ltp},'5d')">5D</button>
         ${chartPath ? `<button onclick="openChartModal('${esc(sym)}','${esc(chartPath)}',${pivot},${stop},${ltp},'dossier')">🖼 Dossier</button>` : ''}
         <button onclick="openTvExternal('${esc(sym)}')">TradingView ↗</button>
         <button onclick="closeModal()">✕</button>
@@ -1040,7 +1042,7 @@
           <div id="vcp-chart-hud" class="muted" style="margin-bottom:8px;">Loading chart...</div>
           <div id="vcp-modal-chart-host" style="width:100%;height:62vh;position:relative;"></div>
         `;
-        const rng = (mode === '1d' || mode === '5d') ? mode : '6mo';
+        const rng = ['1d', '5d', '6mo', '1y', '2y', '5y', 'max'].includes(mode) ? mode : '6mo';
         fetchChartDataQueued(sym, rng).then(d => {
           mountInteractiveVcpChart(
             document.getElementById('vcp-modal-chart-host'),
@@ -2335,6 +2337,8 @@
           </div>
           <div class="chip-row">
             <div class="chip ${STATE.chartsRange === '6mo' ? 'active' : ''}" onclick="STATE.chartsRange='6mo';render()">📐 6M VCP</div>
+            <div class="chip ${STATE.chartsRange === '1y' ? 'active' : ''}" onclick="STATE.chartsRange='1y';render()">1Y</div>
+            <div class="chip ${STATE.chartsRange === 'max' ? 'active' : ''}" onclick="STATE.chartsRange='max';render()">All</div>
             <div class="chip ${STATE.chartsRange === '1d' ? 'active' : ''}" onclick="STATE.chartsRange='1d';render()">⚡ 1D</div>
             <div class="chip ${STATE.chartsRange === '5d' ? 'active' : ''}" onclick="STATE.chartsRange='5d';render()">5D</div>
             <div class="chip ${STATE.chartsLayout === 'wall4' ? 'active' : ''}" onclick="STATE.chartsLayout='wall4';render()">⊞ 4-Chart Grid</div>
@@ -2447,6 +2451,8 @@
           </div>
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
             <div class="chip ${STATE.chartsRange === '6mo' ? 'active' : ''}" onclick="STATE.chartsRange='6mo';renderFocusOverlay()">6M VCP</div>
+            <div class="chip ${STATE.chartsRange === '1y' ? 'active' : ''}" onclick="STATE.chartsRange='1y';renderFocusOverlay()">1Y</div>
+            <div class="chip ${STATE.chartsRange === 'max' ? 'active' : ''}" onclick="STATE.chartsRange='max';renderFocusOverlay()">All</div>
             <div class="chip ${STATE.chartsRange === '1d' ? 'active' : ''}" onclick="STATE.chartsRange='1d';renderFocusOverlay()">1D</div>
             <div class="chip ${STATE.chartsRange === '5d' ? 'active' : ''}" onclick="STATE.chartsRange='5d';renderFocusOverlay()">5D</div>
             <button onclick="openKiteChart('${esc(sym)}')">Kite ↗</button>
@@ -2511,6 +2517,8 @@
       else if (e.key === '1') { STATE.chartsRange = '6mo'; renderFocusOverlay(); }
       else if (e.key === '2') { STATE.chartsRange = '1d'; renderFocusOverlay(); }
       else if (e.key === '3') { STATE.chartsRange = '5d'; renderFocusOverlay(); }
+      else if (e.key === '4') { STATE.chartsRange = '1y'; renderFocusOverlay(); }
+      else if (e.key === '5') { STATE.chartsRange = 'max'; renderFocusOverlay(); }
     });
 
     function render() {

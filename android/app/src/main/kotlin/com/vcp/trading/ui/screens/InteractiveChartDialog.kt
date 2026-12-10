@@ -11,6 +11,8 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import com.vcp.trading.ui.theme.LocalIsDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -67,6 +69,8 @@ fun InteractiveChartDialog(
     val rangeKey = when (selectedChartMode) {
         1 -> "1d"
         2 -> "5d"
+        5 -> "1y"
+        6 -> "max"
         else -> "6mo"
     }
 
@@ -170,22 +174,33 @@ fun InteractiveChartDialog(
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
 
-                // Mode Selector Bar (VCP Contractions FIRST, then TradingView Live, then 1D/5D/Dossier)
+                // Mode Selector Bar (VCP Contractions FIRST, then 1Y/All, TradingView, 1D/5D/Dossier)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
                         .padding(horizontal = 14.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     FilterChip(
                         selected = selectedChartMode == 0,
                         onClick = { selectedChartMode = 0 },
-                        label = { Text("📐 VCP Contractions", fontSize = 11.sp) }
+                        label = { Text("📐 VCP", fontSize = 11.sp) }
+                    )
+                    FilterChip(
+                        selected = selectedChartMode == 5,
+                        onClick = { selectedChartMode = 5 },
+                        label = { Text("1Y", fontSize = 11.sp) }
+                    )
+                    FilterChip(
+                        selected = selectedChartMode == 6,
+                        onClick = { selectedChartMode = 6 },
+                        label = { Text("All", fontSize = 11.sp) }
                     )
                     FilterChip(
                         selected = selectedChartMode == 4,
                         onClick = { selectedChartMode = 4 },
-                        label = { Text("📈 TradingView", fontSize = 11.sp) }
+                        label = { Text("📈 TV", fontSize = 11.sp) }
                     )
                     FilterChip(
                         selected = selectedChartMode == 1,
@@ -325,8 +340,29 @@ fun buildVcpCanvasHtml(isDark: Boolean): String {
 <div id="wrap"><canvas id="c"></canvas></div>
 <script>
 let LAST_DATA = null;
+let ACTIVE_CANDLES = [];
 let HOVER_IDX = -1;
 let RETRY_COUNT = 0;
+
+function downsampleCandles(raw) {
+  if (!raw || raw.length <= 360) return raw || [];
+  const step = Math.ceil(raw.length / 260);
+  const out = [];
+  for (let i = 0; i < raw.length; i += step) {
+    const sl = raw.slice(i, i + step);
+    let hi = -Infinity, lo = Infinity, vol = 0, maxVr = 0, spike = false;
+    sl.forEach(c => {
+      if (c.h > hi) hi = c.h;
+      if (c.l < lo) lo = c.l;
+      vol += (c.v || 0);
+      if ((c.vol_ratio || 0) > maxVr) maxVr = c.vol_ratio;
+      if (c.is_spike) spike = true;
+    });
+    const last = sl[sl.length - 1];
+    out.push({ t: last.t, t0: sl[0].t, o: sl[0].o, h: hi, l: lo, c: last.c, v: vol, vol_ratio: maxVr, is_spike: spike });
+  }
+  return out;
+}
 
 function fmt(n) { return Number(n || 0).toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2}); }
 
@@ -354,7 +390,8 @@ function draw(data, hoverIdx) {
   ctx.scale(dpr, dpr);
   ctx.clearRect(0, 0, W, H);
 
-  const candles = data.candles;
+  const candles = downsampleCandles(data.candles);
+  ACTIVE_CANDLES = candles;
   const padL = 8, padR = 54, padT = 18, padB = 22;
   const plotW = W - padL - padR;
   const priceH = (H - padT - padB) * 0.72;
@@ -382,13 +419,18 @@ function draw(data, hoverIdx) {
   }
 
   // Highlighted VCP Contractions
-  const dateIdx = {};
-  candles.forEach((c, idx) => { dateIdx[c.t] = idx; });
+  function findIdxByDate(dt, fallback) {
+    if (!dt) return fallback;
+    for (let j = 0; j < candles.length; j++) {
+      if (candles[j].t >= dt) return j;
+    }
+    return candles.length - 1;
+  }
   const cColors = ['rgba(94,161,255,0.14)', 'rgba(250,178,25,0.16)', 'rgba(0,192,135,0.18)', 'rgba(171,71,188,0.16)'];
   const cBorders = ['#5ea1ff', '#fab219', '#00c087', '#ce93d8'];
   (data.contractions || []).forEach((cw, ci) => {
-    const i0 = dateIdx[cw.start_date] ?? 0;
-    const i1 = dateIdx[cw.end_date] ?? (candles.length - 1);
+    const i0 = findIdxByDate(cw.start_date, 0);
+    const i1 = findIdxByDate(cw.end_date, candles.length - 1);
     const x0 = Math.max(padL, xOf(Math.min(i0, i1)) - stepX * 0.45);
     const x1 = Math.min(W - padR, xOf(Math.max(i0, i1)) + stepX * 0.45);
     const yTop = yOf(cw.hi), yBot = yOf(cw.lo);
@@ -482,10 +524,10 @@ if (typeof ResizeObserver !== 'undefined' && wrapEl) {
 
 const canvasEl = document.getElementById('c');
 function handlePointer(clientX) {
-  if (!LAST_DATA || !LAST_DATA.candles) return;
+  if (!ACTIVE_CANDLES || !ACTIVE_CANDLES.length) return;
   const rect = canvasEl.getBoundingClientRect();
   const rel = (clientX - rect.left - 8) / Math.max(1, rect.width - 62);
-  const idx = Math.max(0, Math.min(LAST_DATA.candles.length - 1, Math.floor(rel * LAST_DATA.candles.length)));
+  const idx = Math.max(0, Math.min(ACTIVE_CANDLES.length - 1, Math.floor(rel * ACTIVE_CANDLES.length)));
   HOVER_IDX = idx;
   draw(LAST_DATA, idx);
 }

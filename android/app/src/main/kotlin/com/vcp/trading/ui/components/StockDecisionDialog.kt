@@ -118,10 +118,12 @@ fun StockDecisionDialog(
     var readingArticle by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     LaunchedEffect(symbol, chartSubMode) {
-        if (chartSubMode != 0 && chartSubMode != 3 && chartSubMode != 4) return@LaunchedEffect
+        if (chartSubMode !in listOf(0, 3, 4, 5, 6)) return@LaunchedEffect
         val rangeKey = when (chartSubMode) {
             3 -> "1d"
             4 -> "5d"
+            5 -> "1y"
+            6 -> "max"
             else -> "6mo"
         }
         vcpChartLoading = true
@@ -145,7 +147,7 @@ fun StockDecisionDialog(
     }
 
     LaunchedEffect(vcpChartJson, vcpWebRef, chartSubMode) {
-        if (chartSubMode == 0 || chartSubMode == 3 || chartSubMode == 4) {
+        if (chartSubMode in listOf(0, 3, 4, 5, 6)) {
             vcpChartJson?.let { raw ->
                 vcpWebRef?.evaluateJavascript("if (window.renderVcpChart) window.renderVcpChart($raw);", null)
             }
@@ -346,6 +348,16 @@ fun StockDecisionDialog(
                                             label = { Text("📐 VCP", fontSize = 11.sp) }
                                         )
                                         FilterChip(
+                                            selected = chartSubMode == 5,
+                                            onClick = { chartSubMode = 5 },
+                                            label = { Text("1Y", fontSize = 11.sp) }
+                                        )
+                                        FilterChip(
+                                            selected = chartSubMode == 6,
+                                            onClick = { chartSubMode = 6 },
+                                            label = { Text("All", fontSize = 11.sp) }
+                                        )
+                                        FilterChip(
                                             selected = chartSubMode == 3,
                                             onClick = { chartSubMode = 3 },
                                             label = { Text("⚡ 1D", fontSize = 11.sp) }
@@ -377,7 +389,7 @@ fun StockDecisionDialog(
                                     }
                                 }
 
-                                if (chartSubMode == 0 || chartSubMode == 3 || chartSubMode == 4) {
+                                if (chartSubMode in listOf(0, 3, 4, 5, 6)) {
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()

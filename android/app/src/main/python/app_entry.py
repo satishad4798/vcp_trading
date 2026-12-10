@@ -2759,17 +2759,29 @@ def get_stock_chart_data(data_dir: str, symbol: str, range_key: str = "6mo") -> 
         except Exception as e:
             return json.dumps({"success": False, "error": f"Intraday chart error: {e}"})
 
-    # Default VCP Setup Daily Chart (last ~130 trading bars, highlighted contractions + volume spikes, NO MAs)
-    _, df = yahoo_fetch.fetch_symbol_chart(sym, period="1y")
+    # Daily Chart (6M VCP default, plus 1Y, 2Y, 5Y, All/Max — highlighted contractions + volume spikes, NO MAs)
+    range_norm = range_key.lower().strip()
+    if range_norm == "all":
+        range_norm = "max"
+    daily_ranges = {
+        "6mo": ("1y", 130, "vcp"),
+        "1y": ("2y", 252, "1y"),
+        "2y": ("5y", 504, "2y"),
+        "5y": ("5y", 1260, "5y"),
+        "max": ("max", 0, "max"),
+    }
+    fetch_period, bar_limit, out_mode = daily_ranges.get(range_norm, ("1y", 130, "vcp"))
+
+    _, df = yahoo_fetch.fetch_symbol_chart(sym, period=fetch_period)
     if df is None or len(df) < 30:
         return json.dumps({"success": False, "error": f"No historical chart data found for {sym}"})
 
-    vcp = va.find_vcp(df)
+    vcp = va.find_vcp(df.iloc[-252:] if len(df) > 252 else df)
     pivot = sig_pivot or round(float(vcp.get("pivot") or 0.0), 2)
     stop = sig_stop or round(float(vcp.get("last_low") or 0.0), 2)
 
     avg_vol50_series = df["Volume"].rolling(50, min_periods=10).mean()
-    view = df.iloc[-130:]
+    view = df.iloc[-bar_limit:] if bar_limit > 0 else df
     view_dates = {idx.strftime("%Y-%m-%d") for idx in view.index}
     candles = []
     for idx, row in view.iterrows():
@@ -2787,7 +2799,7 @@ def get_stock_chart_data(data_dir: str, symbol: str, range_key: str = "6mo") -> 
             "is_spike": bool(vr >= 1.4),
         })
 
-    # Keep only contractions that overlap the visible 130-day window (or clamp start_date to first visible bar)
+    # Keep only contractions that overlap the visible window (or clamp start_date to first visible bar)
     first_date = candles[0]["t"] if candles else ""
     last_date = candles[-1]["t"] if candles else ""
     contractions = []
@@ -2803,7 +2815,7 @@ def get_stock_chart_data(data_dir: str, symbol: str, range_key: str = "6mo") -> 
     return json.dumps({
         "success": True,
         "symbol": sym,
-        "mode": "vcp",
+        "mode": out_mode,
         "ltp": candles[-1]["c"] if candles else 0.0,
         "pivot": round(pivot, 2),
         "stop": round(stop, 2),
