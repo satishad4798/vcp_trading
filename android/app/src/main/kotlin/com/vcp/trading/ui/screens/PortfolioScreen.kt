@@ -7,7 +7,9 @@ import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import com.vcp.trading.ui.theme.LocalIsDarkTheme
 import androidx.compose.foundation.layout.*
@@ -50,7 +52,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun PortfolioScreen(
     bridge: VcpBridge,
@@ -913,7 +915,7 @@ fun PortfolioScreen(
                         val holdCnt = sortedRealItems.count { resolveEffAction(it) == "HOLD" }
                         val needActCnt = exitCnt + stopCnt + trimCnt + addCnt
 
-                        item {
+                        stickyHeader {
                             val filterChips = buildList {
                                 add("ALL" to "All (${sortedRealItems.size})")
                                 if (needActCnt > 0) add("NEEDS_ACTION" to "⚡ Action ($needActCnt)")
@@ -923,18 +925,23 @@ fun PortfolioScreen(
                                 if (addCnt > 0) add("ADD_MORE" to "➕ Add ($addCnt)")
                                 add("HOLD" to "✓ Hold ($holdCnt)")
                             }
-                            androidx.compose.foundation.lazy.LazyRow(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 4.dp),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            Surface(
+                                color = MaterialTheme.colorScheme.background,
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                items(filterChips) { (key, label) ->
-                                    FilterChip(
-                                        selected = actionFilter == key,
-                                        onClick = { actionFilter = key },
-                                        label = { Text(label, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold) }
-                                    )
+                                androidx.compose.foundation.lazy.LazyRow(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    items(filterChips) { (key, label) ->
+                                        FilterChip(
+                                            selected = actionFilter == key,
+                                            onClick = { actionFilter = key },
+                                            label = { Text(label, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold) }
+                                        )
+                                    }
                                 }
                             }
                         }

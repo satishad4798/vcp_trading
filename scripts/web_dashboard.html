@@ -1477,7 +1477,7 @@
           ['HOLD', `✓ Hold (${cnts.HOLD})`]
         ];
         const filterHtml = sortedReal.length ? `
-          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">
+          <div style="position:sticky;top:52px;z-index:10;background:var(--bg);padding:6px 0;display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">
             ${filterOpts.map(([k, lbl]) => `<button class="chip ${STATE.realActionFilter === k ? 'active' : ''}" onclick="STATE.realActionFilter='${k}';renderPortfolio();">${lbl}</button>`).join('')}
           </div>` : '';
         const shownReal = sortedReal.filter(h => {
