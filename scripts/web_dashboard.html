@@ -307,6 +307,90 @@
     .modal-body { padding: 16px; overflow-y: auto; flex: 1; }
     #tv-container { width: 100%; height: 68vh; }
     .empty { text-align: center; padding: 48px 20px; color: var(--muted); }
+
+    /* Multi-Chart Wall (1-Up & 2x2 Grid) + Full-Screen Focus Carousel */
+    .wall-grid-1 { display: grid; grid-template-columns: 1fr; gap: 16px; }
+    .wall-grid-4 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    @media (max-width: 900px) { .wall-grid-4 { grid-template-columns: 1fr; } }
+    .wall-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .wall-card-head {
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: 12px;
+      background: var(--surface);
+    }
+    .wall-hud {
+      padding: 4px 12px;
+      font-size: 11px;
+      color: var(--muted);
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      min-height: 24px;
+    }
+    .wall-chart-1 { width: 100%; height: 500px; position: relative; background: var(--bg); }
+    .wall-chart-4 { width: 100%; height: clamp(275px, calc((100vh - 205px) / 2), 400px); position: relative; background: var(--bg); }
+
+    .focus-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 220;
+      background: var(--bg);
+      display: none;
+      flex-direction: column;
+    }
+    .focus-overlay.open { display: flex; }
+    .focus-topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 14px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+    .focus-stage {
+      flex: 1;
+      min-height: 0;
+      position: relative;
+      width: 100%;
+    }
+    .focus-chart-host { width: 100%; height: 100%; }
+    .focus-arrow {
+      position: absolute;
+      top: 50%;
+      transform: translateY(-50%);
+      z-index: 10;
+      width: 42px;
+      height: 64px;
+      border-radius: 10px;
+      background: rgba(23, 27, 32, 0.55);
+      color: var(--text);
+      border: 1px solid var(--border);
+      font-size: 22px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      opacity: 0.45;
+      transition: opacity 0.15s;
+    }
+    .focus-arrow:hover { opacity: 1; border-color: var(--primary); }
+    .focus-arrow.prev { left: 10px; }
+    .focus-arrow.next { right: 10px; }
   </style>
 </head>
 <body>
@@ -330,6 +414,7 @@
     <button class="nav-btn" data-page="real" onclick="setPage('real')">Portfolio</button>
     <button class="nav-btn" data-page="shadow" onclick="setPage('shadow')">Shadow Book</button>
     <button class="nav-btn" data-page="watchlist" onclick="setPage('watchlist')">Watchlist</button>
+    <button class="nav-btn" data-page="charts" onclick="setPage('charts')">📊 Charts</button>
     <button class="nav-btn" data-page="orders" onclick="setPage('orders')">Orders &amp; History</button>
   </nav>
 
@@ -350,11 +435,15 @@
     </div>
   </div>
 
+  <!-- Full-Screen Focus Chart Carousel Overlay -->
+  <div class="focus-overlay" id="focus-overlay" role="dialog" aria-modal="true"></div>
+
+  <script src="https://unpkg.com/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
   <script src="https://s3.tradingview.com/tv.js"></script>
   <script>
     let DATA = null;
     let STATE = {
-      page: 'actionable',  // actionable | real | shadow | watchlist | orders
+      page: 'actionable',  // actionable | real | shadow | watchlist | charts | orders
       planSubTab: 'PLAN',  // PLAN | FAV
       tpSort: 'RANK',      // RANK | VCP | RS | STOP
       pfTab: 'shadow',     // shadow | stats
@@ -365,7 +454,12 @@
       ordTab: 'history',   // open | history
       ordFilter: 'ALL',    // ALL | OPEN | BUY_ZONE | CLOSED
       critNewsExpanded: false,
-      realNewsExpanded: false
+      realNewsExpanded: false,
+      chartsSource: 'ACTIONABLE', // ACTIONABLE | WATCHLIST | FAV | PORTFOLIO
+      chartsLayout: 'wall4',      // wall4 | wall1
+      chartsRange: '6mo',         // 6mo | 1d | 5d
+      focusOpen: false,
+      focusIndex: 0
     };
 
     const fmtNum = (n, d = 2) => Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -392,6 +486,8 @@
     function toggleTheme() {
       document.body.classList.toggle('light');
       localStorage.setItem('vcp_theme', document.body.classList.contains('light') ? 'light' : 'dark');
+      if (STATE.page === 'charts') render();
+      if (STATE.focusOpen) renderFocusOverlay();
     }
     if (localStorage.getItem('vcp_theme') === 'light') document.body.classList.add('light');
 
@@ -554,6 +650,227 @@
       window.open(`https://in.tradingview.com/chart/?symbol=NSE:${encodeURIComponent(tvSym)}`, '_blank');
     }
 
+    let _KITE_TOKENS = null;
+    let _KITE_TOKENS_PROMISE = null;
+    async function ensureKiteTokens() {
+      if (_KITE_TOKENS) return _KITE_TOKENS;
+      if (!_KITE_TOKENS_PROMISE) {
+        _KITE_TOKENS_PROMISE = fetch('/api/kite-tokens')
+          .then(r => r.json())
+          .then(d => { _KITE_TOKENS = (d && d.tokens) ? d.tokens : {}; return _KITE_TOKENS; })
+          .catch(() => ({}));
+      }
+      return _KITE_TOKENS_PROMISE;
+    }
+    async function openKiteChart(sym) {
+      const cleanSym = String(sym || '').toUpperCase().trim();
+      if (!cleanSym) return;
+      const tokens = await ensureKiteTokens();
+      const tok = tokens[cleanSym];
+      const url = tok
+        ? `https://kite.zerodha.com/chart/ext/tvc/NSE/${encodeURIComponent(cleanSym)}/${encodeURIComponent(tok)}`
+        : `https://kite.zerodha.com/markets/nse/${encodeURIComponent(cleanSym)}`;
+      window.open(url, '_blank');
+    }
+
+    const _CHART_DATA_CACHE = new Map();
+    const _CHART_QUEUE = [];
+    let _CHART_ACTIVE = 0;
+    function fetchChartDataQueued(sym, rangeKey = '6mo') {
+      const key = `${sym.toUpperCase()}__${rangeKey}`;
+      if (_CHART_DATA_CACHE.has(key)) return _CHART_DATA_CACHE.get(key);
+      const p = new Promise((resolve) => {
+        const run = async () => {
+          _CHART_ACTIVE++;
+          try {
+            const r = await fetch(`/api/chart-data?symbol=${encodeURIComponent(sym)}&range=${encodeURIComponent(rangeKey)}`);
+            const d = await r.json();
+            if (!d || !d.success) _CHART_DATA_CACHE.delete(key);
+            resolve(d);
+          } catch (e) {
+            _CHART_DATA_CACHE.delete(key);
+            resolve({ success: false, error: e.message || 'Network error' });
+          } finally {
+            _CHART_ACTIVE--;
+            if (_CHART_QUEUE.length) _CHART_QUEUE.shift()();
+          }
+        };
+        if (_CHART_ACTIVE < 4) run();
+        else _CHART_QUEUE.push(run);
+      });
+      _CHART_DATA_CACHE.set(key, p);
+      return p;
+    }
+
+    const _MONTH_IDX = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
+    function toLwTime(tStr) {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(tStr)) return tStr;
+      const m = String(tStr || '').match(/^(\d{1,2})\s+([A-Za-z]{3})\s+(\d{2}):(\d{2})$/);
+      if (m) {
+        const mon = _MONTH_IDX[m[2].toLowerCase()] ?? 0;
+        const now = new Date();
+        let yr = now.getFullYear();
+        if (mon > now.getMonth() + 1) yr -= 1;
+        // Shift to IST display wall-clock in UTC seconds for clean intraday x-axis ticks
+        const ms = Date.UTC(yr, mon, Number(m[1]), Number(m[3]), Number(m[4]), 0);
+        return Math.floor(ms / 1000);
+      }
+      return tStr;
+    }
+
+    function destroyChartHost(hostEl) {
+      if (!hostEl) return;
+      if (hostEl._ro) { try { hostEl._ro.disconnect(); } catch (_) {} hostEl._ro = null; }
+      if (hostEl._lwChart) { try { hostEl._lwChart.remove(); } catch (_) {} hostEl._lwChart = null; }
+    }
+
+    function mountInteractiveVcpChart(hostEl, hudEl, data, extra = {}) {
+      if (!hostEl) return;
+      destroyChartHost(hostEl);
+      if (!data || !data.success || !data.candles || !data.candles.length) {
+        hostEl.innerHTML = `<div class="empty" style="padding:36px 12px;">${esc((data && data.error) || 'No chart data')}</div>`;
+        if (hudEl) hudEl.innerHTML = `<span class="red">${esc((data && data.error) || 'Chart unavailable')}</span>`;
+        return;
+      }
+      hostEl.innerHTML = '';
+      const candles = data.candles;
+      const isLight = document.body.classList.contains('light');
+      const bg = isLight ? '#ffffff' : '#0f1215';
+      const textCol = isLight ? '#374151' : '#98a2b3';
+      const gridCol = isLight ? 'rgba(0,0,0,0.06)' : 'rgba(255,255,255,0.06)';
+      const pivotVal = Number(data.pivot || extra.pivot || 0);
+      const stopVal = Number(data.stop || extra.stop || 0);
+
+      const updateHud = (c) => {
+        if (!hudEl || !c) return;
+        const spk = c.is_spike ? ' ⚡SPIKE' : '';
+        const pct = c.o ? ((c.c - c.o) / c.o * 100) : 0;
+        hudEl.innerHTML = `<b>${esc(c.t)}</b> · O ${fmtNum(c.o)} H ${fmtNum(c.h)} L ${fmtNum(c.l)} <b class="${cls(pct)}">C ${fmtNum(c.c)} (${sign(pct)}${fmtNum(pct)}%)</b> · Vol <b>${c.vol_ratio ? c.vol_ratio.toFixed(1) + 'x' : '-'}${spk}</b>${(data.contractions || []).length ? ` · <span style="color:var(--primary)">${data.contractions.map(w => `${esc(w.label)} -${w.depth_pct}%`).join(' ')}</span>` : ''}`;
+      };
+      updateHud(candles[candles.length - 1]);
+
+      if (window.LightweightCharts && typeof window.LightweightCharts.createChart === 'function') {
+        const w = hostEl.clientWidth || 600;
+        const h = hostEl.clientHeight || 340;
+        const chart = window.LightweightCharts.createChart(hostEl, {
+          width: w,
+          height: h,
+          layout: { background: { color: bg }, textColor: textCol, fontSize: 11 },
+          grid: { vertLines: { color: gridCol }, horzLines: { color: gridCol } },
+          crosshair: { mode: window.LightweightCharts.CrosshairMode.Normal },
+          rightPriceScale: { borderColor: gridCol, scaleMargins: { top: 0.08, bottom: 0.24 } },
+          timeScale: { borderColor: gridCol, timeVisible: data.mode !== 'vcp', secondsVisible: false, rightOffset: 4 },
+          handleScroll: extra.lockWheel ? { mouseWheel: false, pressedMouseMove: true, horzTouchDrag: false, vertTouchDrag: false } : true,
+          handleScale: extra.lockWheel ? { mouseWheel: false, pinch: true, axisPressedMouseMove: true } : true
+        });
+        const candleSeries = chart.addCandlestickSeries({
+          upColor: '#00c087', downColor: '#eb5757',
+          borderUpColor: '#00c087', borderDownColor: '#eb5757',
+          wickUpColor: '#00c087', wickDownColor: '#eb5757'
+        });
+        const volSeries = chart.addHistogramSeries({
+          priceFormat: { type: 'volume' },
+          priceScaleId: '',
+          scaleMargins: { top: 0.78, bottom: 0 }
+        });
+
+        const candlePts = [];
+        const volPts = [];
+        const timeToOrig = new Map();
+        let lastT = null;
+        for (const c of candles) {
+          const lt = toLwTime(c.t);
+          if (lt === lastT) continue;
+          lastT = lt;
+          const tKey = typeof lt === 'object' ? JSON.stringify(lt) : String(lt);
+          timeToOrig.set(tKey, c);
+          candlePts.push({ time: lt, open: c.o, high: c.h, low: c.l, close: c.c });
+          const up = c.c >= c.o;
+          volPts.push({
+            time: lt,
+            value: c.v,
+            color: c.is_spike ? (up ? '#00e676' : '#ff5252') : (up ? 'rgba(0,192,135,0.32)' : 'rgba(235,87,87,0.32)')
+          });
+        }
+        candleSeries.setData(candlePts);
+        volSeries.setData(volPts);
+
+        if (pivotVal > 0) {
+          candleSeries.createPriceLine({ price: pivotVal, color: '#00c087', lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: 'Pivot' });
+        }
+        if (stopVal > 0) {
+          candleSeries.createPriceLine({ price: stopVal, color: '#eb5757', lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: 'Stop' });
+        }
+        if ((data.contractions || []).length) {
+          const markers = [];
+          const cCols = ['#5ea1ff', '#fab219', '#00c087', '#ce93d8'];
+          data.contractions.forEach((cw, idx) => {
+            if (cw.start_date) {
+              markers.push({ time: cw.start_date, position: 'aboveBar', color: cCols[idx % cCols.length], shape: 'arrowDown', text: `${cw.label} -${cw.depth_pct}%` });
+            }
+          });
+          markers.sort((a, b) => (a.time > b.time ? 1 : -1));
+          candleSeries.setMarkers(markers);
+        }
+
+        chart.timeScale().fitContent();
+        chart.subscribeCrosshairMove((param) => {
+          if (!param || !param.time) { updateHud(candles[candles.length - 1]); return; }
+          const k = typeof param.time === 'object' ? JSON.stringify(param.time) : String(param.time);
+          const orig = timeToOrig.get(k);
+          if (orig) updateHud(orig);
+        });
+
+        const ro = new ResizeObserver(() => {
+          if (hostEl.clientWidth > 0 && hostEl.clientHeight > 0) {
+            chart.applyOptions({ width: hostEl.clientWidth, height: hostEl.clientHeight });
+          }
+        });
+        ro.observe(hostEl);
+        hostEl._lwChart = chart;
+        hostEl._ro = ro;
+        return;
+      }
+
+      // Offline / CDN fallback: render custom interactive Canvas chart inside hostEl
+      const canvas = document.createElement('canvas');
+      canvas.style.cssText = 'width:100%;height:100%;display:block;cursor:crosshair;';
+      hostEl.appendChild(canvas);
+      const drawCanvas = (hoverIdx = -1) => {
+        const dpr = window.devicePixelRatio || 1;
+        const W = hostEl.clientWidth || 600, H = hostEl.clientHeight || 340;
+        canvas.width = W * dpr; canvas.height = H * dpr;
+        const ctx = canvas.getContext('2d');
+        ctx.scale(dpr, dpr);
+        ctx.clearRect(0, 0, W, H);
+        const padL = 8, padR = 54, padT = 16, padB = 20;
+        const priceH = (H - padT - padB) * 0.72, volTop = padT + priceH + 14, volH = H - volTop - padB;
+        let minP = Infinity, maxP = -Infinity, maxV = 1;
+        candles.forEach(c => { if (c.l < minP) minP = c.l; if (c.h > maxP) maxP = c.h; if (c.v > maxV) maxV = c.v; });
+        if (pivotVal > 0) maxP = Math.max(maxP, pivotVal * 1.01);
+        if (stopVal > 0) minP = Math.min(minP, stopVal * 0.99);
+        const pSpan = Math.max(1e-6, maxP - minP); minP -= pSpan * 0.05; maxP += pSpan * 0.08;
+        const yOf = p => padT + (maxP - p) / (maxP - minP) * priceH;
+        const stepX = (W - padL - padR) / candles.length, xOf = i => padL + (i + 0.5) * stepX;
+        const barW = Math.max(1.8, stepX * 0.68);
+        candles.forEach((c, i) => {
+          const x = xOf(i), up = c.c >= c.o, col = up ? '#00c087' : '#eb5757';
+          ctx.strokeStyle = col; ctx.beginPath(); ctx.moveTo(x, yOf(c.h)); ctx.lineTo(x, yOf(c.l)); ctx.stroke();
+          ctx.fillStyle = col; ctx.fillRect(x - barW / 2, Math.min(yOf(c.o), yOf(c.c)), barW, Math.max(1.5, Math.abs(yOf(c.c) - yOf(c.o))));
+          const vh = (c.v / maxV) * volH;
+          ctx.fillStyle = c.is_spike ? (up ? '#00e676' : '#ff5252') : (up ? 'rgba(0,192,135,0.28)' : 'rgba(235,87,87,0.28)');
+          ctx.fillRect(x - barW / 2, volTop + volH - vh, barW, vh);
+        });
+        updateHud(candles[(hoverIdx >= 0 && hoverIdx < candles.length) ? hoverIdx : candles.length - 1]);
+      };
+      drawCanvas(-1);
+      canvas.addEventListener('mousemove', e => {
+        const rect = canvas.getBoundingClientRect();
+        const rel = (e.clientX - rect.left - 8) / Math.max(1, rect.width - 62);
+        drawCanvas(Math.max(0, Math.min(candles.length - 1, Math.floor(rel * candles.length))));
+      });
+    }
+
     let _VCP_CHART_DATA = null;
     let _VCP_HOVER_IDX = -1;
 
@@ -711,44 +1028,23 @@
 
       if (mode === 'dossier' && chartPath) {
         body.innerHTML = `<img src="${esc(chartPath)}" style="width:100%;max-height:70vh;object-fit:contain;background:#fff;border-radius:8px;" />`;
-      } else if (STATE.ordTab === 'real') {
-        const totPnl = realClosed.reduce((a, b) => a + (b.realized_pnl || 0), 0);
-        const wins = realClosed.filter(b => (b.realized_pnl || 0) > 0).length;
-        const winPct = realClosed.length ? (wins / realClosed.length) * 100 : 0;
-        const rList = realClosed.map(b => b.r_multiple).filter(r => r !== null && r !== undefined);
-        const avgR = rList.length ? rList.reduce((a, b) => a + b, 0) / rList.length : 0;
-        bodyHtml = realClosed.length ? `
-          <div class="summary-card" style="margin-bottom:14px;">
-            <div><div class="metric-label">Realized P&amp;L</div><div class="metric-val ${cls(totPnl)}">${sign(totPnl)}₹${fmtNum(totPnl)}</div></div>
-            <div><div class="metric-label">Win Rate</div><div class="metric-val">${fmtNum(winPct, 0)}% (${wins}/${realClosed.length})</div></div>
-            <div><div class="metric-label">Avg R</div><div class="metric-val ${cls(avgR)}">${sign(avgR)}${fmtNum(avgR)}R</div></div>
-          </div>
-          <div class="grid">
-            ${realClosed.map(t => `
-              <div class="card">
-                <div class="card-head">
-                  <span class="sym">${esc(t.symbol)}</span>
-                  <span style="font-weight:700;" class="${cls(t.realized_pnl)}">${sign(t.realized_pnl)}₹${fmtNum(t.realized_pnl)}${t.r_multiple != null ? ` (${sign(t.r_multiple)}${fmtNum(t.r_multiple)}R)` : ''}</span>
-                </div>
-                <div class="muted" style="font-size:12px;">Entry ₹${fmtNum(t.entry_price)} → Exit ₹${fmtNum(t.avg_exit_price)} • ${t.holding_days || 0}d</div>
-                <div class="muted" style="font-size:11px;margin-top:4px;">${esc(t.exit_date)} • ${esc(t.exit_reason)}</div>
-              </div>`).join('')}
-          </div>` : `<div class="empty">No closed Real Trades yet.</div>`;
       } else {
         body.innerHTML = `
+          <div style="display:flex;justify-content:flex-end;gap:6px;margin-bottom:6px;">
+            <button onclick="openKiteChart('${esc(sym)}')">Kite ↗</button>
+          </div>
           <div id="vcp-chart-hud" class="muted" style="margin-bottom:8px;">Loading chart...</div>
-          <canvas id="vcp-web-canvas" style="width:100%;height:62vh;display:block;cursor:crosshair;"></canvas>
+          <div id="vcp-modal-chart-host" style="width:100%;height:62vh;position:relative;"></div>
         `;
-        const cvs = document.getElementById('vcp-web-canvas');
-        cvs.addEventListener('mousemove', e => {
-          if (!_VCP_CHART_DATA || !_VCP_CHART_DATA.candles) return;
-          const rect = cvs.getBoundingClientRect();
-          const rel = (e.clientX - rect.left - 10) / Math.max(1, rect.width - 68);
-          const idx = Math.max(0, Math.min(_VCP_CHART_DATA.candles.length - 1, Math.floor(rel * _VCP_CHART_DATA.candles.length)));
-          _VCP_HOVER_IDX = idx;
-          drawVcpWebChart(_VCP_CHART_DATA, idx);
+        const rng = (mode === '1d' || mode === '5d') ? mode : '6mo';
+        fetchChartDataQueued(sym, rng).then(d => {
+          mountInteractiveVcpChart(
+            document.getElementById('vcp-modal-chart-host'),
+            document.getElementById('vcp-chart-hud'),
+            d,
+            { pivot, stop }
+          );
         });
-        loadWebChartRange(sym, (mode === '1d' || mode === '5d') ? mode : '6mo');
       }
       backdrop.classList.add('open');
     }
@@ -1471,6 +1767,8 @@
           <div class="chip-row">
             ${mode === 'actionable' ? '' : `<span style="font-weight:700;font-size:15px;">Watchlist (${signals.length})</span>`}
             <button onclick="openSingleStockModal()">🔍 Check Stock</button>
+            <button onclick="openFocusMode('${mode === 'actionable' && STATE.planSubTab === 'FAV' ? 'FAV' : (mode === 'actionable' ? 'ACTIONABLE' : 'WATCHLIST')}', 0)">⛶ Focus Charts</button>
+            <button onclick="STATE.chartsSource='${mode === 'actionable' && STATE.planSubTab === 'FAV' ? 'FAV' : (mode === 'actionable' ? 'ACTIONABLE' : 'WATCHLIST')}';setPage('charts')">📊 4-Grid</button>
           </div>
           ${!(mode === 'actionable' && STATE.planSubTab === 'FAV') ? `
           <div class="chip-row" style="position:sticky;top:52px;z-index:10;background:var(--bg);padding:6px 0;">
@@ -1946,13 +2244,280 @@
       render();
     }
 
+    function getChartStockList(sourceKey = STATE.chartsSource) {
+      if (!DATA) return [];
+      const signals = DATA.signals || [];
+      const gradeOrder = { 'A+': 6, 'A': 5, 'B': 4, 'C': 3, 'PASS': 1 };
+      const sortSignals = (arr) => {
+        const list = [...arr];
+        if (STATE.tpSort === 'AI') {
+          list.sort((a, b) =>
+            ((gradeOrder[(b.ai_grade || '').toUpperCase()] || 0) - (gradeOrder[(a.ai_grade || '').toUpperCase()] || 0)) ||
+            ((b.ai_conviction || 0) - (a.ai_conviction || 0)) ||
+            ((b.rank_score || 0) - (a.rank_score || 0))
+          );
+        } else if (STATE.tpSort === 'VCP') list.sort((a, b) => (b.vcp_score || 0) - (a.vcp_score || 0));
+        else if (STATE.tpSort === 'RS') list.sort((a, b) => (b.rs || 0) - (a.rs || 0));
+        else if (STATE.tpSort === 'STOP') list.sort((a, b) => (a.stop_pct || 99) - (b.stop_pct || 99));
+        else list.sort((a, b) => (b.rank_score || 0) - (a.rank_score || 0));
+        return list;
+      };
+      if (sourceKey === 'ACTIONABLE') return sortSignals(signals.filter(s => Boolean(s.is_actionable)));
+      if (sourceKey === 'FAV') return [...(DATA.favorites || [])];
+      if (sourceKey === 'PORTFOLIO') {
+        return (DATA.real_holdings || []).map(h => ({
+          symbol: h.symbol,
+          action: h.ai_effective_action || h.ai_action || 'HOLDING',
+          close: h.ltp || 0,
+          pivot: h.avg_price || 0,
+          stop: h.stop || 0,
+          stop_pct: h.stop && h.ltp ? Math.abs((h.ltp - h.stop) / h.ltp * 100) : 0,
+          vcp_score: h.vcp_score || 0,
+          rs: h.rs || 0,
+          is_favorite: Boolean(h.is_favorite)
+        }));
+      }
+      return sortSignals(signals);
+    }
+
+    let _WALL_OBSERVER = null;
+    function renderChartsPage() {
+      const counts = {
+        ACTIONABLE: getChartStockList('ACTIONABLE').length,
+        WATCHLIST: getChartStockList('WATCHLIST').length,
+        FAV: getChartStockList('FAV').length,
+        PORTFOLIO: getChartStockList('PORTFOLIO').length
+      };
+      const items = getChartStockList(STATE.chartsSource);
+      const isGrid4 = STATE.chartsLayout === 'wall4';
+      const gridCls = isGrid4 ? 'wall-grid-4' : 'wall-grid-1';
+      const hostCls = isGrid4 ? 'wall-chart-4' : 'wall-chart-1';
+
+      const cards = items.map((s, idx) => {
+        const sym = s.symbol || '';
+        const act = s.action || 'WATCH';
+        const actPill = act.startsWith('BUY') ? 'pill-green' : (act === 'WAIT-TRIGGER' ? 'pill-amber' : (act.startsWith('SELL') ? 'pill-red' : 'pill-blue'));
+        const showRank = s.actionable_rank || s.rank || (idx + 1);
+        return `
+          <div class="wall-card">
+            <div class="wall-card-head">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <span class="pill">#${showRank}</span>
+                ${s.is_favorite ? '<span style="color:var(--amber);">★</span>' : ''}
+                <span class="sym" style="font-size:14px;">${esc(sym)}</span>
+                <span class="pill ${actPill}">${esc(act)}</span>
+                <span class="muted">LTP ₹${fmtNum(s.close)} · P ₹${fmtNum(s.pivot)} · SL ₹${fmtNum(s.stop, 1)}</span>
+                ${s.vcp_score ? `<span class="muted">· VCP ${s.vcp_score}/5 · RS ${Math.round(s.rs || 0)}</span>` : ''}
+              </div>
+              <div style="display:flex;gap:5px;align-items:center;">
+                <button onclick="openFocusMode('${STATE.chartsSource}', ${idx})" title="Open in Full-Screen Focus Carousel">⛶ Focus</button>
+                <button onclick="openKiteChart('${esc(sym)}')">Kite ↗</button>
+                <button onclick="openTvExternal('${esc(sym)}')">TV ↗</button>
+              </div>
+            </div>
+            <div class="wall-hud" id="wall-hud-${idx}">Queued ${esc(sym)} (${STATE.chartsRange})...</div>
+            <div class="${hostCls} wall-chart-host" data-sym="${esc(sym)}" data-idx="${idx}" data-pivot="${Number(s.pivot || 0)}" data-stop="${Number(s.stop || 0)}"></div>
+          </div>`;
+      }).join('');
+
+      setTimeout(hydrateVisibleWallCharts, 20);
+      return `
+        <div class="subtabs" style="position:sticky;top:52px;z-index:12;background:var(--bg);padding:8px 0;">
+          <div class="chip-row">
+            <div class="chip ${STATE.chartsSource === 'ACTIONABLE' ? 'active' : ''}" onclick="STATE.chartsSource='ACTIONABLE';render()">Actionable (${counts.ACTIONABLE})</div>
+            <div class="chip ${STATE.chartsSource === 'WATCHLIST' ? 'active' : ''}" onclick="STATE.chartsSource='WATCHLIST';render()">Watchlist (${counts.WATCHLIST})</div>
+            <div class="chip ${STATE.chartsSource === 'FAV' ? 'active' : ''}" onclick="STATE.chartsSource='FAV';render()">★ Favourites (${counts.FAV})</div>
+            <div class="chip ${STATE.chartsSource === 'PORTFOLIO' ? 'active' : ''}" onclick="STATE.chartsSource='PORTFOLIO';render()">Portfolio (${counts.PORTFOLIO})</div>
+          </div>
+          <div class="chip-row">
+            <div class="chip ${STATE.chartsRange === '6mo' ? 'active' : ''}" onclick="STATE.chartsRange='6mo';render()">📐 6M VCP</div>
+            <div class="chip ${STATE.chartsRange === '1d' ? 'active' : ''}" onclick="STATE.chartsRange='1d';render()">⚡ 1D</div>
+            <div class="chip ${STATE.chartsRange === '5d' ? 'active' : ''}" onclick="STATE.chartsRange='5d';render()">5D</div>
+            <div class="chip ${STATE.chartsLayout === 'wall4' ? 'active' : ''}" onclick="STATE.chartsLayout='wall4';render()">⊞ 4-Chart Grid</div>
+            <div class="chip ${STATE.chartsLayout === 'wall1' ? 'active' : ''}" onclick="STATE.chartsLayout='wall1';render()">▤ 1-Per-Row</div>
+            <button class="primary" onclick="openFocusMode('${STATE.chartsSource}', 0)">⛶ Focus Carousel</button>
+          </div>
+        </div>
+        ${items.length ? `<div class="${gridCls}">${cards}</div>` : `<div class="empty">No stocks in ${esc(STATE.chartsSource)}.</div>`}
+      `;
+    }
+
+    function hydrateVisibleWallCharts() {
+      if (_WALL_OBSERVER) { try { _WALL_OBSERVER.disconnect(); } catch (_) {} _WALL_OBSERVER = null; }
+      const hosts = Array.from(document.querySelectorAll('.wall-chart-host'));
+      if (!hosts.length) return;
+      ensureKiteTokens();
+      const loadHost = (el) => {
+        if (el.dataset.loaded === '1') return;
+        el.dataset.loaded = '1';
+        const sym = el.dataset.sym;
+        const idx = el.dataset.idx;
+        const pivot = Number(el.dataset.pivot || 0);
+        const stop = Number(el.dataset.stop || 0);
+        const hudEl = document.getElementById(`wall-hud-${idx}`);
+        if (hudEl) hudEl.textContent = `Loading ${sym} (${STATE.chartsRange})...`;
+        fetchChartDataQueued(sym, STATE.chartsRange).then(d => {
+          if (!document.body.contains(el)) return;
+          mountInteractiveVcpChart(el, hudEl, d, { pivot, stop, lockWheel: true });
+        });
+      };
+      if (typeof IntersectionObserver !== 'undefined') {
+        _WALL_OBSERVER = new IntersectionObserver((entries) => {
+          entries.forEach(en => {
+            if (en.isIntersecting) {
+              _WALL_OBSERVER.unobserve(en.target);
+              loadHost(en.target);
+            }
+          });
+        }, { rootMargin: '320px 0px' });
+        hosts.forEach(el => _WALL_OBSERVER.observe(el));
+      } else {
+        hosts.forEach(loadHost);
+      }
+    }
+
+    let _FOCUS_SWIPE_TS = 0;
+    function openFocusMode(sourceKey = STATE.chartsSource, startIdxOrSym = 0) {
+      STATE.chartsSource = sourceKey;
+      const items = getChartStockList(sourceKey);
+      let idx = 0;
+      if (typeof startIdxOrSym === 'string') {
+        const found = items.findIndex(x => (x.symbol || '').toUpperCase() === startIdxOrSym.toUpperCase());
+        idx = found >= 0 ? found : 0;
+      } else {
+        idx = Math.max(0, Math.min(Math.max(0, items.length - 1), Number(startIdxOrSym || 0)));
+      }
+      STATE.focusIndex = idx;
+      STATE.focusOpen = true;
+      ensureKiteTokens();
+      renderFocusOverlay();
+    }
+
+    function closeFocusMode() {
+      STATE.focusOpen = false;
+      const host = document.getElementById('focus-chart-host');
+      destroyChartHost(host);
+      const ov = document.getElementById('focus-overlay');
+      if (ov) { ov.classList.remove('open'); ov.innerHTML = ''; }
+    }
+
+    function stepFocus(delta) {
+      const items = getChartStockList(STATE.chartsSource);
+      if (!items.length) return;
+      STATE.focusIndex = (STATE.focusIndex + delta + items.length) % items.length;
+      renderFocusOverlay();
+    }
+
+    function renderFocusOverlay() {
+      const ov = document.getElementById('focus-overlay');
+      if (!ov || !STATE.focusOpen) return;
+      destroyChartHost(document.getElementById('focus-chart-host'));
+      const items = getChartStockList(STATE.chartsSource);
+      if (!items.length) {
+        ov.innerHTML = `<div class="focus-topbar"><b>Focus Charts</b><button onclick="closeFocusMode()">✕ Esc</button></div><div class="empty">No stocks in ${esc(STATE.chartsSource)}.</div>`;
+        ov.classList.add('open');
+        return;
+      }
+      if (STATE.focusIndex >= items.length) STATE.focusIndex = 0;
+      const s = items[STATE.focusIndex];
+      const sym = s.symbol || '';
+      const act = s.action || 'WATCH';
+      const actPill = act.startsWith('BUY') ? 'pill-green' : (act === 'WAIT-TRIGGER' ? 'pill-amber' : (act.startsWith('SELL') ? 'pill-red' : 'pill-blue'));
+      const showRank = s.actionable_rank || s.rank || (STATE.focusIndex + 1);
+
+      ov.innerHTML = `
+        <div class="focus-topbar">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <button onclick="stepFocus(-1)" title="Previous (←)">◀ Prev</button>
+            <span class="pill pill-blue">${STATE.focusIndex + 1} / ${items.length}</span>
+            <select onchange="STATE.chartsSource=this.value;STATE.focusIndex=0;renderFocusOverlay()" style="padding:4px 8px;border-radius:8px;border:1px solid var(--border);background:var(--surface-alt);color:var(--text);font-size:12px;font-weight:600;">
+              <option value="ACTIONABLE" ${STATE.chartsSource === 'ACTIONABLE' ? 'selected' : ''}>Actionable (${getChartStockList('ACTIONABLE').length})</option>
+              <option value="WATCHLIST" ${STATE.chartsSource === 'WATCHLIST' ? 'selected' : ''}>Watchlist (${getChartStockList('WATCHLIST').length})</option>
+              <option value="FAV" ${STATE.chartsSource === 'FAV' ? 'selected' : ''}>★ Favourites (${getChartStockList('FAV').length})</option>
+              <option value="PORTFOLIO" ${STATE.chartsSource === 'PORTFOLIO' ? 'selected' : ''}>Portfolio (${getChartStockList('PORTFOLIO').length})</option>
+            </select>
+            ${s.is_favorite ? '<span style="color:var(--amber);font-size:15px;">★</span>' : ''}
+            <span class="sym" style="font-size:17px;">${esc(sym)}</span>
+            <span class="pill ${actPill}">${esc(act)}</span>
+            <span class="muted" style="font-size:12px;">#${showRank} · LTP ₹${fmtNum(s.close)} · P ₹${fmtNum(s.pivot)} · SL ₹${fmtNum(s.stop, 1)}${s.vcp_score ? ` · VCP ${s.vcp_score}/5 · RS ${Math.round(s.rs || 0)}` : ''}</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <div class="chip ${STATE.chartsRange === '6mo' ? 'active' : ''}" onclick="STATE.chartsRange='6mo';renderFocusOverlay()">6M VCP</div>
+            <div class="chip ${STATE.chartsRange === '1d' ? 'active' : ''}" onclick="STATE.chartsRange='1d';renderFocusOverlay()">1D</div>
+            <div class="chip ${STATE.chartsRange === '5d' ? 'active' : ''}" onclick="STATE.chartsRange='5d';renderFocusOverlay()">5D</div>
+            <button onclick="openKiteChart('${esc(sym)}')">Kite ↗</button>
+            <button onclick="openTvExternal('${esc(sym)}')">TV ↗</button>
+            <button onclick="stepFocus(1)" title="Next (→)">Next ▶</button>
+            <button onclick="closeFocusMode()" title="Close (Esc)">✕ Esc</button>
+          </div>
+        </div>
+        <div class="wall-hud" id="focus-chart-hud">Loading ${esc(sym)} (${STATE.chartsRange})... · Tip: Two-finger swipe ← / → or Arrow keys</div>
+        <div class="focus-stage" id="focus-stage">
+          <button class="focus-arrow prev" onclick="stepFocus(-1)" aria-label="Previous stock">‹</button>
+          <div class="focus-chart-host" id="focus-chart-host"></div>
+          <button class="focus-arrow next" onclick="stepFocus(1)" aria-label="Next stock">›</button>
+        </div>
+      `;
+      ov.classList.add('open');
+
+      const stage = document.getElementById('focus-stage');
+      if (stage) {
+        stage.addEventListener('wheel', (e) => {
+          if (Math.abs(e.deltaX) > 28 && Math.abs(e.deltaX) > Math.abs(e.deltaY) * 1.4) {
+            e.preventDefault();
+            const now = Date.now();
+            if (now - _FOCUS_SWIPE_TS < 340) return;
+            _FOCUS_SWIPE_TS = now;
+            stepFocus(e.deltaX > 0 ? 1 : -1);
+          }
+        }, { passive: false });
+        let touchX = null;
+        stage.addEventListener('touchstart', (e) => { touchX = e.touches?.[0]?.clientX ?? null; }, { passive: true });
+        stage.addEventListener('touchend', (e) => {
+          if (touchX === null) return;
+          const dx = (e.changedTouches?.[0]?.clientX ?? touchX) - touchX;
+          touchX = null;
+          if (Math.abs(dx) > 55) stepFocus(dx < 0 ? 1 : -1);
+        }, { passive: true });
+      }
+
+      const curIdx = STATE.focusIndex;
+      const curRng = STATE.chartsRange;
+      fetchChartDataQueued(sym, curRng).then(d => {
+        if (!STATE.focusOpen || STATE.focusIndex !== curIdx || STATE.chartsRange !== curRng) return;
+        mountInteractiveVcpChart(
+          document.getElementById('focus-chart-host'),
+          document.getElementById('focus-chart-hud'),
+          d,
+          { pivot: Number(s.pivot || 0), stop: Number(s.stop || 0), lockWheel: true }
+        );
+      });
+      // Prefetch adjacent symbols silently for instant left/right swipe
+      if (items.length > 1) {
+        fetchChartDataQueued(items[(curIdx + 1) % items.length].symbol, curRng);
+        fetchChartDataQueued(items[(curIdx - 1 + items.length) % items.length].symbol, curRng);
+      }
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if (!STATE.focusOpen) return;
+      if (e.key === 'Escape') closeFocusMode();
+      else if (e.key === 'ArrowRight') { e.preventDefault(); stepFocus(1); }
+      else if (e.key === 'ArrowLeft') { e.preventDefault(); stepFocus(-1); }
+      else if (e.key === '1') { STATE.chartsRange = '6mo'; renderFocusOverlay(); }
+      else if (e.key === '2') { STATE.chartsRange = '1d'; renderFocusOverlay(); }
+      else if (e.key === '3') { STATE.chartsRange = '5d'; renderFocusOverlay(); }
+    });
+
     function render() {
       const root = document.getElementById('app-root');
       if (!DATA) return;
+      document.querySelectorAll('.wall-chart-host').forEach(destroyChartHost);
       if (STATE.page === 'actionable') root.innerHTML = renderTradePlan('actionable');
       else if (STATE.page === 'real') root.innerHTML = renderPortfolio('real');
       else if (STATE.page === 'shadow') root.innerHTML = renderPortfolio('shadow');
       else if (STATE.page === 'watchlist') root.innerHTML = renderTradePlan('watchlist');
+      else if (STATE.page === 'charts') root.innerHTML = renderChartsPage();
       else if (STATE.page === 'notifications') root.innerHTML = renderNotificationsPage();
       else if (STATE.page === 'news') root.innerHTML = renderNewsPage();
       else root.innerHTML = renderOrders();

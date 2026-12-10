@@ -11,7 +11,9 @@ Architecture (Mobile as Single Source of Truth):
 """
 from __future__ import annotations
 
+import csv
 import errno
+import io
 import json
 import os
 import shutil
@@ -20,6 +22,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.request
 from datetime import datetime
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -35,12 +38,64 @@ REPORTS = ROOT / "reports"
 DB = ROOT / "data" / "paper" / "paper.db"
 BACKUPS_DIR = ROOT / "data" / "paper" / "backups"
 SYNC_STATE_FILE = ROOT / "data" / "paper" / ".drive_sync_state.json"
+KITE_TOKENS_FILE = ROOT / "data" / "broker" / "kite_nse_tokens.json"
 WEB_DASHBOARD_HTML = SCRIPTS / "web_dashboard.html"
 
 HOST, PORT = "127.0.0.1", 8765
 ALLOWED_ORIGINS = {f"http://{HOST}:{PORT}", f"http://localhost:{PORT}"}
 
 _SYNC_LOCK = threading.Lock()
+_KITE_TOKENS_LOCK = threading.Lock()
+_KITE_TOKENS_MEM: dict[str, str] = {}
+_KITE_TOKENS_FETCHED_AT = 0.0
+
+
+def get_kite_nse_tokens() -> dict[str, str]:
+    """Return NSE tradingsymbol -> Kite instrument_token map, cached 24h locally."""
+    global _KITE_TOKENS_MEM, _KITE_TOKENS_FETCHED_AT
+    now = time.time()
+    with _KITE_TOKENS_LOCK:
+        if _KITE_TOKENS_MEM and (now - _KITE_TOKENS_FETCHED_AT) < 86400:
+            return _KITE_TOKENS_MEM
+        if KITE_TOKENS_FILE.exists():
+            try:
+                cached = json.loads(KITE_TOKENS_FILE.read_text())
+                if isinstance(cached, dict) and cached.get("tokens") and (now - float(cached.get("ts") or 0)) < 86400:
+                    _KITE_TOKENS_MEM = cached["tokens"]
+                    _KITE_TOKENS_FETCHED_AT = float(cached.get("ts") or now)
+                    return _KITE_TOKENS_MEM
+            except Exception:
+                pass
+        try:
+            req = urllib.request.Request(
+                "https://api.kite.trade/instruments/NSE",
+                headers={"User-Agent": "vcp-trading/1.0"},
+            )
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                raw_csv = resp.read().decode("utf-8", errors="ignore")
+            tokens: dict[str, str] = {}
+            for row in csv.DictReader(io.StringIO(raw_csv)):
+                if row.get("exchange") == "NSE" and row.get("segment") == "NSE":
+                    sym = (row.get("tradingsymbol") or "").strip().upper()
+                    tok = (row.get("instrument_token") or "").strip()
+                    if sym and tok:
+                        tokens[sym] = tok
+            if tokens:
+                _KITE_TOKENS_MEM = tokens
+                _KITE_TOKENS_FETCHED_AT = now
+                KITE_TOKENS_FILE.parent.mkdir(parents=True, exist_ok=True)
+                KITE_TOKENS_FILE.write_text(json.dumps({"ts": now, "tokens": tokens}))
+                return _KITE_TOKENS_MEM
+        except Exception:
+            if KITE_TOKENS_FILE.exists():
+                try:
+                    cached = json.loads(KITE_TOKENS_FILE.read_text())
+                    if isinstance(cached, dict) and cached.get("tokens"):
+                        _KITE_TOKENS_MEM = cached["tokens"]
+                        return _KITE_TOKENS_MEM
+                except Exception:
+                    pass
+        return _KITE_TOKENS_MEM
 
 
 def find_drive_sync_dir() -> Path | None:
@@ -363,6 +418,8 @@ class Handler(SimpleHTTPRequestHandler):
             sym = (qs.get("symbol") or [""])[0]
             rng = (qs.get("range") or ["6mo"])[0]
             return self._json(json.loads(app_entry.get_stock_chart_data(str(ROOT), sym, rng)))
+        if self.path.startswith("/api/kite-tokens"):
+            return self._json({"tokens": get_kite_nse_tokens()})
         if self.path.startswith("/api/deep-prompt"):
             qs = parse_qs(urlparse(self.path).query)
             sym = (qs.get("symbol") or [""])[0]
