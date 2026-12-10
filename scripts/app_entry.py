@@ -1338,10 +1338,52 @@ def get_status(data_dir: str) -> str:
         "ORDER BY d.review_date DESC, d.symbol"
     ).fetchall()
     deep_ai_map = {r["symbol"]: dict(r) for r in deep_ai_rows}
+    fav_rows = conn.execute("SELECT symbol, added_at, source, snapshot_json FROM favorites ORDER BY added_at DESC").fetchall()
+    fav_syms = {str(r["symbol"]).upper() for r in fav_rows}
+    note_rows = conn.execute("SELECT symbol, note FROM stock_notes").fetchall()
+    note_map = {str(r["symbol"]).upper(): str(r["note"] or "") for r in note_rows if str(r["note"] or "").strip()}
+
+    def _attach_fav_note(obj: dict):
+        sym_u = str(obj.get("symbol") or "").upper()
+        obj["is_favorite"] = sym_u in fav_syms
+        obj["user_note"] = note_map.get(sym_u, "")
+
+    for h in real_holdings:
+        _attach_fav_note(h)
+    for h in mock_holdings:
+        _attach_fav_note(h)
     for s in signals:
         s["deep_ai"] = deep_ai_map.get(s["symbol"])
+        _attach_fav_note(s)
     for item in tracker_data.get("items", []):
         item["deep_ai"] = deep_ai_map.get(item["symbol"])
+        _attach_fav_note(item)
+    for ac in ad_hoc_checks:
+        _attach_fav_note(ac)
+
+    sig_by_sym = {str(s.get("symbol") or "").upper(): s for s in signals}
+    favorites_list = []
+    for fr in fav_rows:
+        fsym = str(fr["symbol"] or "").upper()
+        if fsym in sig_by_sym:
+            fcard = dict(sig_by_sym[fsym])
+        else:
+            try:
+                fcard = json.loads(fr["snapshot_json"] or "{}") if fr["snapshot_json"] else {}
+                if not isinstance(fcard, dict):
+                    fcard = {}
+            except Exception:
+                fcard = {}
+            fcard["symbol"] = fsym
+            if fsym in prices and prices[fsym]:
+                fcard["close"] = prices[fsym]
+            fcard.setdefault("action", "WATCH")
+            fcard.setdefault("deep_ai", deep_ai_map.get(fsym))
+        fcard["fav_source"] = fr["source"] or "MANUAL"
+        fcard["fav_added_at"] = fr["added_at"] or ""
+        _attach_fav_note(fcard)
+        favorites_list.append(fcard)
+
     strategy_analytics = _compute_strategy_analytics(conn, real_summary, executed_trades, tracker_data, latest_by_sym)
     conn.close()
 
@@ -1377,6 +1419,7 @@ def get_status(data_dir: str) -> str:
         "open_orders": open_orders,
         "executed_trades": executed_trades,
         "signals": signals,
+        "favorites": favorites_list,
         "ai_brief": dict(ai_brief_row) if ai_brief_row else None,
         "ad_hoc_checks": ad_hoc_checks,
         "shadow_tracker": tracker_data,
@@ -1387,6 +1430,50 @@ def get_status(data_dir: str) -> str:
 def get_notification_prefs(data_dir: str) -> str:
     root = setup_env(data_dir)
     return json.dumps(real_monitor.load_notification_prefs(root))
+
+
+def toggle_favorite(data_dir: str, symbol: str, source: str = "MANUAL", snapshot_json: str = "") -> str:
+    """Toggle a stock in/out of favorites (wishlist), storing snapshot_json for off-scan fallback."""
+    sym = str(symbol or "").strip().upper()
+    if not sym:
+        return json.dumps({"success": False, "error": "Missing symbol"})
+    root = setup_env(data_dir)
+    conn = db.connect(root / "data" / "paper" / "paper.db")
+    exists = conn.execute("SELECT 1 FROM favorites WHERE symbol=?", (sym,)).fetchone()
+    if exists:
+        conn.execute("DELETE FROM favorites WHERE symbol=?", (sym,))
+        is_fav = False
+    else:
+        now_ts = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S")
+        conn.execute(
+            "INSERT OR REPLACE INTO favorites(symbol, added_at, source, snapshot_json) VALUES(?,?,?,?)",
+            (sym, now_ts, str(source or "MANUAL").upper(), str(snapshot_json or "")),
+        )
+        is_fav = True
+    conn.commit()
+    conn.close()
+    return json.dumps({"success": True, "symbol": sym, "is_favorite": is_fav})
+
+
+def save_stock_note(data_dir: str, symbol: str, note: str) -> str:
+    """Save or clear a per-symbol custom user note shared across all tabs."""
+    sym = str(symbol or "").strip().upper()
+    if not sym:
+        return json.dumps({"success": False, "error": "Missing symbol"})
+    clean_note = str(note or "").strip()
+    root = setup_env(data_dir)
+    conn = db.connect(root / "data" / "paper" / "paper.db")
+    if not clean_note:
+        conn.execute("DELETE FROM stock_notes WHERE symbol=?", (sym,))
+    else:
+        now_ts = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S")
+        conn.execute(
+            "INSERT OR REPLACE INTO stock_notes(symbol, note, updated_at) VALUES(?,?,?)",
+            (sym, clean_note, now_ts),
+        )
+    conn.commit()
+    conn.close()
+    return json.dumps({"success": True, "symbol": sym, "note": clean_note})
 
 
 def dismiss_critical_news(data_dir: str, title_hash: str) -> str:

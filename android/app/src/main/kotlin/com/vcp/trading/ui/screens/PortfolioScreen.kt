@@ -85,6 +85,7 @@ fun PortfolioScreen(
     var dismissMathInput by remember { mutableStateOf("") }
     var dismissMathError by remember { mutableStateOf<String?>(null) }
     var privacyMode by remember { mutableStateOf(vcpPrefs.getBoolean("portfolio_privacy_mode", false)) }
+    var editingNoteFor by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     // Real Trades Data
     val realPortfolio = statusJson?.optJSONObject("real_portfolio")
@@ -879,9 +880,39 @@ fun PortfolioScreen(
                         }
                     } else {
                         items((0 until realHoldings.length()).map { realHoldings.getJSONObject(it) }) { item ->
-                            HoldingItemRow(item = item, isDark = isDark, privacyMode = privacyMode) {
-                                selectedHolding = item
-                            }
+                            HoldingItemRow(
+                                item = item,
+                                isDark = isDark,
+                                privacyMode = privacyMode,
+                                onToggleFavorite = {
+                                    val sym = item.optString("symbol", "").uppercase()
+                                    if (sym.isNotBlank()) {
+                                        scope.launch(Dispatchers.IO) {
+                                            runCatching {
+                                                val snap = JSONObject()
+                                                    .put("symbol", sym)
+                                                    .put("close", item.optDouble("ltp", 0.0))
+                                                    .put("stop", item.optDouble("stop", 0.0))
+                                                    .put("rs", item.optDouble("rs", 0.0))
+                                                    .put("action", "HOLDING")
+                                                val res = JSONObject(
+                                                    Python.getInstance().getModule("app_entry")
+                                                        .callAttr("toggle_favorite", VcpApp.getDataDir(context).absolutePath, sym, "PORTFOLIO", snap.toString())
+                                                        .toString()
+                                                )
+                                                DriveSyncManager.pushIfEnabledAsync(context, "favorite_toggle")
+                                                val isFav = res.optBoolean("is_favorite", false)
+                                                withContext(Dispatchers.Main) {
+                                                    Toast.makeText(context, if (isFav) "★ Added $sym to Favourites" else "Removed $sym from Favourites", Toast.LENGTH_SHORT).show()
+                                                    onRefresh()
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                onEditNote = { editingNoteFor = item.optString("symbol", "") to item.optString("user_note", "") },
+                                onClick = { selectedHolding = item }
+                            )
                             HorizontalDivider(
                                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
                                 thickness = 0.5.dp
@@ -1780,6 +1811,59 @@ fun PortfolioScreen(
             }
         )
     }
+
+    editingNoteFor?.let { (noteSym, existingNote) ->
+        var noteText by remember(noteSym) { mutableStateOf(existingNote) }
+        AlertDialog(
+            onDismissRequest = { editingNoteFor = null },
+            title = { Text("📝 Note for $noteSym", fontWeight = FontWeight.Bold) },
+            text = {
+                OutlinedTextField(
+                    value = noteText,
+                    onValueChange = { noteText = it },
+                    label = { Text("Your custom note (follows stock everywhere)") },
+                    minLines = 3,
+                    maxLines = 5,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    scope.launch(Dispatchers.IO) {
+                        runCatching {
+                            Python.getInstance().getModule("app_entry")
+                                .callAttr("save_stock_note", VcpApp.getDataDir(context).absolutePath, noteSym, noteText)
+                            DriveSyncManager.pushIfEnabledAsync(context, "stock_note")
+                        }
+                        withContext(Dispatchers.Main) {
+                            editingNoteFor = null
+                            onRefresh()
+                        }
+                    }
+                }) { Text("Save") }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (existingNote.isNotBlank()) {
+                        TextButton(onClick = {
+                            scope.launch(Dispatchers.IO) {
+                                runCatching {
+                                    Python.getInstance().getModule("app_entry")
+                                        .callAttr("save_stock_note", VcpApp.getDataDir(context).absolutePath, noteSym, "")
+                                    DriveSyncManager.pushIfEnabledAsync(context, "stock_note")
+                                }
+                                withContext(Dispatchers.Main) {
+                                    editingNoteFor = null
+                                    onRefresh()
+                                }
+                            }
+                        }) { Text("Clear", color = MaterialTheme.colorScheme.error) }
+                    }
+                    TextButton(onClick = { editingNoteFor = null }) { Text("Cancel") }
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -2026,12 +2110,16 @@ fun HoldingItemRow(
     item: JSONObject,
     isDark: Boolean,
     privacyMode: Boolean = false,
+    onToggleFavorite: () -> Unit = {},
+    onEditNote: () -> Unit = {},
     onClick: () -> Unit
 ) {
     val greenColor = if (isDark) Color(0xFF00C087) else Color(0xFF2E7D32)
     val redColor = if (isDark) Color(0xFFEB5757) else Color(0xFFC62828)
 
     val symbol = item.optString("symbol", "")
+    val isFavorite = item.optBoolean("is_favorite", false)
+    val userNote = item.optString("user_note", "").trim()
     val qty = item.optInt("qty", 0)
     val avg = item.optDouble("avg", 0.0)
     val ltp = item.optDouble("ltp", 0.0)
@@ -2088,12 +2176,27 @@ fun HoldingItemRow(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                symbol,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = if (isFavorite) "★" else "☆",
+                    fontSize = 15.sp,
+                    color = if (isFavorite) Color(0xFFFAB219) else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .clickable(onClick = onToggleFavorite)
+                        .padding(end = 5.dp)
+                )
+                Text(
+                    symbol,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    "  📝",
+                    fontSize = 13.sp,
+                    modifier = Modifier.clickable(onClick = onEditNote)
+                )
+            }
             Text(
                 fmtCurrencyOrMasked(pnl, 2, prefix, privacyMode),
                 fontSize = 16.sp,
@@ -2129,6 +2232,15 @@ fun HoldingItemRow(
                     color = dayColor
                 )
             }
+        }
+        if (userNote.isNotBlank()) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                "📝 Note: $userNote",
+                fontSize = 11.sp,
+                color = Color(0xFFFAB219),
+                modifier = Modifier.clickable(onClick = onEditNote)
+            )
         }
         if (advice.isNotBlank()) {
             Spacer(modifier = Modifier.height(4.dp))

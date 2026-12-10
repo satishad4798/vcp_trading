@@ -66,6 +66,8 @@ fun TradePlanScreen(
     val isDark = LocalIsDarkTheme.current
 
     var selectedSort by remember { mutableStateOf("RANK") } // RANK, VCP, RS, STOP
+    var planSubTab by remember { mutableStateOf("PLAN") } // PLAN, FAV
+    var editingNoteFor by remember { mutableStateOf<Pair<String, String>?>(null) }
     var trackerFilter by remember { mutableStateOf("ALL") } // ALL, BUY_ZONE, WINNING, PENDING, STOPPED
     var loggingTrade by remember { mutableStateOf<JSONObject?>(null) }
     var viewingChartFor by remember { mutableStateOf<JSONObject?>(null) }
@@ -98,6 +100,10 @@ fun TradePlanScreen(
             s.optBoolean("is_actionable", false)
         }
     }
+    val allFavorites = statusJson?.optJSONArray("favorites") ?: JSONArray()
+    val favoritesList = remember(allFavorites) {
+        (0 until allFavorites.length()).map { allFavorites.getJSONObject(it) }
+    }
 
     val shadowTrackerObj = statusJson?.optJSONObject("shadow_tracker")
     val shadowSummary = shadowTrackerObj?.optJSONObject("summary")
@@ -124,7 +130,11 @@ fun TradePlanScreen(
         }
     }
 
-    val rawList = if (mode == "actionable") actionableSignals else signalsList
+    val rawList = when {
+        mode == "actionable" && planSubTab == "FAV" -> favoritesList
+        mode == "actionable" -> actionableSignals
+        else -> signalsList
+    }
 
     fun openOrRunDeepAi(sym: String, cardDeepAi: JSONObject?) {
         val cached = cardDeepAi?.takeIf { it.optString("detailed_report").isNotBlank() }
@@ -180,6 +190,41 @@ fun TradePlanScreen(
         }
     }
 
+    fun toggleFavoriteStock(signal: JSONObject) {
+        val sym = signal.optString("symbol", "").trim().uppercase()
+        if (sym.isBlank()) return
+        val src = if (mode == "actionable") (if (planSubTab == "FAV") "FAVOURITES" else "PLAN") else "WATCH"
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                val res = JSONObject(
+                    Python.getInstance().getModule("app_entry")
+                        .callAttr("toggle_favorite", dataDir.absolutePath, sym, src, signal.toString())
+                        .toString()
+                )
+                DriveSyncManager.pushIfEnabledAsync(context, "favorite_toggle")
+                val isFav = res.optBoolean("is_favorite", false)
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(context, if (isFav) "★ Added $sym to Favourites" else "Removed $sym from Favourites", Toast.LENGTH_SHORT).show()
+                    onRefresh()
+                }
+            }
+        }
+    }
+
+    fun saveNoteForStock(sym: String, noteText: String) {
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                Python.getInstance().getModule("app_entry")
+                    .callAttr("save_stock_note", dataDir.absolutePath, sym, noteText)
+                DriveSyncManager.pushIfEnabledAsync(context, "stock_note")
+                withContext(Dispatchers.Main) {
+                    editingNoteFor = null
+                    onRefresh()
+                }
+            }
+        }
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
@@ -187,6 +232,23 @@ fun TradePlanScreen(
     ) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (mode == "actionable") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = planSubTab == "PLAN",
+                            onClick = { planSubTab = "PLAN" },
+                            label = { Text("Actionable Plan (${actionableSignals.size})", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                        )
+                        FilterChip(
+                            selected = planSubTab == "FAV",
+                            onClick = { planSubTab = "FAV" },
+                            label = { Text("★ Favourites (${favoritesList.size})", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                        )
+                    }
+                }
                 // Compact Section Header + Date (scrolls with content)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -194,7 +256,11 @@ fun TradePlanScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (mode == "actionable") "Actionable Plan (${actionableSignals.size})" else "Watchlist (${signalsList.size})",
+                        text = when {
+                            mode == "actionable" && planSubTab == "FAV" -> "★ Favourites (${favoritesList.size})"
+                            mode == "actionable" -> "Actionable Plan (${actionableSignals.size})"
+                            else -> "Watchlist (${signalsList.size})"
+                        },
                         fontWeight = FontWeight.Bold,
                         fontSize = 14.sp,
                         color = MaterialTheme.colorScheme.onSurface
@@ -334,8 +400,11 @@ fun TradePlanScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        if (mode == "actionable") "No high-conviction actionable signals today. Check Watchlist or run Scan Now."
-                        else "No scanned stocks available. Run today's scan first.",
+                        when {
+                            mode == "actionable" && planSubTab == "FAV" -> "No favourite stocks yet. Tap ★ on any stock card in Plan, Watch, Portfolio, or Search to save it here."
+                            mode == "actionable" -> "No high-conviction actionable signals today. Check Watchlist or run Scan Now."
+                            else -> "No scanned stocks available. Run today's scan first."
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -432,10 +501,43 @@ fun TradePlanScreen(
                                     orderType = if (act == "WAIT-TRIGGER") "SL-M" else "LIMIT"
                                 )
                             },
-                            onRegisterTourTarget = if (isFirstCard) onRegisterTourTarget else { _, _ -> }
+                            onRegisterTourTarget = if (isFirstCard) onRegisterTourTarget else { _, _ -> },
+                            onToggleFavorite = { toggleFavoriteStock(signal) },
+                            onEditNote = { editingNoteFor = sym to signal.optString("user_note", "") }
                         )
                     }
         }
+    }
+
+    editingNoteFor?.let { (noteSym, existingNote) ->
+        var noteText by remember(noteSym) { mutableStateOf(existingNote) }
+        AlertDialog(
+            onDismissRequest = { editingNoteFor = null },
+            title = { Text("📝 Note for $noteSym", fontWeight = FontWeight.Bold) },
+            text = {
+                OutlinedTextField(
+                    value = noteText,
+                    onValueChange = { noteText = it },
+                    label = { Text("Your custom note (follows stock everywhere)") },
+                    minLines = 3,
+                    maxLines = 5,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(onClick = { saveNoteForStock(noteSym, noteText) }) { Text("Save") }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (existingNote.isNotBlank()) {
+                        TextButton(onClick = { saveNoteForStock(noteSym, "") }) {
+                            Text("Clear", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                    TextButton(onClick = { editingNoteFor = null }) { Text("Cancel") }
+                }
+            }
+        )
     }
 
     // Quick Dialog to Log Real Trade
@@ -858,11 +960,15 @@ fun RankedSignalCard(
     onDeepAiAnalyzeSingle: () -> Unit,
     onLogRealTrade: () -> Unit,
     onOpenKiteOrder: () -> Unit = {},
-    onRegisterTourTarget: (String, Rect) -> Unit = { _, _ -> }
+    onRegisterTourTarget: (String, Rect) -> Unit = { _, _ -> },
+    onToggleFavorite: () -> Unit = {},
+    onEditNote: () -> Unit = {}
 ) {
     var showCautions by remember { mutableStateOf(false) }
 
     val symbol = signal.optString("symbol", "")
+    val isFavorite = signal.optBoolean("is_favorite", false)
+    val userNote = signal.optString("user_note", "").trim()
     val action = signal.optString("action", "WATCH")
     val close = signal.optDouble("close", 0.0)
     val pivot = signal.optDouble("pivot", 0.0)
@@ -939,6 +1045,14 @@ fun RankedSignalCard(
                         }
                     }
 
+                    Text(
+                        text = if (isFavorite) "★" else "☆",
+                        fontSize = 16.sp,
+                        color = if (isFavorite) Color(0xFFFAB219) else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .clickable(onClick = onToggleFavorite)
+                            .padding(end = 4.dp)
+                    )
                     Text(
                         symbol,
                         fontSize = 14.5.sp,
@@ -1261,6 +1375,27 @@ fun RankedSignalCard(
             }
 
             Spacer(modifier = Modifier.height(6.dp))
+
+            // Custom User Note Strip (tappable to edit)
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 6.dp)
+                    .clickable(onClick = onEditNote),
+                shape = RoundedCornerShape(6.dp),
+                color = if (userNote.isNotBlank()) {
+                    Color(0xFFFAB219).copy(alpha = if (isDark) 0.14f else 0.12f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                }
+            ) {
+                Text(
+                    text = if (userNote.isNotBlank()) "📝 Note: $userNote" else "📝 Add personal note…",
+                    fontSize = 11.sp,
+                    color = if (userNote.isNotBlank()) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                )
+            }
 
             // 1% Risk Position Size Calculator Box
             Surface(

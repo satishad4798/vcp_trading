@@ -123,6 +123,27 @@ private fun findStockMatches(statusJson: JSONObject?, query: String): List<Searc
         }
     }
 
+    val favs = statusJson.optJSONArray("favorites")
+    if (favs != null) {
+        for (i in 0 until favs.length()) {
+            val o = favs.optJSONObject(i) ?: continue
+            val sym = o.optString("symbol").uppercase()
+            if (sym.contains(q)) {
+                val cp = o.optDouble("close", 0.0)
+                val unote = o.optString("user_note", "").trim()
+                matches.add(
+                    SearchMatch(
+                        symbol = sym,
+                        bucket = "★ FAVOURITE",
+                        badgeColor = Color(0xFFFAB219),
+                        summary = "₹${fmtIn(cp)}" + if (unote.isNotBlank()) " • 📝 $unote" else "",
+                        targetTab = 0
+                    )
+                )
+            }
+        }
+    }
+
     val adHoc = statusJson.optJSONArray("ad_hoc_checks")
     if (adHoc != null) {
         for (i in 0 until adHoc.length()) {

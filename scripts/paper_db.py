@@ -176,6 +176,17 @@ CREATE TABLE IF NOT EXISTS symbol_meta (
     company_name TEXT,
     updated_at TEXT
 );
+CREATE TABLE IF NOT EXISTS favorites (
+    symbol TEXT PRIMARY KEY,
+    added_at TEXT,
+    source TEXT DEFAULT 'MANUAL',
+    snapshot_json TEXT
+);
+CREATE TABLE IF NOT EXISTS stock_notes (
+    symbol TEXT PRIMARY KEY,
+    note TEXT,
+    updated_at TEXT
+);
 """
 
 

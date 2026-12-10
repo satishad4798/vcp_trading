@@ -170,6 +170,37 @@ class RealTradesAndGttSpecTest(unittest.TestCase):
         self.assertAlmostEqual(h["ltp"], 796.0)
         self.assertNotEqual(h["advice_type"], "EXIT")
 
+    def test_favorites_and_stock_notes_sync_across_views_with_snapshot_fallback(self):
+        # 1. Favorite a stock that is NOT in signals, with a snapshot
+        snap = json.dumps({"symbol": "CUSTOMSTK", "action": "WATCH", "close": 500.0, "pivot": 510.0, "stop": 470.0, "vcp_score": 4, "rs": 84.0})
+        fav_res = json.loads(app_entry.toggle_favorite(str(self.data_dir), "CUSTOMSTK", "WATCH", snap))
+        self.assertTrue(fav_res["success"])
+        self.assertTrue(fav_res["is_favorite"])
+
+        # 2. Save a custom note on the same symbol and also add a Real trade
+        note_res = json.loads(app_entry.save_stock_note(str(self.data_dir), "CUSTOMSTK", "Wait for Q3 breakout above 510"))
+        self.assertTrue(note_res["success"])
+        app_entry.add_real_trade(str(self.data_dir), "CUSTOMSTK", "2026-12-09", 500.0, 10, 470.0)
+
+        s = json.loads(app_entry.get_status(str(self.data_dir)))
+        favs = s["favorites"]
+        self.assertEqual(len(favs), 1)
+        self.assertEqual(favs[0]["symbol"], "CUSTOMSTK")
+        self.assertTrue(favs[0]["is_favorite"])
+        self.assertEqual(favs[0]["user_note"], "Wait for Q3 breakout above 510")
+        # Real holding also carries the same star & note
+        rh = s["real_holdings"][0]
+        self.assertTrue(rh["is_favorite"])
+        self.assertEqual(rh["user_note"], "Wait for Q3 breakout above 510")
+
+        # 3. Unfavorite & clear note
+        app_entry.toggle_favorite(str(self.data_dir), "CUSTOMSTK", "WATCH", "")
+        app_entry.save_stock_note(str(self.data_dir), "CUSTOMSTK", "")
+        s2 = json.loads(app_entry.get_status(str(self.data_dir)))
+        self.assertEqual(len(s2["favorites"]), 0)
+        self.assertFalse(s2["real_holdings"][0]["is_favorite"])
+        self.assertEqual(s2["real_holdings"][0]["user_note"], "")
+
 
 class NewsMonitorSpecTest(unittest.TestCase):
     def test_norm_title_hash_deduplicates_across_publishers(self):

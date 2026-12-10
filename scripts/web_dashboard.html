@@ -351,6 +351,7 @@
     let DATA = null;
     let STATE = {
       page: 'actionable',  // actionable | real | shadow | watchlist | orders
+      planSubTab: 'PLAN',  // PLAN | FAV
       tpSort: 'RANK',      // RANK | VCP | RS | STOP
       pfTab: 'shadow',     // shadow | stats
       pfFilter: 'OPEN',    // OPEN | BUY_ZONE | WINNING | CLOSED | ALL
@@ -1043,7 +1044,10 @@
       const swaps = DATA.swap_suggestions || [];
       const aiBrief = DATA.ai_brief || null;
       const actionable = signals.filter(s => Boolean(s.is_actionable));
-      let list = mode === 'actionable' ? [...actionable] : [...signals];
+      const favorites = DATA.favorites || [];
+      let list = (mode === 'actionable' && STATE.planSubTab === 'FAV')
+        ? [...favorites]
+        : (mode === 'actionable' ? [...actionable] : [...signals]);
       const gradeOrder = { 'A+': 6, 'A': 5, 'B': 4, 'C': 3, 'PASS': 1 };
       if (STATE.tpSort === 'AI') {
         list.sort((a, b) =>
@@ -1116,6 +1120,7 @@
             <div class="card-head">
               <div class="sym-wrap">
                 ${showRank ? `<span class="rank-tag ${s.is_top_pick ? 'top' : ''}">${s.is_top_pick ? '🔥 #' : '#'}${showRank}</span>` : ''}
+                ${s.is_favorite ? `<span style="color:var(--amber);font-size:14px;">★</span>` : ''}
                 <span class="sym">${esc(s.symbol)}</span>
                 <span class="pill ${actPill}">${esc(act)}</span>
                 ${freshPill}
@@ -1136,6 +1141,7 @@
             ${s.chart_path ? `<img src="${esc(s.chart_path)}" class="dossier-img" onclick="openChartModal('${esc(s.symbol)}','${esc(s.chart_path)}',${s.pivot || 0},${s.stop || 0},${s.close || 0},'dossier')" />` : ''}
             ${why ? `<ul class="bullets">${why}</ul>` : ''}
             ${cau ? `<details><summary>Cautions &amp; exit plan</summary><ul class="bullets" style="margin-top:6px;">${cau}</ul></details>` : ''}
+            ${s.user_note ? `<div style="font-size:12px;padding:5px 8px;border-radius:6px;background:rgba(250,178,25,0.14);color:var(--amber);">📝 <b>Note:</b> ${esc(s.user_note)}</div>` : ''}
             <div class="muted" style="border-top:1px solid var(--border);padding-top:6px;">
               1% Risk (₹${capLakhs}L Cap): Buy ${s.suggested_qty || 0} sh @ ₹${fmtNum(s.close, 1)} (Alloc ₹${fmtInt(s.suggested_alloc)})
             </div>
@@ -1146,7 +1152,10 @@
       return `
         <div class="subtabs">
           <div class="chip-row">
-            <span style="font-weight:700;font-size:15px;">${mode === 'actionable' ? `Actionable Plan (${actionable.length})` : `Watchlist (${signals.length})`}</span>
+            ${mode === 'actionable' ? `
+              <div class="chip ${STATE.planSubTab === 'PLAN' ? 'active' : ''}" onclick="STATE.planSubTab='PLAN';render()">Actionable Plan (${actionable.length})</div>
+              <div class="chip ${STATE.planSubTab === 'FAV' ? 'active' : ''}" onclick="STATE.planSubTab='FAV';render()">★ Favourites (${favorites.length})</div>
+            ` : `<span style="font-weight:700;font-size:15px;">Watchlist (${signals.length})</span>`}
             <button onclick="openSingleStockModal()">🔍 Check Stock</button>
           </div>
           <div class="chip-row">
@@ -1353,6 +1362,7 @@
               </div>
               <div class="row-line">
                 <div style="display:flex;align-items:center;gap:8px;">
+                  ${h.is_favorite ? `<span style="color:var(--amber);font-size:14px;">★</span>` : ''}
                   <span class="sym">${esc(h.symbol)}</span>
                   <button onclick="openChartModal('${esc(h.symbol)}','',${h.avg},${h.stop || 0},${h.ltp},'tv')">📊</button>
                   <button onclick="openTvExternal('${esc(h.symbol)}')">TV ↗</button>
@@ -1360,6 +1370,7 @@
                 <span style="font-weight:700;" class="${cls(h.pnl)}">${maskAmt(h.pnl, sign(h.pnl))}</span>
               </div>
               <div class="row-line muted"><span>Invested ${maskAmt(h.invested)} • SL ₹${fmtNum(h.stop, 1)}</span><span>LTP ₹${fmtNum(h.ltp)} <span class="${cls(h.day_pnl_pct || 0)}" style="font-weight:600;">(${sign(h.day_pnl_pct || 0)}${fmtNum(h.day_pnl_pct || 0)}%)</span></span></div>
+              ${h.user_note ? `<div style="font-size:11.5px;color:var(--amber);margin-top:4px;">📝 Note: ${esc(h.user_note)}</div>` : ''}
               ${h.advice ? `<div style="font-size:12px;font-weight:600;color:${h.advice_type === 'EXIT' ? 'var(--red)' : 'var(--amber)'};margin-top:4px;">${esc(h.advice)}</div>` : ''}
               ${h.ai_review ? (() => {
                 const ar = h.ai_review;
