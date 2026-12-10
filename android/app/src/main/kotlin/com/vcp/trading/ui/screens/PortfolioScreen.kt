@@ -162,9 +162,7 @@ fun PortfolioScreen(
     val redColor = if (isDark) Color(0xFFEB5757) else Color(0xFFC62828)
 
     fun openTradingView(sym: String) {
-        val tvSym = sym.replace("&", "_").replace("-", "_")
-        val url = "https://in.tradingview.com/chart/?symbol=NSE:${Uri.encode(tvSym)}"
-        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        com.vcp.trading.ui.openTradingViewExternal(context, sym)
     }
 
     fun addNewRealTrade(sym: String, date: String, price: Double, qty: Int, stop: Double, targetPct: Double?) {
@@ -474,7 +472,10 @@ fun PortfolioScreen(
                             }
                         }
                     } else {
-                        items(displayedShadowList) { item ->
+                        items(
+                            items = displayedShadowList,
+                            key = { "shadow_${it.optString("symbol")}_${it.optString("signal_date")}" }
+                        ) { item ->
                             val sym = item.optString("symbol")
                             ShadowHoldingItemRow(
                                 item = item,
@@ -966,7 +967,10 @@ fun PortfolioScreen(
                             }
                         }
 
-                        items(filteredRealItems) { item ->
+                        items(
+                            items = filteredRealItems,
+                            key = { "real_${it.optString("symbol")}" }
+                        ) { item ->
                             HoldingItemRow(
                                 item = item,
                                 isDark = isDark,

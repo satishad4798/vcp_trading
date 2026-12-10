@@ -1,5 +1,11 @@
 package com.vcp.trading.ui
 
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.webkit.CookieManager
+import android.webkit.WebView
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -111,5 +117,41 @@ fun highlightAiText(
         applyColorRegex(AI_GREEN_REGEX, greenColor)
         applyColorRegex(AI_AMBER_REGEX, amberColor)
         applyColorRegex(AI_RED_REGEX, redColor)
+    }
+}
+
+fun normalizeTradingViewSymbol(symbol: String): String =
+    symbol.trim().uppercase().replace("&", "_").replace("-", "_")
+
+fun tradingViewChartUrl(symbol: String): String {
+    val tvSym = normalizeTradingViewSymbol(symbol)
+    return "https://in.tradingview.com/chart/?symbol=NSE%3A${Uri.encode(tvSym)}"
+}
+
+fun openTradingViewExternal(context: Context, symbol: String) {
+    val tvSym = normalizeTradingViewSymbol(symbol)
+    if (tvSym.isBlank()) return
+    val intent = Intent(
+        Intent.ACTION_VIEW,
+        Uri.parse(tradingViewChartUrl(tvSym))
+    ).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+    }
+    context.startActivity(intent)
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+fun configureTradingViewWebView(web: WebView) {
+    web.settings.javaScriptEnabled = true
+    web.settings.domStorageEnabled = true
+    web.settings.loadWithOverviewMode = true
+    web.settings.useWideViewPort = true
+    web.settings.javaScriptCanOpenWindowsAutomatically = false
+    web.settings.setSupportMultipleWindows(false)
+    web.settings.userAgentString =
+        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+    runCatching {
+        CookieManager.getInstance().setAcceptCookie(true)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
     }
 }

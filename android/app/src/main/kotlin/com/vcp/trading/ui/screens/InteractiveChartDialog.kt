@@ -54,11 +54,11 @@ fun InteractiveChartDialog(
     val isDark = LocalIsDarkTheme.current
 
     // 0: VCP Contractions (6M Contractions + Volume Spikes), 4: TradingView Live, 1: Live 1D (5m), 2: Live 5D (15m), 3: Static Dossier PNG
-    var selectedChartMode by remember { mutableIntStateOf(0) }
-    var chartJson by remember { mutableStateOf<String?>(null) }
-    var isLoading by remember { mutableStateOf(true) }
-    var loadError by remember { mutableStateOf<String?>(null) }
-    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var selectedChartMode by remember(symbol) { mutableIntStateOf(0) }
+    var chartJson by remember(symbol) { mutableStateOf<String?>(null) }
+    var isLoading by remember(symbol) { mutableStateOf(true) }
+    var loadError by remember(symbol) { mutableStateOf<String?>(null) }
+    var webViewRef by remember(symbol) { mutableStateOf<WebView?>(null) }
 
     val hasDossier = remember(chartPath) {
         chartPath.isNotBlank() && File(chartPath).exists()
@@ -151,9 +151,7 @@ fun InteractiveChartDialog(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         OutlinedButton(
                             onClick = {
-                                val tvSym = symbol.replace("&", "_").replace("-", "_")
-                                val url = "https://in.tradingview.com/chart/?symbol=NSE:${Uri.encode(tvSym)}"
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                com.vcp.trading.ui.openTradingViewExternal(context, symbol)
                             },
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                         ) {
@@ -216,7 +214,7 @@ fun InteractiveChartDialog(
                         .background(if (isDark) Color(0xFF0F1215) else Color(0xFFFFFFFF))
                 ) {
                     if (selectedChartMode == 4) {
-                        val tvUrl = "https://s.tradingview.com/widgetembed/?symbol=NSE%3A$symbol&interval=D&hidesidetoolbar=0&symboledit=1&saveimage=0&theme=${if (isDark) "dark" else "light"}&style=1&timezone=Asia%2FKolkata"
+                        val tvUrl = com.vcp.trading.ui.tradingViewChartUrl(symbol)
                         AndroidView(
                             factory = { ctx ->
                                 WebView(ctx).apply {
@@ -224,12 +222,16 @@ fun InteractiveChartDialog(
                                         ViewGroup.LayoutParams.MATCH_PARENT,
                                         ViewGroup.LayoutParams.MATCH_PARENT
                                     )
-                                    settings.javaScriptEnabled = true
-                                    settings.domStorageEnabled = true
-                                    settings.loadWithOverviewMode = true
-                                    settings.useWideViewPort = true
+                                    com.vcp.trading.ui.configureTradingViewWebView(this)
                                     webViewClient = WebViewClient()
+                                    tag = tvUrl
                                     loadUrl(tvUrl)
+                                }
+                            },
+                            update = { web ->
+                                if (web.tag != tvUrl) {
+                                    web.tag = tvUrl
+                                    web.loadUrl(tvUrl)
                                 }
                             },
                             modifier = Modifier.fillMaxSize()
@@ -262,6 +264,7 @@ fun InteractiveChartDialog(
                                     )
                                     settings.javaScriptEnabled = true
                                     settings.domStorageEnabled = true
+                                    isNestedScrollingEnabled = false
                                     webViewClient = object : WebViewClient() {
                                         override fun onPageFinished(view: WebView?, url: String?) {
                                             chartJson?.let { raw ->
@@ -271,6 +274,12 @@ fun InteractiveChartDialog(
                                     }
                                     loadDataWithBaseURL(null, buildVcpCanvasHtml(isDark), "text/html", "UTF-8", null)
                                     webViewRef = this
+                                }
+                            },
+                            update = { web ->
+                                webViewRef = web
+                                chartJson?.let { raw ->
+                                    web.evaluateJavascript("if (window.renderVcpChart) window.renderVcpChart($raw);", null)
                                 }
                             },
                             modifier = Modifier.fillMaxSize()
@@ -317,16 +326,28 @@ fun buildVcpCanvasHtml(isDark: Boolean): String {
 <script>
 let LAST_DATA = null;
 let HOVER_IDX = -1;
+let RETRY_COUNT = 0;
 
 function fmt(n) { return Number(n || 0).toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2}); }
 
 function draw(data, hoverIdx) {
   LAST_DATA = data;
+  if (!data || !data.candles || !data.candles.length) {
+    document.getElementById('hud-left').innerText = 'No candle data available for this range';
+    return;
+  }
   const canvas = document.getElementById('c');
   const wrap = document.getElementById('wrap');
   const dpr = window.devicePixelRatio || 1;
   const W = wrap.clientWidth, H = wrap.clientHeight;
-  if (!W || !H || !data || !data.candles || !data.candles.length) return;
+  if (!W || !H) {
+    if (RETRY_COUNT < 15) {
+      RETRY_COUNT++;
+      requestAnimationFrame(() => draw(LAST_DATA, HOVER_IDX));
+    }
+    return;
+  }
+  RETRY_COUNT = 0;
   canvas.width = W * dpr;
   canvas.height = H * dpr;
   const ctx = canvas.getContext('2d');
@@ -453,7 +474,11 @@ function draw(data, hoverIdx) {
     'Vol <b>' + (cur.vol_ratio ? cur.vol_ratio.toFixed(1) + 'x' : '-') + spikeTag + '</b>';
 }
 
-window.renderVcpChart = function(data) { HOVER_IDX = -1; draw(data, -1); };
+window.renderVcpChart = function(data) { RETRY_COUNT = 0; HOVER_IDX = -1; draw(data, -1); };
+const wrapEl = document.getElementById('wrap');
+if (typeof ResizeObserver !== 'undefined' && wrapEl) {
+  new ResizeObserver(() => { if (LAST_DATA) draw(LAST_DATA, HOVER_IDX); }).observe(wrapEl);
+}
 
 const canvasEl = document.getElementById('c');
 function handlePointer(clientX) {

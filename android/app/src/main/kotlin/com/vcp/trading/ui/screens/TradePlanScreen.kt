@@ -510,7 +510,10 @@ fun TradePlanScreen(
                             }
                         }
                     }
-                    items(displayList) { signal ->
+                    items(
+                        items = displayList,
+                        key = { "${mode}_${planSubTab}_${it.optString("symbol")}" }
+                    ) { signal ->
                         val sym = signal.optString("symbol")
                         val isFirstCard = (mode == "actionable" && displayList.firstOrNull() === signal)
                         val cardDeepAi = signal.optJSONObject("deep_ai") ?: deepAiReviewsMap?.optJSONObject(sym)
@@ -522,8 +525,7 @@ fun TradePlanScreen(
                             isRunningDeepAi = (isRunningDeepAiFor == sym),
                             onOpenLiveChart = { viewingChartFor = signal },
                             onOpenTradingView = { s ->
-                                val url = "https://in.tradingview.com/chart/?symbol=NSE:$s"
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                com.vcp.trading.ui.openTradingViewExternal(context, s)
                             },
                             onDeepAiAnalyzeSingle = {
                                 openOrRunDeepAi(sym, cardDeepAi)
@@ -1051,9 +1053,14 @@ fun RankedSignalCard(
     onEditNote: () -> Unit = {},
     onOpenHub: () -> Unit = {}
 ) {
-    var showCautions by remember { mutableStateOf(false) }
-
     val symbol = signal.optString("symbol", "")
+    var showCautions by remember(symbol) { mutableStateOf(false) }
+    val curSymbol by rememberUpdatedState(symbol)
+    val curOnOpenLiveChart by rememberUpdatedState(onOpenLiveChart)
+    val curOnOpenTradingView by rememberUpdatedState(onOpenTradingView)
+    val curOnDeepAi by rememberUpdatedState(onDeepAiAnalyzeSingle)
+    val curOnToggleFavorite by rememberUpdatedState(onToggleFavorite)
+    val curOnOpenHub by rememberUpdatedState(onOpenHub)
     val isFavorite = signal.optBoolean("is_favorite", false)
     val userNote = signal.optString("user_note", "").trim()
     val action = signal.optString("action", "WATCH")
@@ -1099,7 +1106,7 @@ fun RankedSignalCard(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onOpenHub),
+            .clickable { curOnOpenHub() },
         shape = RoundedCornerShape(10.dp),
         colors = CardDefaults.cardColors(
             containerColor = if (isDark) Color(0xFF1B1E21) else Color(0xFFF8F9FA)
@@ -1139,7 +1146,7 @@ fun RankedSignalCard(
                         fontSize = 16.sp,
                         color = if (isFavorite) Color(0xFFFAB219) else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier
-                            .clickable(onClick = onToggleFavorite)
+                            .clickable { curOnToggleFavorite() }
                             .padding(end = 4.dp)
                     )
                     Text(
@@ -1176,7 +1183,7 @@ fun RankedSignalCard(
                     val hasDeep = deepAiReview != null && deepAiReview.optString("detailed_report").isNotBlank()
                     val deepGrade = deepAiReview?.optString("grade", "") ?: ""
                     Surface(
-                        onClick = { if (!isRunningDeepAi) onDeepAiAnalyzeSingle() },
+                        onClick = { if (!isRunningDeepAi) curOnDeepAi() },
                         modifier = Modifier.onGloballyPositioned { onRegisterTourTarget("card_ai_report", it.boundsInRoot()) },
                         shape = RoundedCornerShape(8.dp),
                         color = if (hasDeep) Color(0xFF00C087).copy(alpha = 0.16f) else Color(0xFFFAB219).copy(alpha = 0.16f),
@@ -1222,7 +1229,7 @@ fun RankedSignalCard(
                     }
 
                     Surface(
-                        onClick = onOpenLiveChart,
+                        onClick = { curOnOpenLiveChart() },
                         modifier = Modifier.onGloballyPositioned { onRegisterTourTarget("card_chart", it.boundsInRoot()) },
                         shape = RoundedCornerShape(8.dp),
                         color = Color.Transparent,
@@ -1240,7 +1247,7 @@ fun RankedSignalCard(
                     }
 
                     Surface(
-                        onClick = { onOpenTradingView(symbol) },
+                        onClick = { curOnOpenTradingView(curSymbol) },
                         modifier = Modifier.onGloballyPositioned { onRegisterTourTarget("card_live_chart", it.boundsInRoot()) },
                         shape = RoundedCornerShape(8.dp),
                         color = Color.Transparent,

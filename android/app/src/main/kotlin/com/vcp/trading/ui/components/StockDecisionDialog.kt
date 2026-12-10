@@ -7,6 +7,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -107,28 +108,48 @@ fun StockDecisionDialog(
     }
 
     var selectedTab by remember(symbol) { mutableIntStateOf(0) }
-    var chartSubMode by remember(symbol) { mutableIntStateOf(0) } // 0=VCP Contractions (6M), 1=TradingView, 2=Static Dossier PNG
+    var chartSubMode by remember(symbol) { mutableIntStateOf(0) } // 0=VCP 6M, 1=TradingView, 2=Dossier, 3=1D, 4=5D
     var vcpChartJson by remember(symbol) { mutableStateOf<String?>(null) }
+    var vcpChartError by remember(symbol) { mutableStateOf<String?>(null) }
     var vcpChartLoading by remember(symbol) { mutableStateOf(true) }
     var vcpWebRef by remember(symbol) { mutableStateOf<WebView?>(null) }
     var freshNewsList by remember(symbol) { mutableStateOf<List<JSONObject>?>(null) }
     var isFetchingNews by remember(symbol) { mutableStateOf(false) }
     var readingArticle by remember { mutableStateOf<Pair<String, String>?>(null) }
 
-    LaunchedEffect(symbol) {
+    LaunchedEffect(symbol, chartSubMode) {
+        if (chartSubMode != 0 && chartSubMode != 3 && chartSubMode != 4) return@LaunchedEffect
+        val rangeKey = when (chartSubMode) {
+            3 -> "1d"
+            4 -> "5d"
+            else -> "6mo"
+        }
         vcpChartLoading = true
+        vcpChartError = null
         val raw = withContext(Dispatchers.IO) {
             runCatching {
                 Python.getInstance().getModule("app_entry")
-                    .callAttr("get_stock_chart_data", dataDir.absolutePath, symbol, "6mo")
+                    .callAttr("get_stock_chart_data", dataDir.absolutePath, symbol, rangeKey)
                     .toString()
             }.getOrNull()
         }
-        if (raw != null && runCatching { JSONObject(raw).optBoolean("success", false) }.getOrDefault(false)) {
+        val parsed = raw?.let { runCatching { JSONObject(it) }.getOrNull() }
+        if (parsed != null && parsed.optBoolean("success", false)) {
             vcpChartJson = raw
             vcpWebRef?.evaluateJavascript("if (window.renderVcpChart) window.renderVcpChart($raw);", null)
+        } else {
+            vcpChartJson = null
+            vcpChartError = parsed?.optString("error", "Unable to load chart data") ?: "Unable to load chart data"
         }
         vcpChartLoading = false
+    }
+
+    LaunchedEffect(vcpChartJson, vcpWebRef, chartSubMode) {
+        if (chartSubMode == 0 || chartSubMode == 3 || chartSubMode == 4) {
+            vcpChartJson?.let { raw ->
+                vcpWebRef?.evaluateJavascript("if (window.renderVcpChart) window.renderVcpChart($raw);", null)
+            }
+        }
     }
 
     val cachedKeyNews = remember(symbol, statusJson) {
@@ -313,16 +334,31 @@ fun StockDecisionDialog(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
                                         FilterChip(
                                             selected = chartSubMode == 0,
                                             onClick = { chartSubMode = 0 },
-                                            label = { Text("📐 VCP Contractions", fontSize = 11.sp) }
+                                            label = { Text("📐 VCP", fontSize = 11.sp) }
+                                        )
+                                        FilterChip(
+                                            selected = chartSubMode == 3,
+                                            onClick = { chartSubMode = 3 },
+                                            label = { Text("⚡ 1D", fontSize = 11.sp) }
+                                        )
+                                        FilterChip(
+                                            selected = chartSubMode == 4,
+                                            onClick = { chartSubMode = 4 },
+                                            label = { Text("5D", fontSize = 11.sp) }
                                         )
                                         FilterChip(
                                             selected = chartSubMode == 1,
                                             onClick = { chartSubMode = 1 },
-                                            label = { Text("📈 TradingView", fontSize = 11.sp) }
+                                            label = { Text("📈 TV", fontSize = 11.sp) }
                                         )
                                         if (hasPng) {
                                             FilterChip(
@@ -341,7 +377,7 @@ fun StockDecisionDialog(
                                     }
                                 }
 
-                                if (chartSubMode == 0) {
+                                if (chartSubMode == 0 || chartSubMode == 3 || chartSubMode == 4) {
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -354,6 +390,7 @@ fun StockDecisionDialog(
                                                 WebView(ctx).apply {
                                                     settings.javaScriptEnabled = true
                                                     settings.domStorageEnabled = true
+                                                    isNestedScrollingEnabled = false
                                                     webViewClient = object : WebViewClient() {
                                                         override fun onPageFinished(view: WebView?, url: String?) {
                                                             vcpChartJson?.let { raw ->
@@ -365,10 +402,23 @@ fun StockDecisionDialog(
                                                     vcpWebRef = this
                                                 }
                                             },
+                                            update = { web ->
+                                                vcpWebRef = web
+                                                vcpChartJson?.let { raw ->
+                                                    web.evaluateJavascript("if (window.renderVcpChart) window.renderVcpChart($raw);", null)
+                                                }
+                                            },
                                             modifier = Modifier.fillMaxSize()
                                         )
                                         if (vcpChartLoading) {
                                             CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+                                        } else if (vcpChartError != null) {
+                                            Text(
+                                                text = vcpChartError ?: "Chart unavailable",
+                                                color = MaterialTheme.colorScheme.error,
+                                                fontSize = 12.sp,
+                                                modifier = Modifier.align(Alignment.Center).padding(16.dp)
+                                            )
                                         }
                                     }
                                 } else if (chartSubMode == 2 && hasPng) {
@@ -386,7 +436,7 @@ fun StockDecisionDialog(
                                         )
                                     }
                                 } else {
-                                    val tvUrl = "https://s.tradingview.com/widgetembed/?symbol=NSE%3A$symbol&interval=D&hidesidetoolbar=1&symboledit=0&saveimage=0&theme=${if (isDark) "dark" else "light"}&style=1&timezone=Asia%2FKolkata"
+                                    val tvUrl = com.vcp.trading.ui.tradingViewChartUrl(symbol)
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -396,14 +446,30 @@ fun StockDecisionDialog(
                                         AndroidView(
                                             factory = { ctx ->
                                                 WebView(ctx).apply {
-                                                    settings.javaScriptEnabled = true
-                                                    settings.domStorageEnabled = true
+                                                    com.vcp.trading.ui.configureTradingViewWebView(this)
                                                     webViewClient = WebViewClient()
+                                                    tag = tvUrl
                                                     loadUrl(tvUrl)
+                                                }
+                                            },
+                                            update = { web ->
+                                                if (web.tag != tvUrl) {
+                                                    web.tag = tvUrl
+                                                    web.loadUrl(tvUrl)
                                                 }
                                             },
                                             modifier = Modifier.fillMaxSize()
                                         )
+                                        FilledTonalButton(
+                                            onClick = { com.vcp.trading.ui.openTradingViewExternal(context, symbol) },
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(6.dp)
+                                                .height(26.dp)
+                                        ) {
+                                            Text("Open App ↗", fontSize = 10.sp)
+                                        }
                                     }
                                 }
                             }

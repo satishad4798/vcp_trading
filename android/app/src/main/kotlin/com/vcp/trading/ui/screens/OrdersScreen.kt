@@ -66,8 +66,7 @@ fun OrdersScreen(
     }
 
     fun openTradingView(sym: String) {
-        val url = "https://in.tradingview.com/chart/?symbol=NSE:$sym"
-        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        com.vcp.trading.ui.openTradingViewExternal(context, sym)
     }
 
     Scaffold(
@@ -175,7 +174,10 @@ fun OrdersScreen(
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        items((0 until openOrders.length()).map { openOrders.getJSONObject(it) }) { order ->
+                        items(
+                            items = (0 until openOrders.length()).map { openOrders.getJSONObject(it) },
+                            key = { "oo_${it.optString("order_id", it.optString("symbol"))}" }
+                        ) { order ->
                             val sym = order.optString("symbol")
                             OpenOrderItemCard(
                                 order = order,
@@ -237,7 +239,10 @@ fun OrdersScreen(
                                 }
                             }
                         }
-                        items(realClosedTrades) { tr ->
+                        items(
+                            items = realClosedTrades,
+                            key = { "rc_${it.optInt("id", it.hashCode())}_${it.optString("symbol")}" }
+                        ) { tr ->
                             val pnl = tr.optDouble("realized_pnl", 0.0)
                             val pnlColor = if (pnl >= 0) greenColor else redColor
                             val rMult = if (tr.isNull("r_multiple")) null else tr.optDouble("r_multiple")
@@ -350,7 +355,10 @@ fun OrdersScreen(
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        items(filteredShadowList) { item ->
+                        items(
+                            items = filteredShadowList,
+                            key = { "sh_${it.optString("symbol")}_${it.optString("signal_date")}" }
+                        ) { item ->
                             val sym = item.optString("symbol")
                             LifecycleHistoryCard(
                                 item = item,
