@@ -53,8 +53,8 @@ fun InteractiveChartDialog(
     val dataDir = remember { VcpApp.getDataDir(context) }
     val isDark = LocalIsDarkTheme.current
 
-    // 0: VCP Setup (6M Contractions + Volume Spikes, no MAs), 1: Live 1D (5m), 2: Live 5D (15m), 3: Static Dossier PNG
-    var selectedChartMode by remember { mutableIntStateOf(0) }
+    // 4: TradingView Live, 0: VCP Setup (6M Contractions + Volume Spikes), 1: Live 1D (5m), 2: Live 5D (15m), 3: Static Dossier PNG
+    var selectedChartMode by remember { mutableIntStateOf(4) }
     var chartJson by remember { mutableStateOf<String?>(null) }
     var isLoading by remember { mutableStateOf(true) }
     var loadError by remember { mutableStateOf<String?>(null) }
@@ -71,7 +71,10 @@ fun InteractiveChartDialog(
     }
 
     LaunchedEffect(symbol, selectedChartMode) {
-        if (selectedChartMode == 3) return@LaunchedEffect
+        if (selectedChartMode == 3 || selectedChartMode == 4) {
+            isLoading = false
+            return@LaunchedEffect
+        }
         isLoading = true
         loadError = null
         withContext(Dispatchers.IO) {
@@ -169,33 +172,38 @@ fun InteractiveChartDialog(
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
 
-                // Mode Selector Bar (In-App VCP Contractions/Volume vs Intraday Live)
+                // Mode Selector Bar (TradingView Live vs In-App VCP Contractions/Volume vs Intraday Live)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 14.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    FilterChip(
+                        selected = selectedChartMode == 4,
+                        onClick = { selectedChartMode = 4 },
+                        label = { Text("📈 TradingView", fontSize = 11.sp) }
+                    )
                     FilterChip(
                         selected = selectedChartMode == 0,
                         onClick = { selectedChartMode = 0 },
-                        label = { Text("📐 VCP Contractions", fontSize = 11.5.sp) }
+                        label = { Text("📐 VCP", fontSize = 11.sp) }
                     )
                     FilterChip(
                         selected = selectedChartMode == 1,
                         onClick = { selectedChartMode = 1 },
-                        label = { Text("⚡ 1D Live", fontSize = 11.5.sp) }
+                        label = { Text("⚡ 1D", fontSize = 11.sp) }
                     )
                     FilterChip(
                         selected = selectedChartMode == 2,
                         onClick = { selectedChartMode = 2 },
-                        label = { Text("5D (15m)", fontSize = 11.5.sp) }
+                        label = { Text("5D", fontSize = 11.sp) }
                     )
                     if (hasDossier) {
                         FilterChip(
                             selected = selectedChartMode == 3,
                             onClick = { selectedChartMode = 3 },
-                            label = { Text("Dossier", fontSize = 11.5.sp) }
+                            label = { Text("Dossier", fontSize = 11.sp) }
                         )
                     }
                 }
@@ -207,7 +215,26 @@ fun InteractiveChartDialog(
                         .weight(1f)
                         .background(if (isDark) Color(0xFF0F1215) else Color(0xFFFFFFFF))
                 ) {
-                    if (selectedChartMode == 3) {
+                    if (selectedChartMode == 4) {
+                        val tvUrl = "https://s.tradingview.com/widgetembed/?symbol=NSE%3A$symbol&interval=D&hidesidetoolbar=0&symboledit=1&saveimage=0&theme=${if (isDark) "dark" else "light"}&style=1&timezone=Asia%2FKolkata"
+                        AndroidView(
+                            factory = { ctx ->
+                                WebView(ctx).apply {
+                                    layoutParams = ViewGroup.LayoutParams(
+                                        ViewGroup.LayoutParams.MATCH_PARENT,
+                                        ViewGroup.LayoutParams.MATCH_PARENT
+                                    )
+                                    settings.javaScriptEnabled = true
+                                    settings.domStorageEnabled = true
+                                    settings.loadWithOverviewMode = true
+                                    settings.useWideViewPort = true
+                                    webViewClient = WebViewClient()
+                                    loadUrl(tvUrl)
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else if (selectedChartMode == 3) {
                         val chartFile = remember(chartPath) { File(chartPath) }
                         val bitmap = remember(chartFile) {
                             if (chartFile.exists()) BitmapFactory.decodeFile(chartFile.absolutePath) else null

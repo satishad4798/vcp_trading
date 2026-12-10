@@ -72,6 +72,9 @@ fun KiteOrderConfirmDialog(
 
     var isSubmitting by remember { mutableStateOf(false) }
     var statusError by remember { mutableStateOf<String?>(null) }
+    val mathA = remember { (2..9).random() }
+    val mathB = remember { (2..9).random() }
+    var mathInput by remember { mutableStateOf("") }
     var showPublisherWebView by remember { mutableStateOf(false) }
 
     val sessionOk = KiteConnectService.isSessionValidToday(context)
@@ -226,6 +229,14 @@ fun KiteOrderConfirmDialog(
                         )
                     }
 
+                    OutlinedTextField(
+                        value = mathInput,
+                        onValueChange = { mathInput = it; statusError = null },
+                        label = { Text("Safety Check: What is $mathA + $mathB ?") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
                     if (statusError != null) {
                         Surface(
                             color = Color(0xFFEB5757).copy(alpha = 0.14f),
@@ -250,6 +261,10 @@ fun KiteOrderConfirmDialog(
                     Button(
                         enabled = !isSubmitting,
                         onClick = {
+                            if (mathInput.trim().toIntOrNull() != mathA + mathB) {
+                                statusError = "Solve $mathA + $mathB = ? to confirm real Kite action."
+                                return@Button
+                            }
                             val qty = qtyText.toIntOrNull()?.coerceAtLeast(1) ?: 1
                             val price = priceText.toDoubleOrNull() ?: prefill.price
                             val stop = stopText.toDoubleOrNull() ?: prefill.stopPrice

@@ -41,6 +41,12 @@ fun OrdersScreen(
     val isDark = LocalIsDarkTheme.current
 
     val openOrders = statusJson?.optJSONArray("open_orders") ?: JSONArray()
+    val execTradesArr = statusJson?.optJSONArray("executed_trades") ?: JSONArray()
+    val realClosedTrades = remember(execTradesArr) {
+        (0 until execTradesArr.length())
+            .map { execTradesArr.getJSONObject(it) }
+            .filter { it.optString("account", "MOCK") == "REAL" }
+    }
     val shadowTrackerObj = statusJson?.optJSONObject("shadow_tracker")
     val shadowItemsArr = shadowTrackerObj?.optJSONArray("items") ?: JSONArray()
     val shadowList = remember(shadowItemsArr) {
@@ -78,9 +84,9 @@ fun OrdersScreen(
                         onClick = { selectedTab = 0 },
                         text = {
                             Text(
-                                "Open Orders (${openOrders.length()})",
+                                "Open (${openOrders.length()})",
                                 fontWeight = FontWeight.SemiBold,
-                                fontSize = 13.sp,
+                                fontSize = 12.5.sp,
                                 maxLines = 1,
                                 softWrap = false
                             )
@@ -91,9 +97,22 @@ fun OrdersScreen(
                         onClick = { selectedTab = 1 },
                         text = {
                             Text(
-                                "Strategy History (${shadowList.size})",
+                                "Real (${realClosedTrades.size})",
                                 fontWeight = FontWeight.SemiBold,
-                                fontSize = 13.sp,
+                                fontSize = 12.5.sp,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    )
+                    Tab(
+                        selected = selectedTab == 2,
+                        onClick = { selectedTab = 2 },
+                        text = {
+                            Text(
+                                "Shadow (${shadowList.size})",
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.5.sp,
                                 maxLines = 1,
                                 softWrap = false
                             )
@@ -164,6 +183,93 @@ fun OrdersScreen(
                                 onOpenLiveChart = { viewingChartFor = order },
                                 onOpenTradingView = { openTradingView(sym) }
                             )
+                        }
+                    }
+                }
+            } else if (selectedTab == 1) {
+                if (realClosedTrades.isEmpty()) {
+                    Box(
+                        modifier = Modifier.fillMaxSize().padding(24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            "No closed Real Trades yet.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else {
+                    val totRealPnl = realClosedTrades.sumOf { it.optDouble("realized_pnl", 0.0) }
+                    val realWins = realClosedTrades.count { it.optDouble("realized_pnl", 0.0) > 0 }
+                    val realWinRate = (realWins.toDouble() / realClosedTrades.size) * 100.0
+                    val rVals = realClosedTrades.mapNotNull { if (it.isNull("r_multiple")) null else it.optDouble("r_multiple") }
+                    val avgR = if (rVals.isNotEmpty()) rVals.average() else 0.0
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        item {
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column {
+                                        Text("Realized P&L", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(
+                                            "${if (totRealPnl >= 0) "+" else ""}₹${fmtIn(totRealPnl)}",
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (totRealPnl >= 0) greenColor else redColor
+                                        )
+                                    }
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Text("Win Rate", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text("${String.format("%.0f", realWinRate)}% ($realWins/${realClosedTrades.size})", fontWeight = FontWeight.Bold)
+                                    }
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text("Avg R", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text("${if (avgR >= 0) "+" else ""}${String.format("%.2f", avgR)}R", fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                        items(realClosedTrades) { tr ->
+                            val pnl = tr.optDouble("realized_pnl", 0.0)
+                            val pnlColor = if (pnl >= 0) greenColor else redColor
+                            val rMult = if (tr.isNull("r_multiple")) null else tr.optDouble("r_multiple")
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(tr.optString("symbol"), fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                        Text(
+                                            "${if (pnl >= 0) "+" else ""}₹${fmtIn(pnl)}${if (rMult != null) " (${if (rMult >= 0) "+" else ""}${String.format("%.2f", rMult)}R)" else ""}",
+                                            fontWeight = FontWeight.Bold,
+                                            color = pnlColor
+                                        )
+                                    }
+                                    Text(
+                                        "Entry ₹${fmtIn(tr.optDouble("entry_price"))} → Exit ₹${fmtIn(tr.optDouble("avg_exit_price"))} • ${tr.optInt("holding_days", 0)}d",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        "${tr.optString("exit_date")} • ${tr.optString("exit_reason")}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
                         }
                     }
                 }

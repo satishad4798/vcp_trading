@@ -1432,12 +1432,27 @@ fun PortfolioScreen(
         AlertDialog(
             onDismissRequest = { selectedHolding = null },
             title = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(sym, fontWeight = FontWeight.Bold)
-                    if (isReal) {
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Badge(containerColor = Color(0xFF00C087)) {
-                            Text("REAL BOOK", color = Color.White)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(sym, fontWeight = FontWeight.Bold)
+                        if (isReal) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Badge(containerColor = Color(0xFF00C087)) {
+                                Text("REAL BOOK", color = Color.White)
+                            }
+                        }
+                    }
+                    if (isReal && tid > 0) {
+                        TextButton(
+                            onClick = { closingTrade = h },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                            colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFEB5757))
+                        ) {
+                            Text("Close Full Trade", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -1489,24 +1504,6 @@ fun PortfolioScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             OutlinedButton(
-                                onClick = { editingRealTrade = h },
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text("Edit Stop/Target", fontSize = 11.5.sp)
-                            }
-                            OutlinedButton(
-                                onClick = { partialSellingTrade = h },
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text("Partial Sell", fontSize = 11.5.sp)
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            OutlinedButton(
                                 onClick = {
                                     kitePrefill = KiteOrderPrefill(
                                         symbol = sym,
@@ -1523,7 +1520,7 @@ fun PortfolioScreen(
                                 enabled = gtt?.optBoolean("trailing", false) != true,
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Text("🛡 Update GTT", fontSize = 11.5.sp)
+                                Text(if (gtt?.optBoolean("trailing", false) == true) "🛡 GTT (Trailing)" else "🛡 Update GTT", fontSize = 11.5.sp)
                             }
                             Button(
                                 onClick = {
@@ -1571,19 +1568,9 @@ fun PortfolioScreen(
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.End,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (isReal && tid > 0) {
-                            TextButton(
-                                onClick = { closingTrade = h },
-                                colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFEB5757))
-                            ) {
-                                Text("Close Full Trade")
-                            }
-                        } else {
-                            Spacer(modifier = Modifier.width(1.dp))
-                        }
                         TextButton(onClick = { selectedHolding = null }) {
                             Text("Dismiss")
                         }

@@ -512,6 +512,29 @@
           `<span>✓ <b>${actionMsg}</b> — Scan: ${esc(runDate)}${mobileExported ? ` • Mobile push: ${esc(mobileExported)}` : ''}</span>`,
           5000
         );
+      } else if (STATE.ordTab === 'real') {
+        const totPnl = realClosed.reduce((a, b) => a + (b.realized_pnl || 0), 0);
+        const wins = realClosed.filter(b => (b.realized_pnl || 0) > 0).length;
+        const winPct = realClosed.length ? (wins / realClosed.length) * 100 : 0;
+        const rList = realClosed.map(b => b.r_multiple).filter(r => r !== null && r !== undefined);
+        const avgR = rList.length ? rList.reduce((a, b) => a + b, 0) / rList.length : 0;
+        bodyHtml = realClosed.length ? `
+          <div class="summary-card" style="margin-bottom:14px;">
+            <div><div class="metric-label">Realized P&amp;L</div><div class="metric-val ${cls(totPnl)}">${sign(totPnl)}₹${fmtNum(totPnl)}</div></div>
+            <div><div class="metric-label">Win Rate</div><div class="metric-val">${fmtNum(winPct, 0)}% (${wins}/${realClosed.length})</div></div>
+            <div><div class="metric-label">Avg R</div><div class="metric-val ${cls(avgR)}">${sign(avgR)}${fmtNum(avgR)}R</div></div>
+          </div>
+          <div class="grid">
+            ${realClosed.map(t => `
+              <div class="card">
+                <div class="card-head">
+                  <span class="sym">${esc(t.symbol)}</span>
+                  <span style="font-weight:700;" class="${cls(t.realized_pnl)}">${sign(t.realized_pnl)}₹${fmtNum(t.realized_pnl)}${t.r_multiple != null ? ` (${sign(t.r_multiple)}${fmtNum(t.r_multiple)}R)` : ''}</span>
+                </div>
+                <div class="muted" style="font-size:12px;">Entry ₹${fmtNum(t.entry_price)} → Exit ₹${fmtNum(t.avg_exit_price)} • ${t.holding_days || 0}d</div>
+                <div class="muted" style="font-size:11px;margin-top:4px;">${esc(t.exit_date)} • ${esc(t.exit_reason)}</div>
+              </div>`).join('')}
+          </div>` : `<div class="empty">No closed Real Trades yet.</div>`;
       } else {
         showSyncBanner(null, '');
       }
@@ -623,7 +646,30 @@
           ctx.fillRect(x - cwBar / 2, vy, cwBar, vh);
           ctx.fillStyle = '#fab219';
           ctx.beginPath(); ctx.arc(x, Math.max(volTop, vy - 3), 2.3, 0, Math.PI * 2); ctx.fill();
-        } else {
+        } else if (STATE.ordTab === 'real') {
+        const totPnl = realClosed.reduce((a, b) => a + (b.realized_pnl || 0), 0);
+        const wins = realClosed.filter(b => (b.realized_pnl || 0) > 0).length;
+        const winPct = realClosed.length ? (wins / realClosed.length) * 100 : 0;
+        const rList = realClosed.map(b => b.r_multiple).filter(r => r !== null && r !== undefined);
+        const avgR = rList.length ? rList.reduce((a, b) => a + b, 0) / rList.length : 0;
+        bodyHtml = realClosed.length ? `
+          <div class="summary-card" style="margin-bottom:14px;">
+            <div><div class="metric-label">Realized P&amp;L</div><div class="metric-val ${cls(totPnl)}">${sign(totPnl)}₹${fmtNum(totPnl)}</div></div>
+            <div><div class="metric-label">Win Rate</div><div class="metric-val">${fmtNum(winPct, 0)}% (${wins}/${realClosed.length})</div></div>
+            <div><div class="metric-label">Avg R</div><div class="metric-val ${cls(avgR)}">${sign(avgR)}${fmtNum(avgR)}R</div></div>
+          </div>
+          <div class="grid">
+            ${realClosed.map(t => `
+              <div class="card">
+                <div class="card-head">
+                  <span class="sym">${esc(t.symbol)}</span>
+                  <span style="font-weight:700;" class="${cls(t.realized_pnl)}">${sign(t.realized_pnl)}₹${fmtNum(t.realized_pnl)}${t.r_multiple != null ? ` (${sign(t.r_multiple)}${fmtNum(t.r_multiple)}R)` : ''}</span>
+                </div>
+                <div class="muted" style="font-size:12px;">Entry ₹${fmtNum(t.entry_price)} → Exit ₹${fmtNum(t.avg_exit_price)} • ${t.holding_days || 0}d</div>
+                <div class="muted" style="font-size:11px;margin-top:4px;">${esc(t.exit_date)} • ${esc(t.exit_reason)}</div>
+              </div>`).join('')}
+          </div>` : `<div class="empty">No closed Real Trades yet.</div>`;
+      } else {
           ctx.fillStyle = up ? 'rgba(0,192,135,0.28)' : 'rgba(235,87,87,0.28)';
           ctx.fillRect(x - cwBar / 2, vy, cwBar, vh);
         }
@@ -688,6 +734,29 @@
 
       if (mode === 'dossier' && chartPath) {
         body.innerHTML = `<img src="${esc(chartPath)}" style="width:100%;max-height:70vh;object-fit:contain;background:#fff;border-radius:8px;" />`;
+      } else if (STATE.ordTab === 'real') {
+        const totPnl = realClosed.reduce((a, b) => a + (b.realized_pnl || 0), 0);
+        const wins = realClosed.filter(b => (b.realized_pnl || 0) > 0).length;
+        const winPct = realClosed.length ? (wins / realClosed.length) * 100 : 0;
+        const rList = realClosed.map(b => b.r_multiple).filter(r => r !== null && r !== undefined);
+        const avgR = rList.length ? rList.reduce((a, b) => a + b, 0) / rList.length : 0;
+        bodyHtml = realClosed.length ? `
+          <div class="summary-card" style="margin-bottom:14px;">
+            <div><div class="metric-label">Realized P&amp;L</div><div class="metric-val ${cls(totPnl)}">${sign(totPnl)}₹${fmtNum(totPnl)}</div></div>
+            <div><div class="metric-label">Win Rate</div><div class="metric-val">${fmtNum(winPct, 0)}% (${wins}/${realClosed.length})</div></div>
+            <div><div class="metric-label">Avg R</div><div class="metric-val ${cls(avgR)}">${sign(avgR)}${fmtNum(avgR)}R</div></div>
+          </div>
+          <div class="grid">
+            ${realClosed.map(t => `
+              <div class="card">
+                <div class="card-head">
+                  <span class="sym">${esc(t.symbol)}</span>
+                  <span style="font-weight:700;" class="${cls(t.realized_pnl)}">${sign(t.realized_pnl)}₹${fmtNum(t.realized_pnl)}${t.r_multiple != null ? ` (${sign(t.r_multiple)}${fmtNum(t.r_multiple)}R)` : ''}</span>
+                </div>
+                <div class="muted" style="font-size:12px;">Entry ₹${fmtNum(t.entry_price)} → Exit ₹${fmtNum(t.avg_exit_price)} • ${t.holding_days || 0}d</div>
+                <div class="muted" style="font-size:11px;margin-top:4px;">${esc(t.exit_date)} • ${esc(t.exit_reason)}</div>
+              </div>`).join('')}
+          </div>` : `<div class="empty">No closed Real Trades yet.</div>`;
       } else {
         body.innerHTML = `
           <div id="vcp-chart-hud" class="muted" style="margin-bottom:8px;">Loading chart...</div>
@@ -796,6 +865,29 @@
       if (unread > 0) {
         badge.textContent = String(unread);
         badge.style.display = 'inline-block';
+      } else if (STATE.ordTab === 'real') {
+        const totPnl = realClosed.reduce((a, b) => a + (b.realized_pnl || 0), 0);
+        const wins = realClosed.filter(b => (b.realized_pnl || 0) > 0).length;
+        const winPct = realClosed.length ? (wins / realClosed.length) * 100 : 0;
+        const rList = realClosed.map(b => b.r_multiple).filter(r => r !== null && r !== undefined);
+        const avgR = rList.length ? rList.reduce((a, b) => a + b, 0) / rList.length : 0;
+        bodyHtml = realClosed.length ? `
+          <div class="summary-card" style="margin-bottom:14px;">
+            <div><div class="metric-label">Realized P&amp;L</div><div class="metric-val ${cls(totPnl)}">${sign(totPnl)}₹${fmtNum(totPnl)}</div></div>
+            <div><div class="metric-label">Win Rate</div><div class="metric-val">${fmtNum(winPct, 0)}% (${wins}/${realClosed.length})</div></div>
+            <div><div class="metric-label">Avg R</div><div class="metric-val ${cls(avgR)}">${sign(avgR)}${fmtNum(avgR)}R</div></div>
+          </div>
+          <div class="grid">
+            ${realClosed.map(t => `
+              <div class="card">
+                <div class="card-head">
+                  <span class="sym">${esc(t.symbol)}</span>
+                  <span style="font-weight:700;" class="${cls(t.realized_pnl)}">${sign(t.realized_pnl)}₹${fmtNum(t.realized_pnl)}${t.r_multiple != null ? ` (${sign(t.r_multiple)}${fmtNum(t.r_multiple)}R)` : ''}</span>
+                </div>
+                <div class="muted" style="font-size:12px;">Entry ₹${fmtNum(t.entry_price)} → Exit ₹${fmtNum(t.avg_exit_price)} • ${t.holding_days || 0}d</div>
+                <div class="muted" style="font-size:11px;margin-top:4px;">${esc(t.exit_date)} • ${esc(t.exit_reason)}</div>
+              </div>`).join('')}
+          </div>` : `<div class="empty">No closed Real Trades yet.</div>`;
       } else {
         badge.style.display = 'none';
       }
@@ -1064,6 +1156,29 @@
             <button class="primary" onclick="copyDeepPrompt('${esc(cleanSym)}')">📋 Copy Deep AI Prompt for ${esc(cleanSym)}</button>
             <div id="deep-prompt-status" class="muted" style="margin-top:8px;"></div>
           </div>`;
+      } else if (STATE.ordTab === 'real') {
+        const totPnl = realClosed.reduce((a, b) => a + (b.realized_pnl || 0), 0);
+        const wins = realClosed.filter(b => (b.realized_pnl || 0) > 0).length;
+        const winPct = realClosed.length ? (wins / realClosed.length) * 100 : 0;
+        const rList = realClosed.map(b => b.r_multiple).filter(r => r !== null && r !== undefined);
+        const avgR = rList.length ? rList.reduce((a, b) => a + b, 0) / rList.length : 0;
+        bodyHtml = realClosed.length ? `
+          <div class="summary-card" style="margin-bottom:14px;">
+            <div><div class="metric-label">Realized P&amp;L</div><div class="metric-val ${cls(totPnl)}">${sign(totPnl)}₹${fmtNum(totPnl)}</div></div>
+            <div><div class="metric-label">Win Rate</div><div class="metric-val">${fmtNum(winPct, 0)}% (${wins}/${realClosed.length})</div></div>
+            <div><div class="metric-label">Avg R</div><div class="metric-val ${cls(avgR)}">${sign(avgR)}${fmtNum(avgR)}R</div></div>
+          </div>
+          <div class="grid">
+            ${realClosed.map(t => `
+              <div class="card">
+                <div class="card-head">
+                  <span class="sym">${esc(t.symbol)}</span>
+                  <span style="font-weight:700;" class="${cls(t.realized_pnl)}">${sign(t.realized_pnl)}₹${fmtNum(t.realized_pnl)}${t.r_multiple != null ? ` (${sign(t.r_multiple)}${fmtNum(t.r_multiple)}R)` : ''}</span>
+                </div>
+                <div class="muted" style="font-size:12px;">Entry ₹${fmtNum(t.entry_price)} → Exit ₹${fmtNum(t.avg_exit_price)} • ${t.holding_days || 0}d</div>
+                <div class="muted" style="font-size:11px;margin-top:4px;">${esc(t.exit_date)} • ${esc(t.exit_reason)}</div>
+              </div>`).join('')}
+          </div>` : `<div class="empty">No closed Real Trades yet.</div>`;
       } else {
         document.getElementById('modal-body').innerHTML = `
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px;">
@@ -1574,6 +1689,29 @@
               })() : ''}
             </div>`).join('') : `<div class="empty">${sortedReal.length ? 'No holdings match this filter.' : 'No open Real Trades synced from Mobile. Log trades directly in the Android app.'}</div>`}
         `;
+      } else if (STATE.ordTab === 'real') {
+        const totPnl = realClosed.reduce((a, b) => a + (b.realized_pnl || 0), 0);
+        const wins = realClosed.filter(b => (b.realized_pnl || 0) > 0).length;
+        const winPct = realClosed.length ? (wins / realClosed.length) * 100 : 0;
+        const rList = realClosed.map(b => b.r_multiple).filter(r => r !== null && r !== undefined);
+        const avgR = rList.length ? rList.reduce((a, b) => a + b, 0) / rList.length : 0;
+        bodyHtml = realClosed.length ? `
+          <div class="summary-card" style="margin-bottom:14px;">
+            <div><div class="metric-label">Realized P&amp;L</div><div class="metric-val ${cls(totPnl)}">${sign(totPnl)}₹${fmtNum(totPnl)}</div></div>
+            <div><div class="metric-label">Win Rate</div><div class="metric-val">${fmtNum(winPct, 0)}% (${wins}/${realClosed.length})</div></div>
+            <div><div class="metric-label">Avg R</div><div class="metric-val ${cls(avgR)}">${sign(avgR)}${fmtNum(avgR)}R</div></div>
+          </div>
+          <div class="grid">
+            ${realClosed.map(t => `
+              <div class="card">
+                <div class="card-head">
+                  <span class="sym">${esc(t.symbol)}</span>
+                  <span style="font-weight:700;" class="${cls(t.realized_pnl)}">${sign(t.realized_pnl)}₹${fmtNum(t.realized_pnl)}${t.r_multiple != null ? ` (${sign(t.r_multiple)}${fmtNum(t.r_multiple)}R)` : ''}</span>
+                </div>
+                <div class="muted" style="font-size:12px;">Entry ₹${fmtNum(t.entry_price)} → Exit ₹${fmtNum(t.avg_exit_price)} • ${t.holding_days || 0}d</div>
+                <div class="muted" style="font-size:11px;margin-top:4px;">${esc(t.exit_date)} • ${esc(t.exit_reason)}</div>
+              </div>`).join('')}
+          </div>` : `<div class="empty">No closed Real Trades yet.</div>`;
       } else {
         const analytics = DATA.strategy_analytics || {};
         const rStats = analytics.real || {};
@@ -1645,6 +1783,7 @@
 
     function renderOrders() {
       const openOrders = DATA.open_orders || [];
+      const realClosed = (DATA.executed_trades || []).filter(t => (t.account || 'MOCK') === 'REAL');
       const shadowItems = (DATA.shadow_tracker?.items) || [];
       const openCount = shadowItems.filter(x => x.status !== 'STOPPED_OUT').length;
       const buyZoneCount = shadowItems.filter(x => x.status === 'IN_BUY_ZONE').length;
@@ -1667,6 +1806,29 @@
               <div style="text-align:right;"><div class="metric-label">Expires</div><div class="v">${esc(o.expires)}</div></div>
             </div>
           </div>`).join('')}</div>` : `<div class="empty">No active Buy-Stop orders.</div>`;
+      } else if (STATE.ordTab === 'real') {
+        const totPnl = realClosed.reduce((a, b) => a + (b.realized_pnl || 0), 0);
+        const wins = realClosed.filter(b => (b.realized_pnl || 0) > 0).length;
+        const winPct = realClosed.length ? (wins / realClosed.length) * 100 : 0;
+        const rList = realClosed.map(b => b.r_multiple).filter(r => r !== null && r !== undefined);
+        const avgR = rList.length ? rList.reduce((a, b) => a + b, 0) / rList.length : 0;
+        bodyHtml = realClosed.length ? `
+          <div class="summary-card" style="margin-bottom:14px;">
+            <div><div class="metric-label">Realized P&amp;L</div><div class="metric-val ${cls(totPnl)}">${sign(totPnl)}₹${fmtNum(totPnl)}</div></div>
+            <div><div class="metric-label">Win Rate</div><div class="metric-val">${fmtNum(winPct, 0)}% (${wins}/${realClosed.length})</div></div>
+            <div><div class="metric-label">Avg R</div><div class="metric-val ${cls(avgR)}">${sign(avgR)}${fmtNum(avgR)}R</div></div>
+          </div>
+          <div class="grid">
+            ${realClosed.map(t => `
+              <div class="card">
+                <div class="card-head">
+                  <span class="sym">${esc(t.symbol)}</span>
+                  <span style="font-weight:700;" class="${cls(t.realized_pnl)}">${sign(t.realized_pnl)}₹${fmtNum(t.realized_pnl)}${t.r_multiple != null ? ` (${sign(t.r_multiple)}${fmtNum(t.r_multiple)}R)` : ''}</span>
+                </div>
+                <div class="muted" style="font-size:12px;">Entry ₹${fmtNum(t.entry_price)} → Exit ₹${fmtNum(t.avg_exit_price)} • ${t.holding_days || 0}d</div>
+                <div class="muted" style="font-size:11px;margin-top:4px;">${esc(t.exit_date)} • ${esc(t.exit_reason)}</div>
+              </div>`).join('')}
+          </div>` : `<div class="empty">No closed Real Trades yet.</div>`;
       } else {
         const filtered = STATE.ordFilter === 'OPEN' ? shadowItems.filter(x => x.status !== 'STOPPED_OUT')
           : STATE.ordFilter === 'BUY_ZONE' ? shadowItems.filter(x => x.status === 'IN_BUY_ZONE')
@@ -1708,8 +1870,9 @@
       return `
         <div class="subtabs">
           <div class="chip-row">
-            <div class="chip ${STATE.ordTab === 'open' ? 'active' : ''}" onclick="STATE.ordTab='open';render()">Open Orders (${openOrders.length})</div>
-            <div class="chip ${STATE.ordTab === 'history' ? 'active' : ''}" onclick="STATE.ordTab='history';render()">Strategy History (${shadowItems.length})</div>
+            <div class="chip ${STATE.ordTab === 'open' ? 'active' : ''}" onclick="STATE.ordTab='open';render()">Open (${openOrders.length})</div>
+            <div class="chip ${STATE.ordTab === 'real' ? 'active' : ''}" onclick="STATE.ordTab='real';render()">Real (${realClosed.length})</div>
+            <div class="chip ${STATE.ordTab === 'history' ? 'active' : ''}" onclick="STATE.ordTab='history';render()">Shadow (${shadowItems.length})</div>
           </div>
         </div>
         ${bodyHtml}
