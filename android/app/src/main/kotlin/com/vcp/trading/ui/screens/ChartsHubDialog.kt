@@ -135,11 +135,9 @@ fun ChartsHubDialog(
     }
 
     var sourceKey by remember { mutableStateOf(initialSource) } // PORTFOLIO | ACTIONABLE | WATCHLIST | FAV
-    var layoutMode by remember { mutableIntStateOf(if (startInFocus) 1 else 0) } // 0=1-Row (default), 1=Focus Carousel (NO 2x2 on mobile)
+    var layoutMode by remember { mutableIntStateOf(if (startInFocus) 1 else 0) } // 0=1-Row (default, Portrait), 1=Focus Carousel (90° Landscape)
     var rangeKey by remember { mutableStateOf("6mo") } // 6mo | 1y | max | 1d | 5d
     var focusStartIndex by remember { mutableIntStateOf(0) }
-    var landscapeChart by remember { mutableStateOf(true) }
-    val isLandscape = false
 
     val portfolioList = remember(statusJson) { buildChartSourceList(statusJson, "PORTFOLIO") }
     val actionableList = remember(statusJson) { buildChartSourceList(statusJson, "ACTIONABLE") }
@@ -202,8 +200,8 @@ fun ChartsHubDialog(
                     initialPage = focusStartIndex.coerceIn(0, maxOf(0, currentItems.lastIndex)),
                     sourceKey = sourceKey,
                     rangeKey = rangeKey,
-                    forceLandscape = landscapeChart,
-                    isLandscape = isLandscape,
+                    forceLandscape = true,
+                    isLandscape = false,
                     privacyMode = privacyMode,
                     dataDirPath = dataDir.absolutePath,
                     portfolioCount = portfolioList.size,
@@ -212,7 +210,7 @@ fun ChartsHubDialog(
                     favCount = favList.size,
                     onSourceChange = { sourceKey = it; focusStartIndex = 0 },
                     onRangeChange = { rangeKey = it },
-                    onToggleOrientation = { landscapeChart = !landscapeChart },
+                    onToggleOrientation = {},
                     onToggleFav = { toggleFav(it) },
                     onExitToWall = { layoutMode = 0 },
                     onClose = onDismiss
@@ -224,7 +222,7 @@ fun ChartsHubDialog(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = if (isLandscape) 4.dp else 8.dp)
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -236,18 +234,9 @@ fun ChartsHubDialog(
                                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                                     }
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text("📊 Charts", fontWeight = FontWeight.Bold, fontSize = if (isLandscape) 15.sp else 17.sp)
+                                    Text("📊 Charts", fontWeight = FontWeight.Bold, fontSize = 17.sp)
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    OutlinedButton(
-                                        onClick = { landscapeChart = !landscapeChart },
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                        modifier = Modifier.height(30.dp)
-                                    ) {
-                                        Icon(Icons.Filled.ScreenRotation, contentDescription = null, modifier = Modifier.size(14.dp))
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text(if (landscapeChart) "Portrait" else "Landscape", fontSize = 11.sp)
-                                    }
                                     FilterChip(
                                         selected = true,
                                         onClick = { layoutMode = 0 },
@@ -290,7 +279,7 @@ fun ChartsHubDialog(
                             Text("No stocks in $sourceKey.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     } else {
-                        val rowHeight = if (landscapeChart) 380.dp else 265.dp
+                        val rowHeight = 265.dp
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
@@ -302,7 +291,7 @@ fun ChartsHubDialog(
                                     rangeKey = rangeKey,
                                     dataDirPath = dataDir.absolutePath,
                                     privacyMode = privacyMode,
-                                    landscapeChart = landscapeChart,
+                                    landscapeChart = false,
                                     chartHeight = rowHeight,
                                     onOpenFocus = { focusStartIndex = idx; layoutMode = 1 },
                                     onOpenTv = { openTradingViewExternal(context, item.symbol) }
@@ -499,14 +488,6 @@ private fun FocusChartCarousel(
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        IconButton(onClick = onToggleOrientation, modifier = Modifier.size(28.dp)) {
-                            Icon(
-                                Icons.Filled.ScreenRotation,
-                                contentDescription = if (forceLandscape) "Switch to Portrait" else "Switch to Landscape",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(17.dp)
-                            )
-                        }
                         if (items.size > 1) {
                             IconButton(
                                 onClick = {
