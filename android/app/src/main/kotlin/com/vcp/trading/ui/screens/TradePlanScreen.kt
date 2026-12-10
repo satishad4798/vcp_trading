@@ -46,6 +46,7 @@ import com.vcp.trading.bridge.VcpBridge
 import com.vcp.trading.sync.DriveSyncManager
 import com.vcp.trading.ui.components.KiteOrderConfirmDialog
 import com.vcp.trading.ui.components.KiteOrderPrefill
+import com.vcp.trading.ui.components.StockDecisionDialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -75,6 +76,7 @@ fun TradePlanScreen(
     var viewingChartFor by remember { mutableStateOf<JSONObject?>(null) }
     var showSingleStockDialog by remember { mutableStateOf(false) }
     var viewingDeepAiFor by remember { mutableStateOf<Pair<String, JSONObject?>?>(null) }
+    var inspectingSignal by remember { mutableStateOf<JSONObject?>(null) }
     var isRunningDeepAiFor by remember { mutableStateOf<String?>(null) }
     var kitePrefill by remember { mutableStateOf<KiteOrderPrefill?>(null) }
 
@@ -546,7 +548,8 @@ fun TradePlanScreen(
                             },
                             onRegisterTourTarget = if (isFirstCard) onRegisterTourTarget else { _, _ -> },
                             onToggleFavorite = { toggleFavoriteStock(signal) },
-                            onEditNote = { editingNoteFor = sym to signal.optString("user_note", "") }
+                            onEditNote = { editingNoteFor = sym to signal.optString("user_note", "") },
+                            onOpenHub = { inspectingSignal = signal }
                         )
                     }
         }
@@ -980,6 +983,45 @@ fun TradePlanScreen(
         }
     }
 
+    inspectingSignal?.let { rawSig ->
+        val hubSym = rawSig.optString("symbol")
+        val liveSig = (signalsList + favoritesList).firstOrNull { it.optString("symbol") == hubSym } ?: rawSig
+        val liveDeepAi = liveSig.optJSONObject("deep_ai") ?: deepAiReviewsMap?.optJSONObject(hubSym)
+        StockDecisionDialog(
+            signal = liveSig,
+            statusJson = statusJson,
+            deepAiReview = liveDeepAi,
+            isRunningDeepAi = (isRunningDeepAiFor == hubSym),
+            onGenerateOrRefreshDeepAi = {
+                isRunningDeepAiFor = hubSym
+                bridge.deepAiAnalyzeStock(hubSym) {
+                    isRunningDeepAiFor = null
+                    onRefresh()
+                }
+            },
+            onOpenLiveChart = { viewingChartFor = liveSig },
+            onToggleFavorite = { toggleFavoriteStock(liveSig) },
+            onEditNote = { editingNoteFor = hubSym to liveSig.optString("user_note", "") },
+            onLogRealTrade = { loggingTrade = liveSig },
+            onOpenKiteOrder = {
+                val close = liveSig.optDouble("close", liveSig.optDouble("pivot", 0.0))
+                val stop = liveSig.optDouble("stop", 0.0)
+                val qty = liveSig.optInt("suggested_qty", 1)
+                val act = liveSig.optString("action", "BUY")
+                kitePrefill = KiteOrderPrefill(
+                    symbol = hubSym,
+                    transactionType = "BUY",
+                    qty = if (qty > 0) qty else 1,
+                    price = close,
+                    stopPrice = stop,
+                    orderType = if (act == "WAIT-TRIGGER") "SL-M" else "LIMIT"
+                )
+            },
+            onRefreshParent = onRefresh,
+            onDismiss = { inspectingSignal = null }
+        )
+    }
+
     kitePrefill?.let { pre ->
         KiteOrderConfirmDialog(
             prefill = pre,
@@ -1006,7 +1048,8 @@ fun RankedSignalCard(
     onOpenKiteOrder: () -> Unit = {},
     onRegisterTourTarget: (String, Rect) -> Unit = { _, _ -> },
     onToggleFavorite: () -> Unit = {},
-    onEditNote: () -> Unit = {}
+    onEditNote: () -> Unit = {},
+    onOpenHub: () -> Unit = {}
 ) {
     var showCautions by remember { mutableStateOf(false) }
 
@@ -1054,7 +1097,9 @@ fun RankedSignalCard(
     }
 
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpenHub),
         shape = RoundedCornerShape(10.dp),
         colors = CardDefaults.cardColors(
             containerColor = if (isDark) Color(0xFF1B1E21) else Color(0xFFF8F9FA)

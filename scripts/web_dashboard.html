@@ -1200,6 +1200,92 @@
       document.getElementById('modal-backdrop').classList.add('open');
     }
 
+    let _HUB_TAB = 'overview';
+    function openStockHubModal(sym, tab = null) {
+      if (tab) _HUB_TAB = tab;
+      else if (!['overview', 'ai', 'news'].includes(_HUB_TAB)) _HUB_TAB = 'overview';
+      const s = (DATA?.signals || []).find(x => x.symbol === sym) || (DATA?.favorites || []).find(x => x.symbol === sym);
+      if (!s) return;
+      const rev = s.deep_ai || (DATA?.deep_ai_reviews || {})[sym] || null;
+      const keyNews = (DATA?.all_news || []).filter(n => n.symbol === sym && (n.is_critical || ['POSITIVE', 'NEGATIVE'].includes((n.sentiment || '').toUpperCase())));
+      const close = Number(s.close || 0), pivot = Number(s.pivot || 0), stop = Number(s.stop || 0);
+      const distPct = (pivot > 0 && close > 0) ? ((close / pivot) - 1) * 100 : 0;
+
+      document.getElementById('modal-title').innerHTML = `
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <span>${esc(sym)}</span>
+          ${s.company_name ? `<span class="muted" style="font-size:12px;font-weight:500;">${esc(s.company_name)}</span>` : ''}
+          <span class="pill pill-blue">${esc(s.action || 'WATCH')}</span>
+          ${s.ai_grade ? `<span class="pill pill-green">${esc(s.ai_grade)}</span>` : ''}
+        </div>`;
+      document.getElementById('modal-actions').innerHTML = `
+        <button onclick="openChartModal('${esc(sym)}','${esc(s.chart_path || '')}',${pivot},${stop},${close},'tv')">📈 Live Chart</button>
+        <button onclick="openTvExternal('${esc(sym)}')">TV ↗</button>
+        <button onclick="closeModal()">✕</button>
+      `;
+
+      const tabsHtml = `
+        <div style="display:flex;border-bottom:1px solid var(--border);margin-bottom:12px;">
+          <button onclick="openStockHubModal('${esc(sym)}','overview')" style="flex:1;padding:8px;border:none;background:transparent;color:${_HUB_TAB==='overview'?'var(--primary)':'var(--muted)'};font-weight:700;border-bottom:2px solid ${_HUB_TAB==='overview'?'var(--primary)':'transparent'};border-radius:0;cursor:pointer;">📐 Overview &amp; Chart</button>
+          <button onclick="openStockHubModal('${esc(sym)}','ai')" style="flex:1;padding:8px;border:none;background:transparent;color:${_HUB_TAB==='ai'?'var(--primary)':'var(--muted)'};font-weight:700;border-bottom:2px solid ${_HUB_TAB==='ai'?'var(--primary)':'transparent'};border-radius:0;cursor:pointer;">✨ AI Report${rev?.detailed_report ? ' ✓' : ''}</button>
+          <button onclick="openStockHubModal('${esc(sym)}','news')" style="flex:1;padding:8px;border:none;background:transparent;color:${_HUB_TAB==='news'?'var(--primary)':'var(--muted)'};font-weight:700;border-bottom:2px solid ${_HUB_TAB==='news'?'var(--primary)':'transparent'};border-radius:0;cursor:pointer;">📰 Key News (${keyNews.length})</button>
+        </div>
+        <div class="summary-card" style="margin-bottom:12px;">
+          <div><div class="metric-label">LTP</div><div class="metric-val">₹${fmtNum(close)}</div></div>
+          <div><div class="metric-label">Pivot</div><div class="metric-val">₹${fmtNum(pivot)} (${sign(distPct)}${fmtNum(distPct, 1)}%)</div></div>
+          <div><div class="metric-label">Stop Loss</div><div class="metric-val red">₹${fmtNum(stop, 1)} (-${fmtNum(s.stop_pct, 1)}%)</div></div>
+          <div><div class="metric-label">VCP · RS · TT · DryUp</div><div class="metric-val">${s.vcp_score || 0}/5 · ${Math.round(s.rs || 0)} · ${esc(s.tt || '-')} · ${s.vol_dryup ?? '-'}x</div></div>
+        </div>
+      `;
+
+      let tabBody = '';
+      if (_HUB_TAB === 'overview') {
+        const why = (s.why_bullets || []).map(w => `<li>${highlightAiHtml(w)}</li>`).join('');
+        const cau = (s.cautions || []).map(c => `<li>${highlightAiHtml(c)}</li>`).join('');
+        tabBody = `
+          ${s.chart_path ? `<img src="${esc(s.chart_path)}" class="dossier-img" style="margin-bottom:12px;" onclick="openChartModal('${esc(sym)}','${esc(s.chart_path)}',${pivot},${stop},${close},'dossier')" />` : `<div style="margin-bottom:12px;"><button onclick="openChartModal('${esc(sym)}','',${pivot},${stop},${close},'tv')">📈 Open Interactive Live Chart</button></div>`}
+          ${(s.suggested_qty || s.order_spec) ? `<div class="card" style="margin-bottom:12px;"><div style="font-weight:700;color:var(--primary);font-size:12px;">📏 1% Risk Sizing &amp; Order Spec</div><div style="font-size:13px;margin-top:4px;">Buy <b>${s.suggested_qty || 0} qty</b> • Alloc <b>₹${fmtInt(s.suggested_alloc || 0)}</b></div>${s.order_spec ? `<div class="muted" style="font-size:12px;margin-top:2px;">${esc(s.order_spec)}</div>` : ''}</div>` : ''}
+          ${(s.contractions || why) ? `<div class="card" style="margin-bottom:12px;"><div style="font-weight:700;color:var(--primary);font-size:12px;">🎯 VCP Setup Breakdown</div>${s.contractions ? `<div style="font-size:12px;font-weight:600;margin-top:4px;">Contractions: ${esc(s.contractions)}</div>` : ''}<ul class="bullets" style="margin-top:4px;">${why}</ul></div>` : ''}
+          ${cau ? `<div class="card" style="margin-bottom:12px;border-color:var(--amber);"><div style="font-weight:700;color:var(--amber);font-size:12px;">⚠️ Cautions &amp; Risk Rules</div><ul class="bullets" style="margin-top:4px;">${cau}</ul></div>` : ''}
+          ${s.user_note ? `<div class="card" style="border-color:var(--amber);">📝 <b>Personal Note:</b> ${esc(s.user_note)}</div>` : ''}
+        `;
+      } else if (_HUB_TAB === 'ai') {
+        const sec = (t, b, c = 'var(--primary)') => (b && b !== 'null') ? `<div class="card" style="margin-bottom:10px;"><div style="font-weight:700;color:${c};font-size:12px;">${t}</div><div style="font-size:12.5px;white-space:pre-line;margin-top:4px;">${highlightAiHtml(b)}</div></div>` : '';
+        tabBody = `
+          ${(s.ai_grade || s.ai_thesis) ? `<div class="card" style="margin-bottom:12px;"><div style="font-weight:700;font-size:12px;">Quick Plan AI: ${esc(s.ai_grade || '')} ${esc(s.ai_verdict || '')}</div>${s.ai_thesis ? `<div style="margin-top:4px;font-size:12.5px;">${highlightAiHtml(s.ai_thesis)}</div>` : ''}${s.ai_risks ? `<div style="margin-top:4px;font-size:12px;">${highlightAiHtml('⚠ Risk: ' + s.ai_risks)}</div>` : ''}</div>` : ''}
+          ${rev && rev.detailed_report ? `
+            ${sec('📋 Detailed Research Report', rev.detailed_report)}
+            ${sec('📈 Setup &amp; Structure', rev.setup_summary)}
+            ${sec('📊 3M Volume &amp; Price Action', rev.volume_price_analysis)}
+            ${sec('💰 Earnings &amp; Financials', rev.earnings_financials)}
+            ${sec('📰 News &amp; Catalysts', rev.news_catalysts)}
+            ${sec('🎯 Hold / Exit Execution Plan', rev.hold_exit_plan, 'var(--green)')}
+            ${sec('⚠️ Key Failure Risk', rev.failure_risk, 'var(--amber)')}
+          ` : `<div class="card"><div class="muted">No Deep AI Research Report generated yet. Run ✨ AI Report in the Android app (or copy prompt below).</div><div style="margin-top:8px;"><button onclick="copyDeepPrompt('${esc(sym)}')">📋 Copy Deep AI Prompt</button><span id="deep-prompt-status" class="muted" style="margin-left:8px;"></span></div></div>`}
+        `;
+      } else {
+        tabBody = keyNews.length ? keyNews.map(n => {
+          const sent = (n.sentiment || 'NEUTRAL').toUpperCase();
+          const pill = n.is_critical ? (sent === 'NEGATIVE' ? 'pill-red' : 'pill-amber') : (sent === 'NEGATIVE' ? 'pill-red' : 'pill-green');
+          const tag = n.is_critical ? (sent === 'NEGATIVE' ? '🚨 CRIT NEG' : '🚨 CRITICAL') : (sent === 'NEGATIVE' ? '▼ NEGATIVE' : '▲ POSITIVE');
+          const hl = (n.title || '').split(' - ')[0];
+          return `
+            <div class="card" style="margin-bottom:10px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;"><span class="pill ${pill}">${tag}</span><span class="muted" style="font-size:11px;">${esc(n.pub_date || '')}</span></div>
+              <div style="font-weight:600;margin-top:6px;">${esc(hl)}</div>
+              ${n.summary ? `<div class="muted" style="font-size:12px;margin-top:4px;">${esc(n.summary)}</div>` : ''}
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px;">
+                <span class="muted" style="font-size:11px;">${n.source ? `Source: ${esc(n.source)}` : ''}</span>
+                ${n.link ? `<button onclick='openArticleModal(${JSON.stringify(hl)}, ${JSON.stringify(n.link)})' style="font-size:11px;padding:2px 8px;">Read in app →</button>` : ''}
+              </div>
+            </div>`;
+        }).join('') : `<div class="empty">No high-impact positive/negative news in the last 7 days.</div>`;
+      }
+
+      document.getElementById('modal-body').innerHTML = tabsHtml + tabBody;
+      document.getElementById('modal-backdrop').classList.add('open');
+    }
+
     async function copyDeepPrompt(sym) {
       try {
         const res = await fetch('/api/deep-prompt?symbol=' + encodeURIComponent(sym));
@@ -1353,7 +1439,7 @@
           </div>` : '';
 
         return `
-          <div class="card">
+          <div class="card" style="cursor:pointer;" onclick="openStockHubModal('${esc(s.symbol)}')">
             <div class="card-head">
               <div class="sym-wrap">
                 ${showRank ? `<span class="rank-tag ${s.is_top_pick ? 'top' : ''}">${s.is_top_pick ? '🔥 #' : '#'}${showRank}</span>` : ''}
@@ -1362,7 +1448,7 @@
                 <span class="pill ${actPill}">${esc(act)}</span>
                 ${freshPill}
               </div>
-              <div style="display:flex;gap:6px;align-items:center;">
+              <div style="display:flex;gap:6px;align-items:center;" onclick="event.stopPropagation()">
                 <button onclick="openDeepAiModal('${esc(s.symbol)}')" title="Deep AI Research">${(s.deep_ai?.grade || DATA?.deep_ai_reviews?.[s.symbol]?.grade) ? `✨ Deep (${esc(s.deep_ai?.grade || DATA?.deep_ai_reviews?.[s.symbol]?.grade)})` : '✨ Deep AI'}</button>
                 <button onclick="openChartModal('${esc(s.symbol)}','${esc(s.chart_path || '')}',${s.pivot || 0},${s.stop || 0},${s.close || 0},'tv')">📊 Chart</button>
                 <button onclick="openTvExternal('${esc(s.symbol)}')">TV ↗</button>

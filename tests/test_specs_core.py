@@ -723,6 +723,35 @@ class NotificationPrefsSpecTest(unittest.TestCase):
             "Infosys will hold its annual meeting next month in Bengaluru.",
         )
 
+    def test_fetch_symbol_key_news_filters_neutral_and_returns_company_name(self):
+        with patch("yahoo_fetch.fetch_live_quotes", return_value={
+            "TCS": {"long_name": "Tata Consultancy Services Limited"}
+        }), patch("real_monitor.fetch_stock_news_today", return_value=[]):
+            # Seed 1 POSITIVE and 1 NEUTRAL item directly
+            conn = db.connect(self.data_dir / "data" / "paper" / "paper.db")
+            from datetime import datetime
+            from paper_trader import IST
+            now_s = datetime.now(IST).strftime("%Y-%m-%d %H:%M IST")
+            real_monitor._insert_news_if_unique(
+                conn, "TCS", "TCS wins Rs 3,000 cr UK banking deal - ET", "https://example.com/tcs-win",
+                now_s, scope="PLAN", company_name="Tata Consultancy Services",
+                summary="TCS won a major UK banking contract.",
+            )
+            real_monitor._insert_news_if_unique(
+                conn, "TCS", "TCS schedules annual board meeting next Friday - Mint", "https://example.com/tcs-norm",
+                now_s, scope="PLAN", company_name="Tata Consultancy Services",
+                summary="Routine board meeting schedule.",
+            )
+            conn.commit()
+            conn.close()
+
+            res = json.loads(app_entry.fetch_symbol_key_news(str(self.data_dir), "TCS"))
+        self.assertTrue(res["success"])
+        self.assertEqual(res["company_name"], "Tata Consultancy")
+        titles = [n["title"] for n in res["news"]]
+        self.assertTrue(any("3,000 cr" in t for t in titles))
+        self.assertFalse(any("board meeting" in t for t in titles))
+
 
 class GttTrailingAndDismissalSpecTest(unittest.TestCase):
     def setUp(self):

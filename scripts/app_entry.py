@@ -915,7 +915,14 @@ def get_status(data_dir: str) -> str:
                 "SELECT target FROM deep_ai_reviews WHERE symbol=? ORDER BY review_date DESC LIMIT 1",
                 (sym,),
             ).fetchone()
-            ai_target_px = float(ai_t_row["target"] or 0.0) if ai_t_row else 0.0
+            ai_target_px = 0.0
+            if ai_t_row and ai_t_row["target"] is not None:
+                m_t = re.search(r"[\d,]+(?:\.\d+)?", str(ai_t_row["target"]))
+                if m_t:
+                    try:
+                        ai_target_px = float(m_t.group(0).replace(",", ""))
+                    except Exception:
+                        ai_target_px = 0.0
 
             tech_trail = max(cached_ema21, cached_swing_low * 0.99) if (pnl_pct >= 10.0 and (cached_ema21 > 0 or cached_swing_low > 0)) else 0.0
             peak_floor = round(peak_px * 0.92, 2) if pnl_pct >= 15.0 else 0.0
@@ -1450,6 +1457,8 @@ def get_status(data_dir: str) -> str:
         sym_u = str(obj.get("symbol") or "").upper()
         obj["is_favorite"] = sym_u in fav_syms
         obj["user_note"] = note_map.get(sym_u, "")
+        if not obj.get("company_name") and cname_map.get(sym_u):
+            obj["company_name"] = cname_map[sym_u]
 
     for h in real_holdings:
         _attach_fav_note(h)
@@ -1588,6 +1597,45 @@ def dismiss_critical_news(data_dir: str, title_hash: str) -> str:
     conn.commit()
     conn.close()
     return json.dumps({"success": True, "title_hash": title_hash})
+
+
+def fetch_symbol_key_news(data_dir: str, symbol: str) -> str:
+    """On-demand zero-AI key news refresh for a single stock; returns high-impact POSITIVE/NEGATIVE/CRITICAL news."""
+    sym_u = str(symbol or "").strip().upper()
+    if not sym_u:
+        return json.dumps({"success": False, "error": "Missing symbol", "news": []})
+    root = setup_env(data_dir)
+    conn = db.connect(root / "data" / "paper" / "paper.db")
+    cnames = real_monitor._get_or_update_company_names(conn, [sym_u])
+    cname = cnames.get(sym_u, "")
+    try:
+        real_monitor.fetch_stock_news_today(conn, sym_u, scope="PLAN", critical_only=False, company_name=cname)
+    except Exception:
+        pass
+    cutoff_7d = (datetime.now(IST) - timedelta(days=7)).strftime("%Y-%m-%d %H:%M:%S")
+    rows = conn.execute(
+        "SELECT title_hash, symbol, title, link, pub_date, is_high_impact, first_seen, "
+        "sentiment, COALESCE(is_critical,0) AS is_critical, COALESCE(scope,'PLAN') AS scope, COALESCE(summary,'') AS summary "
+        "FROM seen_news WHERE symbol=? AND (first_seen IS NULL OR first_seen >= ?) AND COALESCE(dismissed,0)=0 "
+        "ORDER BY first_seen DESC LIMIT 30",
+        (sym_u, cutoff_7d),
+    ).fetchall()
+    conn.close()
+    key_news = []
+    for nr in rows:
+        item = dict(nr)
+        raw_t = str(item.get("title") or "")
+        if not real_monitor._headline_matches_symbol(sym_u, raw_t, company_name=cname):
+            continue
+        sent = item.get("sentiment") or real_monitor.classify_news_sentiment(raw_t)
+        is_crit = bool(item.get("is_critical"))
+        if not is_crit and sent not in ("POSITIVE", "NEGATIVE"):
+            continue
+        item["sentiment"] = sent
+        item["is_critical"] = is_crit
+        item["source"] = raw_t.rsplit(" - ", 1)[1].strip() if " - " in raw_t else ""
+        key_news.append(item)
+    return json.dumps({"success": True, "symbol": sym_u, "company_name": cname, "news": key_news}, default=str)
 
 
 def set_notification_prefs(
