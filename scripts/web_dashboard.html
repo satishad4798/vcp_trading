@@ -1271,7 +1271,7 @@
       const boxStyle = expanded ? '' : 'max-height:240px;overflow-y:auto;padding-right:4px;';
       const backdropHtml = expanded ? `<div style="position:fixed;inset:0;background:rgba(0,0,0,0.65);z-index:89;" onclick="STATE['${stateKey}']=false;render();"></div>` : '';
       return `${backdropHtml}
-        <div class="card" style="${popStyle}border-color:${borderColor};">
+        <div class="card" style="${popStyle}border-color:var(--border);">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
             <div style="font-weight:700;color:${titleColor};font-size:13px;">${titlePrefix} (${items.length} · ${groups.length} ${groups.length === 1 ? 'stock' : 'stocks'})</div>
             <button onclick="STATE['${stateKey}']=!STATE['${stateKey}'];render();" style="font-size:11px;padding:2px 8px;">${expanded ? 'Close ✕' : '⛶ Expand'}</button>
@@ -2161,8 +2161,9 @@
                 const rawAct = (ar.action || 'HOLD').toUpperCase();
                 const act = ['EXIT', 'SELL'].includes(rawAct) ? 'EXIT' : (['RAISE_STOP', 'STOP_MOVE', 'MOVE_STOP'].includes(rawAct) ? 'RAISE_STOP' : (['PARTIAL_TRIM', 'BOOK_PROFIT', 'TRIM'].includes(rawAct) ? 'PARTIAL_TRIM' : (['ADD_MORE', 'PYRAMID'].includes(rawAct) ? 'ADD_MORE' : 'HOLD')));
                 const actLabel = { EXIT: 'SELL / EXIT', RAISE_STOP: 'RAISE STOP', PARTIAL_TRIM: 'BOOK PROFIT', ADD_MORE: 'ADD MORE', HOLD: 'HOLD' }[act];
-                const actPill = { EXIT: 'pill-red', RAISE_STOP: 'pill-amber', PARTIAL_TRIM: 'pill-violet', ADD_MORE: 'pill-blue', HOLD: 'pill-green' }[act];
-                const borderClr = { EXIT: 'var(--red)', RAISE_STOP: 'var(--amber)', PARTIAL_TRIM: 'var(--violet)', ADD_MORE: 'var(--primary)', HOLD: 'var(--green)' }[act];
+                const actPill = { EXIT: 'pill-red', RAISE_STOP: 'pill-amber', PARTIAL_TRIM: 'pill-violet', ADD_MORE: 'pill-blue', HOLD: 'pill' }[act];
+                const actClr = { EXIT: 'var(--red)', RAISE_STOP: 'var(--amber)', PARTIAL_TRIM: 'var(--violet)', ADD_MORE: 'var(--primary)', HOLD: 'var(--muted)' }[act];
+                const borderClr = 'var(--border)';
                 const actSum = (ar.action_summary || '').trim();
                 const horizon = (ar.hold_horizon || '').trim();
                 const stopPlan = (ar.stop_plan || '').trim();
@@ -2176,10 +2177,10 @@
                 const actionBoxHtml = (act !== 'HOLD' && (actSum || stopPlan)) ? (() => {
                   const pTitle = { EXIT: '🚨 EXIT / STOP PLAN', RAISE_STOP: '🛡 RAISE STOP PLAN', PARTIAL_TRIM: '💰 PROFIT BOOK PLAN', ADD_MORE: '➕ ADD MORE PLAN' }[act] || '🛡 STOP PLAN';
                   const pBody = (act === 'EXIT' || act === 'RAISE_STOP') ? (stopPlan || actSum) : (actSum || horizon);
-                  return pBody ? `<div style="padding:7px 9px;border-radius:6px;background:rgba(128,128,128,0.10);border-left:2px solid ${borderClr};"><div style="font-size:10px;font-weight:700;color:${borderClr};">${pTitle}</div><div style="font-size:12px;font-weight:500;margin-top:2px;">${highlightAiHtml(pBody)}</div></div>` : '';
+                  return pBody ? `<div style="padding:7px 9px;border-radius:6px;background:var(--surface);border:1px solid var(--border);"><div style="font-size:10px;font-weight:700;color:${actClr};">${pTitle}</div><div style="font-size:12px;font-weight:500;margin-top:2px;">${highlightAiHtml(pBody)}</div></div>` : '';
                 })() : '';
                 return `
-                <details style="margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--surface-alt);border-left:3px solid ${borderClr};">
+                <details style="margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--surface-alt);border:1px solid var(--border);">
                   <summary style="cursor:pointer;">
                     <div style="display:flex;justify-content:space-between;align-items:center;">
                       <span style="font-size:12px;font-weight:700;">🤖 AI Review <span class="pill ${actPill}" style="margin-left:4px;">${actLabel}</span></span>

@@ -773,7 +773,7 @@ fun PortfolioScreen(
                             GroupedNewsCard(
                                 titlePrefix = "🚨 Critical News Alerts (±5%)",
                                 items = visibleCritNews,
-                                containerColor = if (isDark) Color(0xFF2B1619) else Color(0xFFFFEBEE),
+                                containerColor = MaterialTheme.colorScheme.surface,
                                 titleColor = redColor,
                                 greenColor = greenColor,
                                 redColor = redColor,
@@ -2436,14 +2436,9 @@ fun HoldingItemRow(
                 "ADD_MORE" -> actionSummary.ifBlank { horizon }.let { if (it.isNotBlank()) "➕ $it" else "" }
                 else -> actionSummary.ifBlank { horizon }.let { if (it.isNotBlank()) "⏱ $it" else "" }
             }
-            val collapsedColor = if (aiAct == "HOLD") MaterialTheme.colorScheme.onSurfaceVariant else actColor
-            val boxBg = when (aiAct) {
-                "EXIT" -> if (isDark) Color(0xFF261619) else Color(0xFFFDECEC)
-                "RAISE_STOP" -> if (isDark) Color(0xFF231E12) else Color(0xFFFFF8E6)
-                "PARTIAL_TRIM" -> if (isDark) Color(0xFF1E1829) else Color(0xFFF4EEFC)
-                "ADD_MORE" -> if (isDark) Color(0xFF121E2D) else Color(0xFFEAF3FE)
-                else -> if (isDark) Color(0xFF121C1B) else Color(0xFFEDF7F2)
-            }
+            val neutralText = MaterialTheme.colorScheme.onSurfaceVariant
+            val collapsedColor = if (aiAct == "HOLD") neutralText else actColor
+            val boxBg = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
 
             Spacer(modifier = Modifier.height(6.dp))
             Surface(
@@ -2452,7 +2447,10 @@ fun HoldingItemRow(
                     .clickable { aiExpanded = !aiExpanded },
                 shape = RoundedCornerShape(8.dp),
                 color = boxBg,
-                border = androidx.compose.foundation.BorderStroke(1.dp, actColor.copy(alpha = if (aiAct == "HOLD") 0.22f else 0.55f))
+                border = androidx.compose.foundation.BorderStroke(
+                    1.dp,
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                )
             ) {
                 Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(
@@ -2465,15 +2463,15 @@ fun HoldingItemRow(
                                 "${if (aiExpanded) "▼" else "▶"} 🤖 AI Review",
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (aiAct == "HOLD") greenColor else actColor
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             Surface(
-                                color = actColor.copy(alpha = 0.20f),
+                                color = if (aiAct == "HOLD") MaterialTheme.colorScheme.surfaceVariant else actColor.copy(alpha = 0.18f),
                                 shape = RoundedCornerShape(4.dp)
                             ) {
                                 Text(
                                     actLabel,
-                                    color = actColor,
+                                    color = if (aiAct == "HOLD") neutralText else actColor,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)

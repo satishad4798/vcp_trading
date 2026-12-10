@@ -260,7 +260,7 @@ fun NotificationsSheet(
                                     GroupedNewsCard(
                                         titlePrefix = "🚨 Critical News Alerts (±5%)",
                                         items = criticalItems,
-                                        containerColor = if (isDark) Color(0xFF2B1619) else Color(0xFFFFEBEE),
+                                        containerColor = MaterialTheme.colorScheme.surface,
                                         titleColor = if (isDark) Color(0xFFEB5757) else Color(0xFFC62828),
                                         greenColor = if (isDark) Color(0xFF00C087) else Color(0xFF2E7D32),
                                         redColor = if (isDark) Color(0xFFEB5757) else Color(0xFFC62828),
