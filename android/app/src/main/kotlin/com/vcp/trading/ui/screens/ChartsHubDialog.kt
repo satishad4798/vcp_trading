@@ -1,0 +1,597 @@
+package com.vcp.trading.ui.screens
+
+import android.content.Context
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material.icons.filled.ViewAgenda
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.chaquo.python.Python
+import com.vcp.trading.VcpApp
+import com.vcp.trading.sync.DriveSyncManager
+import com.vcp.trading.ui.components.VcpChartPayload
+import com.vcp.trading.ui.components.VcpChartRepository
+import com.vcp.trading.ui.components.VcpComposeChart
+import com.vcp.trading.ui.fmtIn
+import com.vcp.trading.ui.openTradingViewExternal
+import com.vcp.trading.ui.theme.LocalIsDarkTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class ChartStockItem(
+    val symbol: String,
+    val action: String,
+    val close: Double,
+    val pivot: Double,
+    val stop: Double,
+    val vcpScore: Int,
+    val rs: Double,
+    val buyPrice: Double,
+    val pnlAmount: Double?,
+    val pnlPct: Double?,
+    val isFavorite: Boolean,
+    val rank: Int
+)
+
+fun buildChartSourceList(statusJson: JSONObject?, sourceKey: String): List<ChartStockItem> {
+    if (statusJson == null) return emptyList()
+    if (sourceKey == "PORTFOLIO") {
+        val arr = statusJson.optJSONArray("real_holdings") ?: JSONArray()
+        return (0 until arr.length()).mapIndexed { i, _ ->
+            val h = arr.getJSONObject(i)
+            val ar = h.optJSONObject("ai_review")
+            val effAct = ar?.optString("action")?.takeIf { it.isNotBlank() && it != "null" } ?: "HOLDING"
+            ChartStockItem(
+                symbol = h.optString("symbol"),
+                action = effAct,
+                close = h.optDouble("ltp", 0.0),
+                pivot = h.optDouble("avg", 0.0),
+                stop = h.optDouble("stop", 0.0),
+                vcpScore = h.optInt("vcp_score", 0),
+                rs = h.optDouble("rs", 0.0),
+                buyPrice = h.optDouble("avg", 0.0),
+                pnlAmount = if (h.has("pnl") && !h.isNull("pnl")) h.optDouble("pnl") else null,
+                pnlPct = if (h.has("pnl_pct") && !h.isNull("pnl_pct")) h.optDouble("pnl_pct") else null,
+                isFavorite = h.optBoolean("is_favorite", false),
+                rank = i + 1
+            )
+        }
+    }
+    val rawArr = if (sourceKey == "FAV") {
+        statusJson.optJSONArray("favorites") ?: JSONArray()
+    } else {
+        statusJson.optJSONArray("signals") ?: JSONArray()
+    }
+    val list = ArrayList<ChartStockItem>(rawArr.length())
+    for (i in 0 until rawArr.length()) {
+        val s = rawArr.getJSONObject(i)
+        if (sourceKey == "ACTIONABLE" && !s.optBoolean("is_actionable", false)) continue
+        list.add(
+            ChartStockItem(
+                symbol = s.optString("symbol"),
+                action = s.optString("action", "WATCH"),
+                close = s.optDouble("close", 0.0),
+                pivot = s.optDouble("pivot", 0.0),
+                stop = s.optDouble("stop", 0.0),
+                vcpScore = s.optInt("vcp_score", 0),
+                rs = s.optDouble("rs", 0.0),
+                buyPrice = 0.0,
+                pnlAmount = null,
+                pnlPct = null,
+                isFavorite = s.optBoolean("is_favorite", false),
+                rank = s.optInt("actionable_rank", 0).takeIf { it > 0 } ?: (list.size + 1)
+            )
+        )
+    }
+    return list
+}
+
+@Composable
+fun ChartsHubDialog(
+    statusJson: JSONObject?,
+    initialSource: String = "PORTFOLIO",
+    startInFocus: Boolean = false,
+    onRefreshParent: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val dataDir = remember { VcpApp.getDataDir(context) }
+    val scope = rememberCoroutineScope()
+    val isDark = LocalIsDarkTheme.current
+    val privacyMode = remember {
+        context.getSharedPreferences("vcp_prefs", Context.MODE_PRIVATE).getBoolean("portfolio_privacy_mode", false)
+    }
+
+    var sourceKey by remember { mutableStateOf(initialSource) } // PORTFOLIO | ACTIONABLE | WATCHLIST | FAV
+    var layoutMode by remember { mutableIntStateOf(if (startInFocus) 2 else 0) } // 0=1-Per-Row, 1=2x2 Grid, 2=Focus Carousel
+    var rangeKey by remember { mutableStateOf("6mo") } // 6mo | 1y | max | 1d | 5d
+    var focusStartIndex by remember { mutableIntStateOf(0) }
+
+    val portfolioList = remember(statusJson) { buildChartSourceList(statusJson, "PORTFOLIO") }
+    val actionableList = remember(statusJson) { buildChartSourceList(statusJson, "ACTIONABLE") }
+    val watchlistList = remember(statusJson) { buildChartSourceList(statusJson, "WATCHLIST") }
+    val favList = remember(statusJson) { buildChartSourceList(statusJson, "FAV") }
+
+    val currentItems = when (sourceKey) {
+        "ACTIONABLE" -> actionableList
+        "WATCHLIST" -> watchlistList
+        "FAV" -> favList
+        else -> portfolioList
+    }
+
+    fun toggleFav(item: ChartStockItem) {
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                val snap = JSONObject()
+                    .put("symbol", item.symbol)
+                    .put("close", item.close)
+                    .put("pivot", item.pivot)
+                    .put("stop", item.stop)
+                    .put("rs", item.rs)
+                    .put("vcp_score", item.vcpScore)
+                    .put("action", item.action)
+                val res = JSONObject(
+                    Python.getInstance().getModule("app_entry")
+                        .callAttr("toggle_favorite_stock", dataDir.absolutePath, item.symbol, snap.toString())
+                        .toString()
+                )
+                if (res.optBoolean("success", false)) {
+                    DriveSyncManager.pushIfEnabledAsync(context, "toggle_favorite")
+                    withContext(Dispatchers.Main) {
+                        val added = res.optBoolean("is_favorite", false)
+                        Toast.makeText(
+                            context,
+                            if (added) "Added ${item.symbol} to ★ Favourites" else "Removed ${item.symbol} from ★",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        onRefreshParent()
+                    }
+                }
+            }
+        }
+    }
+
+    Dialog(
+        onDismissRequest = {
+            if (layoutMode == 2 && !startInFocus) layoutMode = 0 else onDismiss()
+        },
+        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)
+    ) {
+        BackHandler {
+            if (layoutMode == 2 && !startInFocus) layoutMode = 0 else onDismiss()
+        }
+        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            if (layoutMode == 2) {
+                // FULL-SCREEN FOCUS CAROUSEL (HorizontalPager swipe left/right)
+                FocusChartCarousel(
+                    items = currentItems,
+                    initialPage = focusStartIndex.coerceIn(0, maxOf(0, currentItems.lastIndex)),
+                    sourceKey = sourceKey,
+                    rangeKey = rangeKey,
+                    privacyMode = privacyMode,
+                    dataDirPath = dataDir.absolutePath,
+                    portfolioCount = portfolioList.size,
+                    actionableCount = actionableList.size,
+                    watchlistCount = watchlistList.size,
+                    favCount = favList.size,
+                    onSourceChange = { sourceKey = it; focusStartIndex = 0 },
+                    onRangeChange = { rangeKey = it },
+                    onToggleFav = { toggleFav(it) },
+                    onExitToWall = { layoutMode = 0 },
+                    onClose = onDismiss
+                )
+            } else {
+                // SCROLLABLE WALL: 1-PER-ROW (default) OR 2x2 GRID
+                Column(modifier = Modifier.fillMaxSize()) {
+                    // Top bar
+                    Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
+                        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp)) {
+                                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                                    }
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("📊 Charts", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    FilterChip(
+                                        selected = layoutMode == 0,
+                                        onClick = { layoutMode = 0 },
+                                        leadingIcon = { Icon(Icons.Filled.ViewAgenda, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                                        label = { Text("1-Row", fontSize = 11.sp) }
+                                    )
+                                    FilterChip(
+                                        selected = layoutMode == 1,
+                                        onClick = { layoutMode = 1 },
+                                        leadingIcon = { Icon(Icons.Filled.GridView, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                                        label = { Text("2×2", fontSize = 11.sp) }
+                                    )
+                                    FilledTonalButton(
+                                        onClick = { focusStartIndex = 0; layoutMode = 2 },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                        modifier = Modifier.height(32.dp)
+                                    ) {
+                                        Icon(Icons.Filled.Fullscreen, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Spacer(modifier = Modifier.width(3.dp))
+                                        Text("Focus", fontSize = 11.sp)
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(4.dp))
+                            // Source Row (Portfolio default)
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                FilterChip(selected = sourceKey == "PORTFOLIO", onClick = { sourceKey = "PORTFOLIO" }, label = { Text("Portfolio (${portfolioList.size})", fontSize = 11.sp) })
+                                FilterChip(selected = sourceKey == "ACTIONABLE", onClick = { sourceKey = "ACTIONABLE" }, label = { Text("Actionable (${actionableList.size})", fontSize = 11.sp) })
+                                FilterChip(selected = sourceKey == "WATCHLIST", onClick = { sourceKey = "WATCHLIST" }, label = { Text("Watchlist (${watchlistList.size})", fontSize = 11.sp) })
+                                FilterChip(selected = sourceKey == "FAV", onClick = { sourceKey = "FAV" }, label = { Text("★ Fav (${favList.size})", fontSize = 11.sp) })
+                            }
+
+                            // Range Row
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                FilterChip(selected = rangeKey == "6mo", onClick = { rangeKey = "6mo" }, label = { Text("📐 6M VCP", fontSize = 11.sp) })
+                                FilterChip(selected = rangeKey == "1y", onClick = { rangeKey = "1y" }, label = { Text("1Y", fontSize = 11.sp) })
+                                FilterChip(selected = rangeKey == "max", onClick = { rangeKey = "max" }, label = { Text("All", fontSize = 11.sp) })
+                                FilterChip(selected = rangeKey == "1d", onClick = { rangeKey = "1d" }, label = { Text("⚡ 1D", fontSize = 11.sp) })
+                                FilterChip(selected = rangeKey == "5d", onClick = { rangeKey = "5d" }, label = { Text("5D", fontSize = 11.sp) })
+                            }
+                        }
+                    }
+
+                    if (currentItems.isEmpty()) {
+                        Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                            Text("No stocks in $sourceKey.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    } else if (layoutMode == 0) {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            itemsIndexed(currentItems, key = { _, it -> "w1_${sourceKey}_${it.symbol}" }) { idx, item ->
+                                ChartWallCard(
+                                    item = item,
+                                    rangeKey = rangeKey,
+                                    dataDirPath = dataDir.absolutePath,
+                                    privacyMode = privacyMode,
+                                    isDark = isDark,
+                                    compact = false,
+                                    chartHeight = 250.dp,
+                                    onOpenFocus = { focusStartIndex = idx; layoutMode = 2 },
+                                    onOpenTv = { openTradingViewExternal(context, item.symbol) }
+                                )
+                            }
+                        }
+                    } else {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(2),
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            itemsIndexed(currentItems, key = { _, it -> "w4_${sourceKey}_${it.symbol}" }) { idx, item ->
+                                ChartWallCard(
+                                    item = item,
+                                    rangeKey = rangeKey,
+                                    dataDirPath = dataDir.absolutePath,
+                                    privacyMode = privacyMode,
+                                    isDark = isDark,
+                                    compact = true,
+                                    chartHeight = 165.dp,
+                                    onOpenFocus = { focusStartIndex = idx; layoutMode = 2 },
+                                    onOpenTv = { openTradingViewExternal(context, item.symbol) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChartWallCard(
+    item: ChartStockItem,
+    rangeKey: String,
+    dataDirPath: String,
+    privacyMode: Boolean,
+    isDark: Boolean,
+    compact: Boolean,
+    chartHeight: androidx.compose.ui.unit.Dp,
+    onOpenFocus: () -> Unit,
+    onOpenTv: () -> Unit
+) {
+    var payload by remember(item.symbol, rangeKey) { mutableStateOf(VcpChartRepository.peek(item.symbol, rangeKey)) }
+    var isLoading by remember(item.symbol, rangeKey) { mutableStateOf(payload == null) }
+
+    LaunchedEffect(item.symbol, rangeKey) {
+        if (payload == null) isLoading = true
+        payload = VcpChartRepository.getOrFetch(dataDirPath, item.symbol, rangeKey)
+        isLoading = false
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenFocus),
+        shape = RoundedCornerShape(10.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Column {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = if (compact) 8.dp else 10.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (item.isFavorite) {
+                        Text("★", fontSize = 12.sp, color = Color(0xFFFAB219))
+                    }
+                    Text(
+                        item.symbol,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = if (compact) 12.sp else 14.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (!compact && item.buyPrice > 0.0) {
+                        Text(
+                            "Bought ₹${fmtIn(item.buyPrice, 0)}",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    } else if (!compact && item.vcpScore > 0) {
+                        Text(
+                            "VCP ${item.vcpScore}/5 · RS ${item.rs.toInt()}",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    IconButton(onClick = onOpenFocus, modifier = Modifier.size(if (compact) 24.dp else 28.dp)) {
+                        Icon(Icons.Filled.Fullscreen, contentDescription = "Focus", modifier = Modifier.size(if (compact) 15.dp else 17.dp))
+                    }
+                    IconButton(onClick = onOpenTv, modifier = Modifier.size(if (compact) 24.dp else 28.dp)) {
+                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "TradingView", modifier = Modifier.size(if (compact) 13.dp else 15.dp))
+                    }
+                }
+            }
+            VcpComposeChart(
+                payload = payload,
+                isLoading = isLoading,
+                modifier = Modifier.fillMaxWidth().height(chartHeight),
+                buyPrice = item.buyPrice,
+                pnlAmount = item.pnlAmount,
+                pnlPct = item.pnlPct,
+                privacyMode = privacyMode,
+                compact = compact,
+                enableHorizontalScrub = !compact,
+                showHud = true
+            )
+        }
+    }
+}
+
+@Composable
+private fun FocusChartCarousel(
+    items: List<ChartStockItem>,
+    initialPage: Int,
+    sourceKey: String,
+    rangeKey: String,
+    privacyMode: Boolean,
+    dataDirPath: String,
+    portfolioCount: Int,
+    actionableCount: Int,
+    watchlistCount: Int,
+    favCount: Int,
+    onSourceChange: (String) -> Unit,
+    onRangeChange: (String) -> Unit,
+    onToggleFav: (ChartStockItem) -> Unit,
+    onExitToWall: () -> Unit,
+    onClose: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { maxOf(1, items.size) })
+
+    LaunchedEffect(sourceKey, initialPage) {
+        if (items.isNotEmpty() && pagerState.currentPage != initialPage.coerceIn(0, items.lastIndex)) {
+            pagerState.scrollToPage(initialPage.coerceIn(0, items.lastIndex))
+        }
+    }
+
+    val curItem = items.getOrNull(pagerState.currentPage)
+
+    // Silent neighbor prefetch for lag-free swiping
+    LaunchedEffect(pagerState.currentPage, sourceKey, rangeKey, items.size) {
+        if (items.size > 1) {
+            val nextIdx = (pagerState.currentPage + 1) % items.size
+            val prevIdx = (pagerState.currentPage - 1 + items.size) % items.size
+            launch { VcpChartRepository.getOrFetch(dataDirPath, items[nextIdx].symbol, rangeKey) }
+            launch { VcpChartRepository.getOrFetch(dataDirPath, items[prevIdx].symbol, rangeKey) }
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Minimal Top Control Bar
+        Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        IconButton(onClick = onExitToWall, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to List", modifier = Modifier.size(19.dp))
+                        }
+                        if (curItem != null) {
+                            Text(
+                                "${pagerState.currentPage + 1}/${items.size}",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                curItem.symbol,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            IconButton(onClick = { onToggleFav(curItem) }, modifier = Modifier.size(28.dp)) {
+                                Icon(
+                                    if (curItem.isFavorite) Icons.Filled.Star else Icons.Filled.StarBorder,
+                                    contentDescription = "Favourite",
+                                    tint = if (curItem.isFavorite) Color(0xFFFAB219) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        } else {
+                            Text("Focus Charts", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        }
+                    }
+
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        if (items.size > 1) {
+                            IconButton(
+                                onClick = {
+                                    scope.launch { pagerState.animateScrollToPage((pagerState.currentPage - 1 + items.size) % items.size) }
+                                },
+                                modifier = Modifier.size(30.dp)
+                            ) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Prev") }
+                            IconButton(
+                                onClick = {
+                                    scope.launch { pagerState.animateScrollToPage((pagerState.currentPage + 1) % items.size) }
+                                },
+                                modifier = Modifier.size(30.dp)
+                            ) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Next") }
+                        }
+                        curItem?.let { ci ->
+                            IconButton(
+                                onClick = { openTradingViewExternal(context, ci.symbol) },
+                                modifier = Modifier.size(30.dp)
+                            ) { Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "TradingView", modifier = Modifier.size(17.dp)) }
+                        }
+                        IconButton(onClick = onClose, modifier = Modifier.size(30.dp)) {
+                            Icon(Icons.Filled.Close, contentDescription = "Close", modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+
+                // Compact Source + Range Chip Strip
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilterChip(selected = sourceKey == "PORTFOLIO", onClick = { onSourceChange("PORTFOLIO") }, label = { Text("Port ($portfolioCount)", fontSize = 10.5.sp) })
+                    FilterChip(selected = sourceKey == "ACTIONABLE", onClick = { onSourceChange("ACTIONABLE") }, label = { Text("Plan ($actionableCount)", fontSize = 10.5.sp) })
+                    FilterChip(selected = sourceKey == "WATCHLIST", onClick = { onSourceChange("WATCHLIST") }, label = { Text("Watch ($watchlistCount)", fontSize = 10.5.sp) })
+                    FilterChip(selected = sourceKey == "FAV", onClick = { onSourceChange("FAV") }, label = { Text("★ ($favCount)", fontSize = 10.5.sp) })
+                    Spacer(modifier = Modifier.width(4.dp))
+                    FilterChip(selected = rangeKey == "6mo", onClick = { onRangeChange("6mo") }, label = { Text("6M", fontSize = 10.5.sp) })
+                    FilterChip(selected = rangeKey == "1y", onClick = { onRangeChange("1y") }, label = { Text("1Y", fontSize = 10.5.sp) })
+                    FilterChip(selected = rangeKey == "max", onClick = { onRangeChange("max") }, label = { Text("All", fontSize = 10.5.sp) })
+                    FilterChip(selected = rangeKey == "1d", onClick = { onRangeChange("1d") }, label = { Text("1D", fontSize = 10.5.sp) })
+                    FilterChip(selected = rangeKey == "5d", onClick = { onRangeChange("5d") }, label = { Text("5D", fontSize = 10.5.sp) })
+                }
+            }
+        }
+
+        if (items.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                Text("No stocks in $sourceKey.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        } else {
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                beyondViewportPageCount = 1,
+                key = { "${sourceKey}_${items[it].symbol}" }
+            ) { page ->
+                val item = items[page]
+                var payload by remember(item.symbol, rangeKey) { mutableStateOf(VcpChartRepository.peek(item.symbol, rangeKey)) }
+                var isLoading by remember(item.symbol, rangeKey) { mutableStateOf(payload == null) }
+
+                LaunchedEffect(item.symbol, rangeKey) {
+                    if (payload == null) isLoading = true
+                    payload = VcpChartRepository.getOrFetch(dataDirPath, item.symbol, rangeKey)
+                    isLoading = false
+                }
+
+                VcpComposeChart(
+                    payload = payload,
+                    isLoading = isLoading,
+                    modifier = Modifier.fillMaxSize(),
+                    buyPrice = item.buyPrice,
+                    pnlAmount = item.pnlAmount,
+                    pnlPct = item.pnlPct,
+                    privacyMode = privacyMode,
+                    compact = false,
+                    enableHorizontalScrub = false, // keeps HorizontalPager swipe crisp & zero gesture conflict
+                    showHud = true
+                )
+            }
+        }
+    }
+}

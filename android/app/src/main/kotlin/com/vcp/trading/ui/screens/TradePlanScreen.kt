@@ -61,7 +61,8 @@ fun TradePlanScreen(
     statusJson: JSONObject?,
     onRefresh: () -> Unit,
     mode: String = "actionable",
-    onRegisterTourTarget: (String, Rect) -> Unit = { _, _ -> }
+    onRegisterTourTarget: (String, Rect) -> Unit = { _, _ -> },
+    onOpenChartsHub: (String, Boolean) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val dataDir = remember { VcpApp.getDataDir(context) }
@@ -318,6 +319,22 @@ fun TradePlanScreen(
                             Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(14.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("Stock", fontSize = 11.5.sp)
+                        }
+                    }
+                    item {
+                        val srcForCharts = when {
+                            mode == "actionable" && planSubTab == "FAV" -> "FAV"
+                            mode == "actionable" -> "ACTIONABLE"
+                            else -> "WATCHLIST"
+                        }
+                        OutlinedButton(
+                            onClick = { onOpenChartsHub(srcForCharts, true) },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                            modifier = Modifier.height(32.dp)
+                        ) {
+                            Icon(Icons.Filled.Fullscreen, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text("Focus", fontSize = 11.5.sp)
                         }
                     }
                     if (!(mode == "actionable" && planSubTab == "FAV")) {

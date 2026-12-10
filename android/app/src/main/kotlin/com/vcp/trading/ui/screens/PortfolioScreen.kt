@@ -60,7 +60,8 @@ fun PortfolioScreen(
     bridge: VcpBridge,
     statusJson: JSONObject?,
     onRefresh: () -> Unit,
-    mode: String = "shadow"
+    mode: String = "shadow",
+    onOpenChartsHub: (String, Boolean) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val dataDir = remember { VcpApp.getDataDir(context) }
@@ -687,6 +688,13 @@ fun PortfolioScreen(
                                             modifier = Modifier.height(32.dp)
                                         ) {
                                             Text("Prompt", fontSize = 11.5.sp)
+                                        }
+                                        OutlinedButton(
+                                            onClick = { onOpenChartsHub("PORTFOLIO", false) },
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                            modifier = Modifier.height(32.dp)
+                                        ) {
+                                            Text("📊", fontSize = 12.sp)
                                         }
                                     }
                                 }
