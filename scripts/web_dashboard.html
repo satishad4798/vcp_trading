@@ -396,7 +396,7 @@
 <body>
   <header class="topbar">
     <div class="brand">
-      <span class="nifty" id="hdr-nifty">NIFTY 500 --</span>
+      <span class="nifty" id="hdr-nifty">NIFTY 50 --</span>
       <span class="pill pill-amber" id="hdr-regime">REGIME: --</span>
       <span class="pill pill-blue" title="Mac is a read-only mirror of your Android app">📱 Mobile Mirror (Read-Only)</span>
     </div>
@@ -559,7 +559,11 @@
       updateNotifBadge();
       const p = DATA.portfolio || {};
       const s = DATA.sync_info || {};
-      document.getElementById('hdr-nifty').textContent = `NIFTY 500  ${fmtNum(p.bench_close || 0, 2)}`;
+      const n50Close = p.nifty50_close || p.bench_close || 0;
+      const n50Chg = Number(p.nifty50_chg_pct || 0);
+      const n50Sign = n50Chg >= 0 ? '+' : '';
+      const n50Color = n50Chg >= 0 ? 'var(--green)' : 'var(--red)';
+      document.getElementById('hdr-nifty').innerHTML = `NIFTY 50  ${fmtNum(n50Close, 2)} <span style="color:${n50Color};font-weight:600;font-size:11px;">(${n50Sign}${n50Chg.toFixed(2)}%)</span>`;
       const regEl = document.getElementById('hdr-regime');
       regEl.textContent = `REGIME: ${p.market_state || 'UNKNOWN'}`;
       regEl.className = 'pill ' + (p.market_state === 'STRONG' ? 'pill-green' : 'pill-amber');

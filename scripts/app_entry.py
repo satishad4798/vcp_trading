@@ -805,6 +805,29 @@ def _compute_strategy_analytics(
     return {"real": real_stats, "shadow": shadow_stats}
 
 
+_NIFTY50_CACHE = {"ts": 0.0, "val": (0.0, 0.0)}
+
+
+def _get_nifty50_quote():
+    """Return (close, chg_pct) for ^NSEI cached for 60s."""
+    import time
+    now = time.time()
+    if now - _NIFTY50_CACHE["ts"] < 60 and _NIFTY50_CACHE["val"][0] > 0:
+        return _NIFTY50_CACHE["val"]
+    try:
+        import yahoo_fetch
+        q = yahoo_fetch.fetch_live_quotes(["^NSEI"]).get("^NSEI") or {}
+        close = round(float(q.get("ltp") or q.get("close") or 0.0), 2)
+        chg = round(float(q.get("chg_pct") or 0.0), 2)
+        if close > 0:
+            _NIFTY50_CACHE["ts"] = now
+            _NIFTY50_CACHE["val"] = (close, chg)
+            return (close, chg)
+    except Exception:
+        pass
+    return _NIFTY50_CACHE["val"]
+
+
 def get_status(data_dir: str) -> str:
     """Return high-level summary of paper account (equity, open trades, holdings, orders, signals)."""
     root = setup_env(data_dir)
@@ -1483,6 +1506,8 @@ def get_status(data_dir: str) -> str:
     strategy_analytics = _compute_strategy_analytics(conn, real_summary, executed_trades, tracker_data, latest_by_sym)
     conn.close()
 
+    n50_close, n50_chg = _get_nifty50_quote()
+
     return json.dumps({
         "initialized": True,
         "last_run": dict(last_run) if last_run else None,
@@ -1500,6 +1525,8 @@ def get_status(data_dir: str) -> str:
             "exposure_pct": round(last_equity["exposure_pct"], 1) if last_equity else 0.0,
             "open_positions": mock_summary["open_positions"],
             "bench_close": round(last_run["bench_close"], 2) if last_run and last_run["bench_close"] else 0.0,
+            "nifty50_close": n50_close,
+            "nifty50_chg_pct": n50_chg,
             "market_state": last_run["market_state"] if last_run else "UNKNOWN",
             "run_date": last_run["run_date"] if last_run else ""
         },

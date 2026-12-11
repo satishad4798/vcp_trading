@@ -271,13 +271,15 @@ fun MainAppScaffold(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Left: Benchmark Ticker + Market Regime Badge + Date
+                    // Left: Benchmark Ticker + Market Regime Badge
+                    val nifty50Close = portfolio?.optDouble("nifty50_close", 0.0)?.takeIf { it > 0 } ?: benchClose
+                    val nifty50ChgPct = portfolio?.optDouble("nifty50_chg_pct", 0.0) ?: 0.0
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.weight(1f)
                     ) {
                         Text(
-                            "NIFTY 500",
+                            "NIFTY 50",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -285,12 +287,25 @@ fun MainAppScaffold(
                         )
                         Spacer(modifier = Modifier.width(5.dp))
                         Text(
-                            if (benchClose > 0) fmtIn(benchClose) else "23,949.35",
+                            if (nifty50Close > 0) fmtIn(nifty50Close) else "--",
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             softWrap = false
                         )
+                        if (nifty50Close > 0) {
+                            Spacer(modifier = Modifier.width(4.dp))
+                            val chgColor = if (nifty50ChgPct >= 0) Color(0xFF00C087) else Color(0xFFFF5252)
+                            val sign = if (nifty50ChgPct >= 0) "+" else ""
+                            Text(
+                                "(${sign}${String.format("%.2f", nifty50ChgPct)}%)",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = chgColor,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
                         Spacer(modifier = Modifier.width(6.dp))
                         Badge(
                             containerColor = if (marketState == "STRONG") Color(0xFF00C087).copy(alpha = 0.2f)
@@ -305,16 +320,6 @@ fun MainAppScaffold(
                                 maxLines = 1,
                                 softWrap = false,
                                 modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                            )
-                        }
-                        if (runDate.length >= 10) {
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                "• ${runDate.substring(5)}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                softWrap = false
                             )
                         }
                     }
