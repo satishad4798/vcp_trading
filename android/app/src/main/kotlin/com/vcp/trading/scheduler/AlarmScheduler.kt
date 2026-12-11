@@ -17,20 +17,40 @@ object AlarmScheduler {
     const val REQUEST_CODE_REAL_AI_ALARM = 1002
     val IST_ZONE: ZoneId = ZoneId.of("Asia/Kolkata")
 
-    // Two daily full scans: 12:00 IST (mid-day) and 15:05 IST (pre-close)
-    val SCAN_WINDOWS: List<LocalTime> = listOf(
-        LocalTime.of(12, 0, 0),
-        LocalTime.of(15, 5, 0)
-    )
-    // Daily 14:00 IST active Real Holdings AI Review (does NOT re-run full 12:00 scanner)
-    val REAL_AI_TIME: LocalTime = LocalTime.of(14, 0, 0)
+    // Default daily scan windows & Real AI time (overridable in Advanced Settings)
+    val DEFAULT_SCAN_1: LocalTime = LocalTime.of(12, 0, 0)
+    val DEFAULT_SCAN_2: LocalTime = LocalTime.of(15, 5, 0)
+    val DEFAULT_REAL_AI_TIME: LocalTime = LocalTime.of(14, 0, 0)
+
+    fun parseTimeOrDefault(raw: String?, fallback: LocalTime): LocalTime {
+        if (raw.isNullOrBlank()) return fallback
+        return runCatching {
+            val parts = raw.trim().split(":")
+            val h = parts[0].toInt().coerceIn(0, 23)
+            val m = parts.getOrElse(1) { "0" }.toInt().coerceIn(0, 59)
+            LocalTime.of(h, m, 0)
+        }.getOrDefault(fallback)
+    }
+
+    fun getScanWindows(context: Context): List<LocalTime> {
+        val prefs = context.getSharedPreferences("vcp_prefs", Context.MODE_PRIVATE)
+        val t1 = parseTimeOrDefault(prefs.getString("adv_scan1_time", "12:00"), DEFAULT_SCAN_1)
+        val t2 = parseTimeOrDefault(prefs.getString("adv_scan2_time", "15:05"), DEFAULT_SCAN_2)
+        return listOf(t1, t2).distinct().sorted()
+    }
+
+    fun getRealAiTime(context: Context): LocalTime {
+        val prefs = context.getSharedPreferences("vcp_prefs", Context.MODE_PRIVATE)
+        return parseTimeOrDefault(prefs.getString("adv_real_ai_time", "14:00"), DEFAULT_REAL_AI_TIME)
+    }
 
     fun scheduleNextDailyAlarm(context: Context) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        val windows = getScanWindows(context)
 
         val nowIst = ZonedDateTime.now(IST_ZONE)
         var targetDate = nowIst.toLocalDate()
-        var targetTime = SCAN_WINDOWS.firstOrNull { t ->
+        var targetTime = windows.firstOrNull { t ->
             nowIst.toLocalTime().isBefore(t)
         }
 
@@ -41,7 +61,7 @@ object AlarmScheduler {
             while (targetDate.dayOfWeek == DayOfWeek.SATURDAY || targetDate.dayOfWeek == DayOfWeek.SUNDAY) {
                 targetDate = targetDate.plusDays(1)
             }
-            targetTime = SCAN_WINDOWS.first()
+            targetTime = windows.first()
         }
 
         val targetDateTime = ZonedDateTime.of(targetDate, targetTime, IST_ZONE)
@@ -83,10 +103,11 @@ object AlarmScheduler {
 
     fun scheduleNextRealAiAlarm(context: Context) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        val realAiTime = getRealAiTime(context)
 
         val nowIst = ZonedDateTime.now(IST_ZONE)
         var targetDate = nowIst.toLocalDate()
-        if (!nowIst.toLocalTime().isBefore(REAL_AI_TIME) ||
+        if (!nowIst.toLocalTime().isBefore(realAiTime) ||
             targetDate.dayOfWeek == DayOfWeek.SATURDAY ||
             targetDate.dayOfWeek == DayOfWeek.SUNDAY
         ) {
@@ -96,7 +117,7 @@ object AlarmScheduler {
             }
         }
 
-        val targetDateTime = ZonedDateTime.of(targetDate, REAL_AI_TIME, IST_ZONE)
+        val targetDateTime = ZonedDateTime.of(targetDate, realAiTime, IST_ZONE)
         val triggerAtMillis = targetDateTime.toInstant().toEpochMilli()
 
         val intent = Intent(context, DailyAlarmReceiver::class.java).apply {

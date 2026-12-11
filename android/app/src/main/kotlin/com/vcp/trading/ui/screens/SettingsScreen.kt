@@ -805,6 +805,31 @@ fun SettingsScreen(
                     }
                 }
             }
+
+            var showAdvancedSettings by remember { mutableStateOf(false) }
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("⚙️ Advanced Settings", fontWeight = FontWeight.Bold)
+                        Text(
+                            "Daily alert/scan times, VCP filter link, and risk/VCP parameters",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Button(onClick = { showAdvancedSettings = true }) {
+                        Text("Open →", fontSize = 12.sp)
+                    }
+                }
+            }
+            if (showAdvancedSettings) {
+                AdvancedSettingsDialog(onDismiss = { showAdvancedSettings = false })
+            }
         }
     }
 
