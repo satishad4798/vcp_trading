@@ -116,6 +116,7 @@ MARKET_RSS_FEEDS = (
     ("Economic Times", "https://economictimes.indiatimes.com/markets/stocks/rssfeeds/2146842.cms"),
     ("LiveMint", "https://www.livemint.com/rss/markets"),
     ("Moneycontrol", "https://www.moneycontrol.com/rss/MCtopnews.xml"),
+    ("Zerodha Pulse", "https://pulse.zerodha.com/feed.php"),
 )
 
 _NEWS_STOPWORDS = frozenset({
@@ -584,7 +585,26 @@ def fetch_market_rss_pool(
         for f in concurrent.futures.as_completed(futs):
             collected.extend(f.result())
 
+    macro_keywords = (
+        "war ", "conflict", "missile", "sanction", "tariff", "crude oil", "opec",
+        "rbi ", "repo rate", "sebi ", "gst ", "excise duty", "export ban",
+        "windfall tax", "ai bubble", "fed rate", "union budget", "regulatory curb",
+    )
+    macro_saved = 0
     for full_title, link, pub_str, desc_raw in collected:
+        lower_t = full_title.lower()
+        if macro_saved < 5 and any(mk in lower_t for mk in macro_keywords):
+            if _insert_news_if_unique(
+                conn,
+                "MACRO",
+                full_title,
+                link,
+                pub_str,
+                scope="MACRO",
+                critical_only=False,
+                summary=desc_raw,
+            ):
+                macro_saved += 1
         for sym in symbols:
             sym_u = sym.upper()
             cname = company_names.get(sym_u, "")

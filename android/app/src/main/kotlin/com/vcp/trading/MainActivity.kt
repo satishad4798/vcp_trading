@@ -53,6 +53,7 @@ import com.vcp.trading.ui.components.StockSearchDialog
 import com.vcp.trading.ui.components.TOUR_STEPS
 import com.vcp.trading.ui.components.shouldAutoRunFirstScan
 import com.vcp.trading.ui.components.shouldShowOnboarding
+import com.vcp.trading.ui.screens.AgentScreen
 import com.vcp.trading.ui.screens.ChartsHubDialog
 import com.vcp.trading.ui.screens.NewsFeedScreen
 import com.vcp.trading.ui.screens.NotificationReaderDialog
@@ -415,8 +416,8 @@ fun MainAppScaffold(
                 NavigationBarItem(
                     selected = !showChartsHub && selectedTab == 2,
                     onClick = { selectedTab = 2 },
-                    icon = { Icon(Icons.Filled.Bookmark, contentDescription = "Shadow") },
-                    label = { Text("Shadow", maxLines = 1, softWrap = false, fontSize = 10.sp) },
+                    icon = { Icon(Icons.Filled.AutoAwesome, contentDescription = "Agent") },
+                    label = { Text("Agent", maxLines = 1, softWrap = false, fontSize = 10.sp) },
                     modifier = Modifier.onGloballyPositioned { tourTargets["nav_shadow"] = it.boundsInRoot() }
                 )
                 NavigationBarItem(
@@ -476,11 +477,10 @@ fun MainAppScaffold(
                         showChartsHub = true
                     }
                 )
-                2 -> PortfolioScreen(
+                2 -> AgentScreen(
                     bridge = bridge,
                     statusJson = statusJson,
-                    onRefresh = { onRefreshRequested() },
-                    mode = "shadow"
+                    onRefresh = { onRefreshRequested() }
                 )
                 3 -> TradePlanScreen(
                     bridge = bridge,
@@ -585,7 +585,8 @@ fun MainAppScaffold(
                                 showOnboardingDemo = true
                             },
                             activeTourTarget = activeTourKey,
-                            onRegisterTourTarget = { key, rect -> tourTargets[key] = rect }
+                            onRegisterTourTarget = { key, rect -> tourTargets[key] = rect },
+                            bridge = bridge
                         )
                     }
                 }

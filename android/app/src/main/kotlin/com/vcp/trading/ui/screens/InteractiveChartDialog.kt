@@ -213,17 +213,7 @@ fun InteractiveChartDialog(
                     FilterChip(
                         selected = selectedChartMode == 4,
                         onClick = { selectedChartMode = 4 },
-                        label = { Text("📈 TV", fontSize = 11.sp) }
-                    )
-                    FilterChip(
-                        selected = selectedChartMode == 1,
-                        onClick = { selectedChartMode = 1 },
-                        label = { Text("⚡ 1D", fontSize = 11.sp) }
-                    )
-                    FilterChip(
-                        selected = selectedChartMode == 2,
-                        onClick = { selectedChartMode = 2 },
-                        label = { Text("5D", fontSize = 11.sp) }
+                        label = { Text("📈 TV In-App", fontSize = 11.sp) }
                     )
                     if (hasDossier) {
                         FilterChip(

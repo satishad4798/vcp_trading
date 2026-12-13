@@ -14,11 +14,13 @@ import org.json.JSONObject
 object NotificationHelper {
     private const val GROUP_NEGATIVE = "vcp_group_negative"
     private const val GROUP_REAL_AI = "vcp_group_real_ai"
+    private const val GROUP_AGENT = "vcp_group_agent"
     private const val GROUP_POSITIVE = "vcp_group_positive"
 
     private const val SUMMARY_ID_NEGATIVE = 9101
     private const val SUMMARY_ID_REAL_AI = 9102
     private const val SUMMARY_ID_POSITIVE = 9103
+    private const val SUMMARY_ID_AGENT = 9104
 
     fun postFromArray(context: Context, arr: JSONArray?) {
         if (arr == null || arr.length() == 0) return
@@ -45,6 +47,7 @@ object NotificationHelper {
             "TOP_PICKS" -> 2500
             "REAL_AI_REVIEW" -> 2700
             "NEGATIVE_ALERT" -> 2800
+            "AGENT_TRADE" -> 2900
             else -> 2600
         }
         val notifId = baseId + (if (symbol.isNotBlank()) (symbol.hashCode() and 0x7F) else offset)
@@ -55,6 +58,9 @@ object NotificationHelper {
         val isRealAi = explicitGroup == "real_ai" ||
             kind == "REAL_AI_REVIEW" ||
             category == "REAL_AI"
+        val isAgent = explicitGroup == "agent" ||
+            kind == "AGENT_TRADE" ||
+            category == "AGENT_TRADE"
 
         val (channelId, groupKey, summaryId, summaryTitle) = when {
             isNegative -> Quad(
@@ -62,6 +68,12 @@ object NotificationHelper {
                 GROUP_NEGATIVE,
                 SUMMARY_ID_NEGATIVE,
                 "🚨 Negative Alerts & Risk News"
+            )
+            isAgent -> Quad(
+                VcpApp.CHANNEL_ALERTS,
+                GROUP_AGENT,
+                SUMMARY_ID_AGENT,
+                "🤖 Autonomous Agent Trades"
             )
             isRealAi -> Quad(
                 VcpApp.CHANNEL_AI_REVIEWS,

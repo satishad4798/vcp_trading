@@ -402,6 +402,7 @@
     </div>
     <div class="controls">
       <span class="sync-status" id="sync-status">Checking sync...</span>
+      <button id="reports-btn" onclick="openReportsModal()" title="Market & Portfolio Reports">📋 Reports</button>
       <button id="news-btn" onclick="openNewsPage()" title="Stock News (7d)">📰 News</button>
       <button id="notif-btn" onclick="openNotificationsModal()" title="Notification Logs">🔔 <span id="notif-badge" class="pill pill-red" style="display:none;margin-left:4px;">0</span></button>
       <button class="primary" id="sync-btn" onclick="forceSync()">↻ Sync Drive</button>
@@ -412,7 +413,7 @@
   <nav class="main-nav">
     <button class="nav-btn active" data-page="actionable" onclick="setPage('actionable')">Actionable Plan</button>
     <button class="nav-btn" data-page="real" onclick="setPage('real')">Portfolio</button>
-    <button class="nav-btn" data-page="shadow" onclick="setPage('shadow')">Shadow Book</button>
+    <button class="nav-btn" data-page="shadow" onclick="setPage('shadow')">🤖 Agent Book</button>
     <button class="nav-btn" data-page="watchlist" onclick="setPage('watchlist')">Watchlist</button>
     <button class="nav-btn" data-page="charts" onclick="setPage('charts')">📊 Charts</button>
     <button class="nav-btn" data-page="orders" onclick="setPage('orders')">Orders &amp; History</button>
@@ -1417,6 +1418,43 @@
       return headerHtml + critNotifHtml + ((unreadHtml || readHtml || critNotifHtml) ? (unreadHtml + readHtml) : `<div class="empty">${filter === 'UNREAD' ? 'All caught up! No unread notifications. <button onclick="openNotificationsModal(\'ALL\')" style="margin-left:8px;">Show All History</button>' : 'No notifications in this filter.'}</div>`);
     }
 
+    function openReportsModal() {
+      let m = document.getElementById('reports-modal');
+      if (!m) {
+        m = document.createElement('div');
+        m.id = 'reports-modal';
+        m.className = 'modal-backdrop';
+        m.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.72);z-index:9999;display:flex;align-items:center;justify-content:center;';
+        m.innerHTML = `<div style="background:var(--card);color:var(--text);width:min(760px,94vw);max-height:88vh;border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:10px;border:1px solid var(--border);">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong style="font-size:16px;">📋 Market & Portfolio Reports</strong>
+            <div style="display:flex;gap:8px;">
+              <button onclick="refreshEodReport()">↻ Refresh EOD</button>
+              <button onclick="document.getElementById('reports-modal').style.display='none'">✕</button>
+            </div>
+          </div>
+          <div id="reports-body" style="overflow-y:auto;flex:1;display:flex;flex-direction:column;gap:10px;font-size:13px;">Loading...</div>
+        </div>`;
+        document.body.appendChild(m);
+      }
+      m.style.display = 'flex';
+      fetch('/api/reports').then(r => r.json()).then(d => {
+        const body = document.getElementById('reports-body');
+        const eods = d.eod_reports || [];
+        if (!eods.length) {
+          body.innerHTML = '<div style="color:var(--muted)">No EOD reports yet. Click ↻ Refresh EOD above.</div>';
+          return;
+        }
+        body.innerHTML = eods.map(r => `<div style="padding:10px;border:1px solid var(--border);border-radius:8px;background:rgba(255,255,255,0.03);">
+          <div style="font-weight:700;margin-bottom:4px;">${r.title || 'EOD Report'}</div>
+          <div style="color:var(--muted);font-size:12px;">${r.summary_text || ''}</div>
+        </div>`).join('');
+      });
+    }
+    function refreshEodReport() {
+      fetch('/api/reports/generate', { method: 'POST', headers: { 'X-VCP': '1' } })
+        .then(() => openReportsModal());
+    }
     function openNewsPage(filter = null) {
       if (STATE.page !== 'news') _prevPageBeforeNotifs = STATE.page;
       if (filter !== null) STATE.newsFilter = filter;
@@ -1613,6 +1651,12 @@
             ${rev.verdict ? `<span class="pill pill-green">${esc(rev.verdict)}</span>` : ''}
             ${Number(rev.target || 0) > 0 ? `<span class="green" style="font-weight:700;">Target ₹${fmtInt(rev.target)}</span>` : ''}
             ${rev.review_date ? `<span class="muted">Report Date: ${esc(rev.review_date)}</span>` : ''}
+            ${typeof rev.review_age_days === 'number' ? (() => {
+              const ad = rev.review_age_days;
+              const cls = ad >= 5 ? 'pill-red' : (ad >= 3 ? 'pill-amber' : 'pill-green');
+              const lbl = ad >= 5 ? `${ad}d old · Stale` : (ad === 0 ? 'Today' : `${ad}d old`);
+              return `<span class="pill ${cls}">${lbl}</span>`;
+            })() : ''}
           </div>
           ${sec('📋 Detailed Research Report', rev.detailed_report)}
           ${sec('📈 Setup &amp; Structure', rev.setup_summary)}
@@ -1879,7 +1923,7 @@
 
         return `
           <div class="card" style="cursor:pointer;" onclick="openStockHubModal('${esc(s.symbol)}')">
-            <div class="card-head">
+            <div class="card-head" style="flex-wrap:wrap;gap:6px;">
               <div class="sym-wrap">
                 ${showRank ? `<span class="rank-tag ${s.is_top_pick ? 'top' : ''}">${s.is_top_pick ? '🔥 #' : '#'}${showRank}</span>` : ''}
                 ${s.is_favorite ? `<span style="color:var(--amber);font-size:14px;">★</span>` : ''}
@@ -1887,8 +1931,14 @@
                 <span class="pill ${actPill}">${esc(act)}</span>
                 ${freshPill}
               </div>
-              <div style="display:flex;gap:6px;align-items:center;" onclick="event.stopPropagation()">
-                <button onclick="openDeepAiModal('${esc(s.symbol)}')" title="Deep AI Research">${(s.deep_ai?.grade || DATA?.deep_ai_reviews?.[s.symbol]?.grade) ? `✨ Deep (${esc(s.deep_ai?.grade || DATA?.deep_ai_reviews?.[s.symbol]?.grade)})` : '✨ Deep AI'}</button>
+              <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;" onclick="event.stopPropagation()">
+                <button onclick="openDeepAiModal('${esc(s.symbol)}')" title="Deep AI Research">${(() => {
+                  const dr = s.deep_ai || DATA?.deep_ai_reviews?.[s.symbol];
+                  if (!dr?.grade) return '✨ Deep AI';
+                  const ad = dr.review_age_days;
+                  const ageStr = typeof ad === 'number' ? (ad >= 5 ? ` · ${ad}d Stale` : (ad === 0 ? ' · Today' : ` · ${ad}d`)) : '';
+                  return `✨ Deep (${esc(dr.grade)}${ageStr})`;
+                })()}</button>
                 <button onclick="openChartModal('${esc(s.symbol)}','${esc(s.chart_path || '')}',${s.pivot || 0},${s.stop || 0},${s.close || 0},'tv')">📊 Chart</button>
                 <button onclick="openTvExternal('${esc(s.symbol)}')">TV ↗</button>
               </div>
@@ -2273,31 +2323,15 @@
     }
 
     function renderOrders() {
-      const openOrders = DATA.open_orders || [];
       const realClosed = (DATA.executed_trades || []).filter(t => (t.account || 'MOCK') === 'REAL');
-      const shadowItems = (DATA.shadow_tracker?.items) || [];
-      const openCount = shadowItems.filter(x => x.status !== 'STOPPED_OUT').length;
-      const buyZoneCount = shadowItems.filter(x => x.status === 'IN_BUY_ZONE').length;
-      const closedCount = shadowItems.filter(x => x.status === 'STOPPED_OUT').length;
+      const ab = DATA.agent_book || {};
+      const agSum = ab.summary || {};
+      const agOpen = ab.open_positions || [];
+      const agClosed = ab.closed_trades || [];
+      const ordTab = (STATE.ordTab === 'agent') ? 'agent' : 'real';
 
       let bodyHtml = '';
-      if (STATE.ordTab === 'open') {
-        bodyHtml = openOrders.length ? `<div class="grid">${openOrders.map(o => `
-          <div class="card">
-            <div class="card-head">
-              <div class="sym-wrap"><span class="sym">${esc(o.symbol)}</span><span class="pill pill-blue">${esc(o.kind || 'BUY-STOP')}</span></div>
-              <div style="display:flex;gap:6px;">
-                <button onclick="openChartModal('${esc(o.symbol)}','',${o.trigger},${o.stop},${o.trigger},'tv')">📊</button>
-                <button onclick="openTvExternal('${esc(o.symbol)}')">TV ↗</button>
-              </div>
-            </div>
-            <div class="stats-3">
-              <div><div class="metric-label">Trigger</div><div class="v">₹${fmtNum(o.trigger)}</div></div>
-              <div><div class="metric-label">Stop Loss</div><div class="v red">₹${fmtNum(o.stop)}</div></div>
-              <div style="text-align:right;"><div class="metric-label">Expires</div><div class="v">${esc(o.expires)}</div></div>
-            </div>
-          </div>`).join('')}</div>` : `<div class="empty">No active Buy-Stop orders.</div>`;
-      } else if (STATE.ordTab === 'real') {
+      if (ordTab === 'real') {
         const totPnl = realClosed.reduce((a, b) => a + (b.realized_pnl || 0), 0);
         const wins = realClosed.filter(b => (b.realized_pnl || 0) > 0).length;
         const winPct = realClosed.length ? (wins / realClosed.length) * 100 : 0;
@@ -2321,49 +2355,42 @@
               </div>`).join('')}
           </div>` : `<div class="empty">No closed Real Trades yet.</div>`;
       } else {
-        const filtered = STATE.ordFilter === 'OPEN' ? shadowItems.filter(x => x.status !== 'STOPPED_OUT')
-          : STATE.ordFilter === 'BUY_ZONE' ? shadowItems.filter(x => x.status === 'IN_BUY_ZONE')
-          : STATE.ordFilter === 'CLOSED' ? shadowItems.filter(x => x.status === 'STOPPED_OUT')
-          : shadowItems;
-
+        const agTotal = Number(agSum.total_pnl || 0);
+        const agBooked = Number(agSum.realized_pnl || 0);
+        const agUnreal = Number(agSum.unrealized_pnl || 0);
         bodyHtml = `
-          <div class="chip-row" style="margin-bottom:14px;">
-            <div class="chip ${STATE.ordFilter === 'ALL' ? 'active' : ''}" onclick="STATE.ordFilter='ALL';render()">All (${shadowItems.length})</div>
-            <div class="chip ${STATE.ordFilter === 'OPEN' ? 'active' : ''}" onclick="STATE.ordFilter='OPEN';render()">Open (${openCount})</div>
-            <div class="chip ${STATE.ordFilter === 'BUY_ZONE' ? 'active' : ''}" onclick="STATE.ordFilter='BUY_ZONE';render()">In Buy Zone (${buyZoneCount})</div>
-            <div class="chip ${STATE.ordFilter === 'CLOSED' ? 'active' : ''}" onclick="STATE.ordFilter='CLOSED';render()">Closed / Stopped (${closedCount})</div>
+          <div class="summary-card" style="margin-bottom:14px;">
+            <div><div class="metric-label">Total P&amp;L</div><div class="metric-val ${cls(agTotal)}">${sign(agTotal)}₹${fmtNum(agTotal)}</div></div>
+            <div><div class="metric-label">Booked (Realized)</div><div class="metric-val ${cls(agBooked)}">${sign(agBooked)}₹${fmtNum(agBooked)}</div></div>
+            <div><div class="metric-label">Unrealized</div><div class="metric-val ${cls(agUnreal)}">${sign(agUnreal)}₹${fmtNum(agUnreal)}</div></div>
+            <div><div class="metric-label">Active / Closed</div><div class="metric-val">${agOpen.length} / ${agClosed.length}</div></div>
           </div>
-          <div class="grid">
-            ${filtered.map(item => `
+          ${(!agOpen.length && !agClosed.length) ? '<div class="empty">No Agent trades executed yet.</div>' : `<div class="grid">
+            ${agOpen.map(t => `
               <div class="card">
                 <div class="card-head">
-                  <div class="sym-wrap">
-                    <span class="sym">${esc(item.symbol)}</span>
-                    ${statusBadge(item)}
-                  </div>
-                  <div style="display:flex;gap:6px;align-items:center;">
-                    <button onclick="openChartModal('${esc(item.symbol)}','${esc(item.chart_path || '')}',${item.pivot},${item.stop},${item.current_price},'tv')">📊</button>
-                    <button onclick="openTvExternal('${esc(item.symbol)}')">TV ↗</button>
-                  </div>
+                  <div><span class="sym">${esc(t.symbol)}</span> <span class="pill pill-green">ACTIVE</span></div>
+                  <span style="font-weight:700;" class="${cls(t.unrealized_pnl)}">${sign(t.unrealized_pnl)}₹${fmtNum(t.unrealized_pnl)} (${t.current_r || 0}R)</span>
                 </div>
-                <div class="row-line">
-                  <span class="muted">P&amp;L: ${sign(item.pnl_amount)}₹${fmtInt(item.pnl_amount)} (Standard ₹1L Size)</span>
-                  <span style="font-weight:700;" class="${cls(item.current_pnl_pct)}">${sign(item.current_pnl_pct)}${fmtNum(item.current_pnl_pct)}% (${sign(item.current_r)}${fmtNum(item.current_r)}R)</span>
-                </div>
-                <ul class="bullets" style="border-top:1px solid var(--border);padding-top:8px;">
-                  ${(item.lifecycle_events || []).map(ev => `<li>${esc(ev)}</li>`).join('')}
-                </ul>
+                <div class="muted" style="font-size:12px;">Qty ${t.qty_open} · Entry ₹${fmtNum(t.entry_price)} · LTP ₹${fmtNum(t.ltp)} · SL ₹${fmtNum(t.current_stop)}</div>
               </div>`).join('')}
-          </div>
+            ${agClosed.map(t => `
+              <div class="card">
+                <div class="card-head">
+                  <div><span class="sym">${esc(t.symbol)}</span> <span class="pill">CLOSED</span></div>
+                  <span style="font-weight:700;" class="${cls(t.realized_pnl)}">${sign(t.realized_pnl)}₹${fmtNum(t.realized_pnl)} (${t.r_multiple || 0}R)</span>
+                </div>
+                <div class="muted" style="font-size:12px;">Entry ₹${fmtNum(t.entry_price)} → Exit ₹${fmtNum(t.avg_exit_price)} • ${t.holding_days || 0}d • ${esc(t.exit_reason)}</div>
+              </div>`).join('')}
+          </div>`}
         `;
       }
 
       return `
         <div class="subtabs">
           <div class="chip-row">
-            <div class="chip ${STATE.ordTab === 'open' ? 'active' : ''}" onclick="STATE.ordTab='open';render()">Open (${openOrders.length})</div>
-            <div class="chip ${STATE.ordTab === 'real' ? 'active' : ''}" onclick="STATE.ordTab='real';render()">Real (${realClosed.length})</div>
-            <div class="chip ${STATE.ordTab === 'history' ? 'active' : ''}" onclick="STATE.ordTab='history';render()">Shadow (${shadowItems.length})</div>
+            <div class="chip ${ordTab === 'real' ? 'active' : ''}" onclick="STATE.ordTab='real';render()">Real (${realClosed.length})</div>
+            <div class="chip ${ordTab === 'agent' ? 'active' : ''}" onclick="STATE.ordTab='agent';render()">Agent (${agOpen.length + agClosed.length})</div>
           </div>
         </div>
         ${bodyHtml}
@@ -2565,6 +2592,17 @@
       if (!items.length) {
         ov.innerHTML = `<div class="focus-topbar"><b>Focus Charts</b><button onclick="closeFocusMode()">✕ Esc</button></div><div class="empty">No stocks in ${esc(STATE.chartsSource)}.</div>`;
         ov.classList.add('open');
+
+      if (STATE.focusUseTv === true) {
+        const host = document.getElementById('focus-chart-host');
+        if (host) {
+          host.innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;gap:12px;color:var(--muted);">
+            <div style="font-size:14px;">TradingView's embed widget does not support NSE symbols (<code>NSE:${esc(sym)}</code>).</div>
+            <button class="primary" onclick="openTvExternal('${esc(sym)}')">Open ${esc(sym)} in TradingView ↗</button>
+          </div>`;
+        }
+        return;
+      }
         return;
       }
       if (STATE.focusIndex >= items.length) STATE.focusIndex = 0;
@@ -2591,11 +2629,11 @@
             <span class="muted" style="font-size:12px;">#${showRank} · LTP ₹${fmtNum(s.close)} · ${s.buy_price > 0 ? `Bought ₹${fmtNum(s.buy_price)}` : `P ₹${fmtNum(s.pivot)}`} · SL ₹${fmtNum(s.stop, 1)}${s.vcp_score ? ` · VCP ${s.vcp_score}/5 · RS ${Math.round(s.rs || 0)}` : ''}</span>
           </div>
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-            <div class="chip ${STATE.chartsRange === '6mo' ? 'active' : ''}" onclick="STATE.chartsRange='6mo';renderFocusOverlay()">6M VCP</div>
+            <div class="chip ${STATE.focusUseTv === true ? 'active' : ''}" onclick="STATE.focusUseTv=true;renderFocusOverlay()">📈 TradingView</div>
+            <div class="chip ${STATE.focusUseTv !== true ? 'active' : ''}" onclick="STATE.focusUseTv=false;renderFocusOverlay()">📐 VCP Chart</div>
+            <div class="chip ${STATE.focusUseTv !== true && STATE.chartsRange === '6mo' ? 'active' : ''}" onclick="STATE.focusUseTv=false;STATE.chartsRange='6mo';renderFocusOverlay()">6M VCP</div>
             <div class="chip ${STATE.chartsRange === '1y' ? 'active' : ''}" onclick="STATE.chartsRange='1y';renderFocusOverlay()">1Y</div>
-            <div class="chip ${STATE.chartsRange === 'max' ? 'active' : ''}" onclick="STATE.chartsRange='max';renderFocusOverlay()">All</div>
-            <div class="chip ${STATE.chartsRange === '1d' ? 'active' : ''}" onclick="STATE.chartsRange='1d';renderFocusOverlay()">1D</div>
-            <div class="chip ${STATE.chartsRange === '5d' ? 'active' : ''}" onclick="STATE.chartsRange='5d';renderFocusOverlay()">5D</div>
+            <div class="chip ${STATE.focusUseTv !== true && STATE.chartsRange === 'max' ? 'active' : ''}" onclick="STATE.focusUseTv=false;STATE.chartsRange='max';renderFocusOverlay()">All</div>
             <button onclick="openKiteChart('${esc(sym)}')">Kite ↗</button>
             <button onclick="openTvExternal('${esc(sym)}')">TV ↗</button>
             <button onclick="stepFocus(1)" title="Next (→)">Next ▶</button>
@@ -2610,6 +2648,17 @@
         </div>
       `;
       ov.classList.add('open');
+
+      if (STATE.focusUseTv === true) {
+        const host = document.getElementById('focus-chart-host');
+        if (host) {
+          host.innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;gap:12px;color:var(--muted);">
+            <div style="font-size:14px;">TradingView's embed widget does not support NSE symbols (<code>NSE:${esc(sym)}</code>).</div>
+            <button class="primary" onclick="openTvExternal('${esc(sym)}')">Open ${esc(sym)} in TradingView ↗</button>
+          </div>`;
+        }
+        return;
+      }
 
       const stage = document.getElementById('focus-stage');
       if (stage) {
@@ -2662,13 +2711,156 @@
       else if (e.key === '5') { STATE.chartsRange = 'max'; renderFocusOverlay(); }
     });
 
+    function renderAgentBook() {
+      const ab = DATA.agent_book || {};
+      const sum = ab.summary || {};
+      const cfg = ab.config || {};
+      const hist = ab.config_history || [];
+      const edgeBuckets = ab.edge_buckets || [];
+      const sectorCooldowns = ab.sector_cooldowns || [];
+      const openPos = ab.open_positions || [];
+      const watch = ab.watchlist || [];
+      const refs = ab.reflections || [];
+      const decs = ab.recent_decisions || [];
+      const sub = STATE.agentSubTab || 'active';
+      const eq = Number(sum.equity || 1000000);
+      const cash = Number(sum.cash || 1000000);
+      const depPct = Number(sum.deployed_pct || 0);
+      const pnl = Number(sum.total_pnl || 0);
+      const pnlPct = Number(sum.total_pnl_pct || 0);
+      const bookedPnl = Number(sum.realized_pnl || 0);
+      const unrealPnl = Number(sum.unrealized_pnl || 0);
+      const pCol = pnl >= 0 ? 'var(--green)' : 'var(--red)';
+      const bCol = bookedPnl >= 0 ? 'var(--green)' : 'var(--red)';
+      const uCol = unrealPnl >= 0 ? 'var(--green)' : 'var(--red)';
+      const sign = pnl >= 0 ? '+' : '';
+      const bSign = bookedPnl >= 0 ? '+' : '';
+      const uSign = unrealPnl >= 0 ? '+' : '';
+      const rules = cfg.learned_rules || [];
+
+      let bodyHtml = '';
+      if (sub === 'active') {
+        bodyHtml = !openPos.length
+          ? `<div class="card"><div class="muted">Agent is holding 100% cash (₹${fmtNum(cash)}). Cash is a valid position when setups don't clear tuned thresholds.</div></div>`
+          : `<div class="grid">${openPos.map(t => {
+              const tpnl = Number(t.unrealized_pnl || 0);
+              const tcol = tpnl >= 0 ? 'var(--green)' : 'var(--red)';
+              const tsgn = tpnl >= 0 ? '+' : '';
+              return `<div class="card">
+                <div style="display:flex;justify-content:space-between;align-items:center;">
+                  <div><strong style="font-size:15px;">${esc(t.symbol)}</strong> <span class="pill pill-green">${t.scaled_in ? 'SCALED' : `STARTER ${Math.round(t.starter_tranche_pct || 5)}%`}</span> <span class="muted" style="font-size:11px;">${t.holding_days || 0}d · v${t.config_version || 1}</span></div>
+                  <strong style="color:${tcol};">${tsgn}₹${fmtNum(tpnl)} (${tsgn}${Number(t.pnl_pct || 0).toFixed(2)}% · ${tsgn}${t.current_r || 0}R)</strong>
+                </div>
+                <div style="font-size:12px;margin-top:4px;"><b>Invested ₹${fmtNum(t.invested || (t.qty_open * t.entry_price))}</b> <span class="muted">(Val ₹${fmtNum(t.current_value || (t.qty_open * t.ltp))}) · Qty ${t.qty_open}</span></div>
+                <div class="muted" style="font-size:12px;margin-top:2px;">Entry ₹${fmtNum(t.entry_price)} · LTP ₹${fmtNum(t.ltp)} · SL ₹${fmtNum(t.current_stop)} · Target ₹${fmtNum(t.target_price)}</div>
+                ${t.entry_reasoning ? `<div style="font-size:12px;margin-top:6px;">💡 <b>Thesis:</b> ${esc(t.entry_reasoning)}</div>` : ''}
+                ${t.next_step ? `<div style="font-size:12px;margin-top:4px;color:var(--accent);">🎯 <b>Next Step:</b> ${esc(t.next_step)}</div>` : ''}
+              </div>`;
+            }).join('')}</div>`;
+      } else if (sub === 'watch') {
+        bodyHtml = !watch.length
+          ? `<div class="card"><div class="muted">Agent Watchlist is empty. Click ▶ Run Agent to scan and stalk candidates.</div></div>`
+          : `<div class="grid">${watch.map(w => `<div class="card">
+              <div style="display:flex;justify-content:space-between;align-items:center;">
+                <div><strong style="font-size:15px;">${esc(w.symbol)}</strong> <span class="pill ${w.status === 'READY' ? 'pill-amber' : ''}">${esc(w.status)}</span></div>
+                <span class="muted" style="font-size:12px;">Conf ${w.confidence || 50}% · LTP ₹${fmtNum(w.ltp)}</span>
+              </div>
+              <div class="muted" style="font-size:12px;margin-top:4px;">Trigger ₹${fmtNum(w.trigger_price)} · Planned SL ₹${fmtNum(w.planned_stop)} · Target ₹${fmtNum(w.planned_target)}</div>
+              ${w.reasoning ? `<div style="font-size:12px;margin-top:6px;">💡 <b>Thought:</b> ${esc(w.reasoning)}</div>` : ''}
+              ${w.next_step ? `<div style="font-size:12px;margin-top:4px;color:var(--accent);">🎯 <b>Plan:</b> ${esc(w.next_step)}</div>` : ''}
+            </div>`).join('')}</div>`;
+      } else {
+        bodyHtml = (!refs.length && !decs.length)
+          ? `<div class="card"><div class="muted">No closed-trade reflections or agent decision logs yet.</div></div>`
+          : `<div class="grid">
+              ${refs.map(r => {
+                const rew = Number(r.reward_score || 0);
+                const rTag = r.attribution_tag || r.verdict;
+                return `<div class="card">
+                <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;">
+                  <strong style="color:${r.verdict === 'WIN_REWARD' ? 'var(--green)' : (r.verdict === 'LOSS_PENALTY' ? 'var(--red)' : 'var(--amber)')};">${esc(r.symbol)} · ${esc(rTag)}</strong>
+                  <strong>Rew ${rew >= 0 ? '+' : ''}${rew.toFixed(1)}/10 · ₹${fmtNum(r.realized_pnl)} (${r.r_multiple}R)</strong>
+                </div>
+                <div class="muted" style="font-size:11.5px;margin-top:4px;">MFE +${r.mfe_pct}% · MAE ${r.mae_pct}% · Config v${r.config_version_before}→v${r.config_version_after}</div>
+                ${r.forensic_summary ? `<div style="font-size:11.5px;margin-top:4px;color:var(--accent);">🔎 ${esc(r.forensic_summary)}</div>` : ''}
+                <div style="font-size:12px;margin-top:5px;">🔄 <b>Lesson:</b> ${esc(r.lesson)}</div>
+              </div>`;
+              }).join('')}
+              ${decs.slice(0, 10).map(d => `<div class="card">
+                <div style="display:flex;justify-content:space-between;"><b>[${esc(d.cycle_date)}] ${esc(d.symbol)} — ${esc(d.action)}</b><span class="muted">v${d.config_version || 1}</span></div>
+                <div class="muted" style="font-size:12px;margin-top:4px;">${esc(d.reasoning || '')}</div>
+              </div>`).join('')}
+            </div>`;
+      }
+
+      return `
+        <div class="card" style="margin-bottom:12px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+            <div>
+              <div style="font-size:12px;color:var(--accent);font-weight:700;">🤖 Autonomous Swing Agent (Virtual ₹10,00,000)</div>
+              <div style="font-size:24px;font-weight:700;">₹${fmtNum(eq)} <span style="font-size:14px;color:${pCol};">${sign}₹${fmtNum(pnl)} (${sign}${pnlPct.toFixed(2)}%)</span></div>
+              <div style="font-size:12.5px;margin-top:4px;">Booked: <b style="color:${bCol};">${bSign}₹${fmtNum(bookedPnl)}</b> · Unrealized: <b style="color:${uCol};">${uSign}₹${fmtNum(unrealPnl)}</b> · Active: <b>${openPos.length}</b> · Closed: <b>${(ab.closed_trades || []).length}</b></div>
+              <div class="muted" style="font-size:12px;">Invested: ₹${fmtNum(sum.deployed || 0)} · Cash: ₹${fmtNum(cash)} (${(100 - depPct).toFixed(0)}% free) · Win: ${sum.win_rate || 0}% · Avg: ${sum.avg_r || 0}R · Rew: ${Number(sum.avg_reward || 0) >= 0 ? '+' : ''}${Number(sum.avg_reward || 0).toFixed(1)}/10 · Max DD: ${sum.max_drawdown_pct || 0}%</div>
+              ${sum.last_cycle_summary ? `<div style="font-size:12px;margin-top:4px;">${sum.last_cycle_date ? `[${esc(sum.last_cycle_date)}] ` : ''}${esc(sum.last_cycle_summary)}</div>` : ''}
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button class="primary" onclick="runAgentWeb()">▶ Run Agent</button>
+              <button onclick="copyAgentPromptWeb()">📋 Copy Prompt</button>
+              <button onclick="openPasteAgentModal()">📥 Paste JSON</button>
+              <button onclick="resetAgentBookWeb()" style="color:var(--red);">Reset Baseline</button>
+            </div>
+          </div>
+          <details style="margin-top:10px;padding-top:8px;border-top:1px solid var(--border);">
+            <summary style="cursor:pointer;font-weight:600;color:var(--accent);">🧠 Agent Brain v${cfg.version || 1} (${rules.length} Learned Rules) · SL ≤${cfg.stop_pct || 5}% · ATR ≤${cfg.max_atr_pct || 4.5}% · ${cfg.target_r || 2.5}R</summary>
+            <div style="margin-top:8px;font-size:12px;">
+              <div class="muted">Firm Risk: 1.5%/trade · Max Alloc ${cfg.max_alloc_pct || 10}% (₹1L cap) · VCP ≥${cfg.min_vcp || 3}/5 · RS ≥${cfg.min_rs || 70} · Scale +${cfg.scale_in_trigger_r || 1}R · Partial +${cfg.partial_profit_r || 2}R</div>
+              ${edgeBuckets.length ? `<div style="margin-top:6px;"><b style="color:var(--green);">Setup Edge Scoreboard:</b>${edgeBuckets.slice(0, 5).map(b => `<div class="muted">• ${esc(b.bucket_key)}: ${b.trades_count} trades, ${Math.round((b.win_count / Math.max(1, b.trades_count)) * 100)}% win, Avg ${b.avg_r}R, Rew ${Number(b.avg_reward) >= 0 ? '+' : ''}${Number(b.avg_reward).toFixed(1)}/10</div>`).join('')}</div>` : ''}
+              ${sectorCooldowns.length ? `<div style="margin-top:6px;"><b style="color:var(--red);">Active Sector Cooldowns:</b>${sectorCooldowns.map(sc => `<div style="color:var(--red);">• ${esc(sc.sector)} until ${esc(sc.cooldown_until)}</div>`).join('')}</div>` : ''}
+              <ul style="margin:6px 0 6px 18px;">${rules.map(r => `<li>${esc(r)}</li>`).join('')}</ul>
+              ${hist.slice(0, 4).map(h => `<div class="muted">v${h.version}: SL ${h.stop_pct}% | ATR ${h.max_atr_pct}% | ${esc(h.update_reason || '')}</div>`).join('')}
+            </div>
+          </details>
+        </div>
+        <div class="sub-tabs" style="margin-bottom:12px;">
+          <button class="sub-tab-btn ${sub === 'active' ? 'active' : ''}" onclick="STATE.agentSubTab='active';render()">Active (${openPos.length})</button>
+          <button class="sub-tab-btn ${sub === 'watch' ? 'active' : ''}" onclick="STATE.agentSubTab='watch';render()">Agent Watch (${watch.length})</button>
+          <button class="sub-tab-btn ${sub === 'loop' ? 'active' : ''}" onclick="STATE.agentSubTab='loop';render()">Loop Log (${refs.length})</button>
+        </div>
+        ${bodyHtml}
+      `;
+    }
+    function runAgentWeb() {
+      fetch('/api/agent/run', { method: 'POST', headers: { 'X-VCP': '1' } })
+        .then(r => r.json()).then(() => loadStatus(false));
+    }
+    function copyAgentPromptWeb() {
+      fetch('/api/agent/prompt').then(r => r.json()).then(d => {
+        if (d.prompt && navigator.clipboard) navigator.clipboard.writeText(d.prompt);
+        alert('Agent prompt copied to clipboard! Paste into Claude Code / LLM.');
+      });
+    }
+    function openPasteAgentModal() {
+      const txt = prompt('Paste Agent JSON response from Claude Code:');
+      if (!txt) return;
+      fetch('/api/agent/apply', {
+        method: 'POST',
+        headers: { 'X-VCP': '1', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ response_text: txt })
+      }).then(r => r.json()).then(() => loadStatus(false));
+    }
+    function resetAgentBookWeb() {
+      if (!confirm('Reset virtual Agent Book to ₹10,00,000 baseline?')) return;
+      fetch('/api/agent/reset', { method: 'POST', headers: { 'X-VCP': '1' } })
+        .then(() => loadStatus(false));
+    }
+
     function render() {
       const root = document.getElementById('app-root');
       if (!DATA) return;
       document.querySelectorAll('.wall-chart-host').forEach(destroyChartHost);
       if (STATE.page === 'actionable') root.innerHTML = renderTradePlan('actionable');
       else if (STATE.page === 'real') root.innerHTML = renderPortfolio('real');
-      else if (STATE.page === 'shadow') root.innerHTML = renderPortfolio('shadow');
+      else if (STATE.page === 'shadow') root.innerHTML = renderAgentBook();
       else if (STATE.page === 'watchlist') root.innerHTML = renderTradePlan('watchlist');
       else if (STATE.page === 'charts') root.innerHTML = renderChartsPage();
       else if (STATE.page === 'notifications') root.innerHTML = renderNotificationsPage();

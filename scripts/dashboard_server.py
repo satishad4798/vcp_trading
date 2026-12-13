@@ -424,6 +424,10 @@ class Handler(SimpleHTTPRequestHandler):
             qs = parse_qs(urlparse(self.path).query)
             sym = (qs.get("symbol") or [""])[0]
             return self._json({"success": True, "symbol": sym.upper(), "prompt": app_entry.export_deep_ai_prompt(str(ROOT), sym)})
+        if self.path.startswith("/api/reports"):
+            return self._json(json.loads(app_entry.get_reports(str(ROOT))))
+        if self.path.startswith("/api/agent/prompt"):
+            return self._json({"ok": True, "prompt": app_entry.export_agent_prompt_text(str(ROOT))})
         if self.path.startswith("/api/status"):
             sync_info = sync_from_drive(force=False)
             return self._json({
@@ -442,6 +446,21 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json({"error": "forbidden"}, 403)
         if self.path == "/api/sync-drive":
             return self._json(build_web_status(force_sync=True))
+        if self.path == "/api/reports/generate":
+            return self._json(json.loads(app_entry.generate_eod_report(str(ROOT), send_push=False)))
+        if self.path == "/api/agent/run":
+            return self._json(json.loads(app_entry.run_agent_daily(str(ROOT))))
+        if self.path == "/api/agent/apply":
+            length = int(self.headers.get("Content-Length") or 0)
+            raw_body = self.rfile.read(length).decode("utf-8") if length > 0 else "{}"
+            try:
+                body = json.loads(raw_body)
+            except Exception:
+                body = {}
+            resp_txt = str(body.get("response_text") or "")
+            return self._json(json.loads(app_entry.apply_agent_prompt_response(str(ROOT), resp_txt)))
+        if self.path == "/api/agent/reset":
+            return self._json(json.loads(app_entry.reset_agent_book(str(ROOT))))
         if self.path in ("/api/run-today", "/api/ai-review", "/api/sync-broker"):
             return self._json({
                 "disabled": True,

@@ -1454,7 +1454,24 @@ def get_status(data_dir: str) -> str:
         "WHERE d.review_date = (SELECT MAX(review_date) FROM deep_ai_reviews WHERE symbol = d.symbol) "
         "ORDER BY d.review_date DESC, d.symbol"
     ).fetchall()
-    deep_ai_map = {r["symbol"]: dict(r) for r in deep_ai_rows}
+    today_dt = datetime.now().date()
+    deep_ai_map = {}
+    for r in deep_ai_rows:
+        d = dict(r)
+        rdate_str = str(d.get("review_date") or "").strip()
+        age_days = None
+        if rdate_str:
+            try:
+                age_days = max(0, (today_dt - datetime.strptime(rdate_str[:10], "%Y-%m-%d").date()).days)
+            except Exception:
+                age_days = None
+        d["review_age_days"] = age_days
+        d["is_stale"] = bool(age_days is not None and age_days >= 5)
+        d["freshness"] = (
+            "STALE" if (age_days is not None and age_days >= 5)
+            else ("AGING" if (age_days is not None and age_days >= 3) else "FRESH")
+        )
+        deep_ai_map[r["symbol"]] = d
     fav_rows = conn.execute("SELECT symbol, added_at, source, snapshot_json FROM favorites ORDER BY added_at DESC").fetchall()
     fav_syms = {str(r["symbol"]).upper() for r in fav_rows}
     note_rows = conn.execute("SELECT symbol, note FROM stock_notes").fetchall()
@@ -1504,6 +1521,11 @@ def get_status(data_dir: str) -> str:
         favorites_list.append(fcard)
 
     strategy_analytics = _compute_strategy_analytics(conn, real_summary, executed_trades, tracker_data, latest_by_sym)
+    try:
+        from autonomous_agent.agent_engine import get_agent_book_status
+        agent_book = get_agent_book_status(conn, prices)
+    except Exception:
+        agent_book = None
     conn.close()
 
     n50_close, n50_chg = _get_nifty50_quote()
@@ -1547,6 +1569,7 @@ def get_status(data_dir: str) -> str:
         "ai_brief": {**dict(ai_brief_row), "advice_bullets": _advice_bullets(ai_brief_row["portfolio_advice"])} if ai_brief_row else None,
         "ad_hoc_checks": ad_hoc_checks,
         "shadow_tracker": tracker_data,
+        "agent_book": agent_book,
         "dashboard_path": str(root / "reports" / "dashboard.html")
     }, default=str)
 
@@ -2637,10 +2660,22 @@ def export_deep_ai_prompt(data_dir: str, symbol: str) -> str:
         if lr:
             market_state = lr["market_state"] or "UNKNOWN"
         nr = conn.execute(
-            "SELECT title, pub_date FROM seen_news WHERE symbol=? ORDER BY first_seen DESC LIMIT 5",
+            "SELECT title, pub_date, first_seen FROM seen_news WHERE symbol=? AND COALESCE(dismissed,0)=0 ORDER BY COALESCE(first_seen, pub_date, '') DESC LIMIT 12",
             (sym,),
         ).fetchall()
-        cached_news = [f"{r['title'].rsplit(' - ', 1)[0]} ({r['pub_date']})" for r in nr]
+        cname = str(sig_info.get("company_name") or "")
+        cutoff_3d = (datetime.now() - timedelta(days=3)).strftime("%Y-%m-%d")
+        cached_news = []
+        for r in nr:
+            raw_t = str(r["title"] or "")
+            d_str = str(r["first_seen"] or r["pub_date"] or "")[:10]
+            if d_str and d_str < cutoff_3d:
+                continue
+            if not real_monitor._headline_matches_symbol(sym, raw_t, company_name=cname):
+                continue
+            cached_news.append(f"{raw_t.rsplit(' - ', 1)[0]} ({r['pub_date']})")
+            if len(cached_news) >= 5:
+                break
         conn.close()
 
     _, df = yahoo_fetch.fetch_symbol_chart(sym, period="1y")
@@ -2688,12 +2723,23 @@ def record_deep_ai_review(data_dir: str, symbol: str, review_text: str) -> str:
         if not isinstance(payload, dict):
             return json.dumps({"success": False, "error": "Expected JSON object for deep AI report"})
         row_sym = str(payload.get("symbol") or sym).upper().strip()
+        raw_target = payload.get("target")
+        clean_target = ""
+        if raw_target is not None:
+            m_t = re.search(r"(\d[\d,]*(?:\.\d+)?)", str(raw_target))
+            if m_t:
+                try:
+                    clean_target = str(round(float(m_t.group(1).replace(",", "")), 2))
+                except Exception:
+                    clean_target = str(raw_target).strip()
+            else:
+                clean_target = str(raw_target).strip()
         record = {
             "review_date": today,
             "symbol": row_sym,
             "grade": str(payload.get("grade") or "B").strip(),
             "verdict": str(payload.get("verdict") or "WAIT").strip(),
-            "target": str(payload.get("target") or "").strip(),
+            "target": clean_target,
             "setup_summary": str(payload.get("setup_summary") or "").strip(),
             "volume_price_analysis": str(payload.get("volume_price_analysis") or "").strip(),
             "earnings_financials": str(payload.get("earnings_financials") or "").strip(),
@@ -2891,6 +2937,161 @@ def export_db_snapshot(data_dir: str, out_path: str) -> str:
         "last_run_date": last_run["run_date"] if last_run else "",
         "market_state": last_run["market_state"] if last_run else ""
     })
+
+
+def generate_eod_report(data_dir: str, send_push: bool = False) -> str:
+    """Generate and persist the End-of-Day Market, Portfolio & Movers report."""
+    from datetime import datetime, timedelta
+    status = json.loads(get_status(data_dir))
+    if not status.get("initialized"):
+        return json.dumps({"ok": False, "error": "Database not initialized"})
+
+    p = status.get("portfolio") or {}
+    real_p = status.get("real_portfolio") or {}
+    holdings = status.get("real_holdings") or []
+    signals = status.get("signals") or []
+    news_items = status.get("news_feed") or []
+
+    today = datetime.now().strftime("%Y-%m-%d")
+    n50_close = p.get("nifty50_close") or p.get("bench_close") or 0.0
+    n50_chg = float(p.get("nifty50_chg_pct") or 0.0)
+    regime = p.get("market_state") or "UNKNOWN"
+
+    # Portfolio movers & near-stop
+    sorted_h = sorted(holdings, key=lambda x: float(x.get("day_pnl_pct") or x.get("pnl_pct") or 0.0), reverse=True)
+    top_h_gainer = sorted_h[0] if sorted_h else None
+    top_h_loser = sorted_h[-1] if len(sorted_h) > 1 else None
+    near_stops = [
+        {"symbol": h.get("symbol"), "ltp": h.get("ltp"), "stop": h.get("stop")}
+        for h in holdings
+        if h.get("ltp") and h.get("stop") and float(h["ltp"]) > 0
+        and ((float(h["ltp"]) - float(h["stop"])) / float(h["ltp"]) * 100.0) <= 3.0
+    ]
+
+    # Watchlist / Plan movers
+    sig_with_chg = [s for s in signals if s.get("day_chg_pct") is not None or s.get("chg_pct") is not None]
+    for s in sig_with_chg:
+        if s.get("_chg") is None:
+            s["_chg"] = float(s.get("day_chg_pct") if s.get("day_chg_pct") is not None else (s.get("chg_pct") or 0.0))
+    sig_sorted = sorted(sig_with_chg, key=lambda s: s["_chg"], reverse=True)
+    top_gainers = [{"symbol": s.get("symbol"), "close": s.get("close"), "chg_pct": round(s["_chg"], 2)} for s in sig_sorted[:3]]
+    top_losers = [{"symbol": s.get("symbol"), "close": s.get("close"), "chg_pct": round(s["_chg"], 2)} for s in sig_sorted[-3:][::-1]]
+    vol_breakouts = [
+        {"symbol": s.get("symbol"), "close": s.get("close"), "vol_ratio": round(float(s.get("vol_ratio") or 0.0), 2)}
+        for s in signals if float(s.get("vol_ratio") or 0.0) >= 1.5
+    ][:5]
+
+    key_news = [
+        {"symbol": n.get("symbol"), "title": n.get("title"), "sentiment": n.get("sentiment")}
+        for n in news_items if str(n.get("impact") or "").upper() in ("CRITICAL", "HIGH")
+    ][:5]
+
+    day_pnl = float(real_p.get("day_pnl") or 0.0)
+    day_pct = float(real_p.get("day_pnl_pct") or 0.0)
+    title = f"EOD Report • {today}"
+    summary_parts = [f"Nifty 50 {n50_close:,.2f} ({n50_chg:+.2f}%) • {regime}"]
+    if holdings:
+        summary_parts.append(f"Portfolio Day: ₹{day_pnl:+,.0f} ({day_pct:+.2f}%)")
+    if top_h_gainer:
+        g_pct = float(top_h_gainer.get("day_pnl_pct") or top_h_gainer.get("pnl_pct") or 0.0)
+        summary_parts.append(f"Top Holding: {top_h_gainer.get('symbol')} ({g_pct:+.2f}%)")
+    summary_text = " | ".join(summary_parts)
+
+    payload = {
+        "report_date": today,
+        "market": {"nifty50_close": n50_close, "nifty50_chg_pct": n50_chg, "regime": regime},
+        "portfolio": {
+            "day_pnl": day_pnl,
+            "day_pnl_pct": day_pct,
+            "top_gainer": {"symbol": top_h_gainer.get("symbol"), "pct": round(float(top_h_gainer.get("day_pnl_pct") or top_h_gainer.get("pnl_pct") or 0.0), 2)} if top_h_gainer else None,
+            "top_loser": {"symbol": top_h_loser.get("symbol"), "pct": round(float(top_h_loser.get("day_pnl_pct") or top_h_loser.get("pnl_pct") or 0.0), 2)} if top_h_loser else None,
+            "near_stops": near_stops,
+        },
+        "movers": {"top_gainers": top_gainers, "top_losers": top_losers, "vol_breakouts": vol_breakouts},
+        "key_news": key_news,
+    }
+
+    conn = get_conn(data_dir)
+    now_iso = datetime.now().isoformat(timespec="seconds")
+    cutoff = (datetime.now() - timedelta(days=30)).strftime("%Y-%m-%d")
+    conn.execute("DELETE FROM reports WHERE report_date < ?", (cutoff,))
+    conn.execute(
+        """INSERT INTO reports (report_date, report_type, title, summary_text, payload_json, created_at)
+           VALUES (?, 'EOD', ?, ?, ?, ?)
+           ON CONFLICT(report_date, report_type) DO UPDATE SET
+             title=excluded.title, summary_text=excluded.summary_text,
+             payload_json=excluded.payload_json, created_at=excluded.created_at""",
+        (today, title, summary_text, json.dumps(payload), now_iso),
+    )
+    if send_push:
+        conn.execute(
+            """INSERT INTO notifications (created_at, date_group, title, body, category, symbol, is_read)
+               VALUES (?, ?, ?, ?, 'EOD_REPORT', 'REPORT', 0)""",
+            (now_iso, today, title, summary_text),
+        )
+    conn.commit()
+    conn.close()
+    return json.dumps({"ok": True, "title": title, "summary_text": summary_text, "payload": payload})
+
+
+def get_reports(data_dir: str) -> str:
+    """Return EOD reports, strategy analytics, and AI advice history."""
+    conn = get_conn(data_dir)
+    rows = conn.execute(
+        "SELECT id, report_date, report_type, title, summary_text, payload_json, created_at FROM reports ORDER BY report_date DESC LIMIT 30"
+    ).fetchall()
+    eod_reports = []
+    for r in rows:
+        d = dict(r)
+        try:
+            d["payload"] = json.loads(d.pop("payload_json") or "{}")
+        except Exception:
+            d["payload"] = {}
+        eod_reports.append(d)
+
+    briefs = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT review_date, market_brief, portfolio_advice, created_at FROM ai_briefs ORDER BY review_date DESC LIMIT 15"
+        ).fetchall()
+    ]
+    conn.close()
+
+    status = json.loads(get_status(data_dir))
+    return json.dumps({
+        "ok": True,
+        "eod_reports": eod_reports,
+        "strategy_analytics": status.get("strategy_analytics") or {},
+        "ai_advice_history": briefs,
+    })
+
+
+def run_agent_daily(data_dir: str, gemini_api_key: str = "", run_date: str | None = None) -> str:
+    """Run one daily cycle of the isolated Autonomous Trading Agent."""
+    root = setup_env(data_dir)
+    from autonomous_agent.agent_engine import run_agent_cycle
+    return run_agent_cycle(str(root), run_date=run_date, gemini_api_key=gemini_api_key)
+
+
+def export_agent_prompt_text(data_dir: str) -> str:
+    """Render the Autonomous Agent decision prompt for manual paste into Claude Code / external LLM."""
+    root = setup_env(data_dir)
+    from autonomous_agent.agent_engine import export_agent_prompt
+    return export_agent_prompt(str(root))
+
+
+def apply_agent_prompt_response(data_dir: str, response_text: str) -> str:
+    """Apply pasted Claude Code / external LLM JSON decision onto the virtual Agent Book."""
+    root = setup_env(data_dir)
+    from autonomous_agent.agent_engine import apply_agent_response
+    return apply_agent_response(str(root), response_text)
+
+
+def reset_agent_book(data_dir: str) -> str:
+    """Reset the isolated Agent Book back to ₹10,00,000 baseline."""
+    root = setup_env(data_dir)
+    from autonomous_agent.agent_engine import reset_agent_book as _reset
+    return _reset(str(root))
 
 
 if __name__ == "__main__":

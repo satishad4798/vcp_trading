@@ -12,6 +12,7 @@
 - `specs/02-trading-and-gtt-rules.md` — VCP setup rules, paper engine, real-trade lifecycle, and Kite GTT stop-loss rules.
 - `specs/03-portfolio-and-shadow-tracker.md` — Shadow Tracker (₹1,00,000 sizing), Real Trades P&L, Strategy Analytics, and `en-IN` formatting.
 - `specs/04-notifications-and-schedules.md` — Daily 12:00 IST scan, hourly monitor, news deduplication, and Notification Read View.
+- `specs/05-autonomous-agent.md` — Isolated Autonomous Swing Trading Agent (`₹10L` virtual, 5% firm SL, ATR/news/earnings gates, reflection feedback loop, 1:1 Agent & Orders UI).
 - `specs/decisions/` — Architecture Decision Records (`ADR-NNN-*.md`) explaining *why* key choices were made.
 - `specs/changes/` — Optional staging area (`TEMPLATE.md`) for multi-step changes in progress; delete once merged into `specs/0*.md`.
 

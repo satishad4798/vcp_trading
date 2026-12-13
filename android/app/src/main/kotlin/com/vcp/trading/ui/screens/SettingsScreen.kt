@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import com.chaquo.python.Python
 import com.vcp.trading.VcpApp
+import com.vcp.trading.bridge.VcpBridge
 import com.vcp.trading.service.KiteConnectService
 import com.vcp.trading.service.NotificationHelper
 import com.vcp.trading.service.SecurePrefs
@@ -56,7 +57,8 @@ fun SettingsScreen(
     onThemeModeChanged: (String) -> Unit = {},
     onShowDemo: () -> Unit = {},
     activeTourTarget: String? = null,
-    onRegisterTourTarget: (String, Rect) -> Unit = { _, _ -> }
+    onRegisterTourTarget: (String, Rect) -> Unit = { _, _ -> },
+    bridge: VcpBridge? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -804,6 +806,60 @@ fun SettingsScreen(
                         Text(if (isSyncingKite) "Syncing Kite…" else "↻ Sync Holdings from Kite Now")
                     }
                 }
+            }
+
+            var showResetAgentConfirm by remember { mutableStateOf(false) }
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("🤖 Reset Autonomous Agent Book", fontWeight = FontWeight.Bold)
+                        Text(
+                            "Clears agent open/closed trades & watchlist and resets virtual capital to ₹10,00,000 (10% / ₹1L max cap)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    OutlinedButton(
+                        onClick = { showResetAgentConfirm = true },
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFF5252))
+                    ) {
+                        Text("Reset", fontSize = 12.sp)
+                    }
+                }
+            }
+            if (showResetAgentConfirm) {
+                AlertDialog(
+                    onDismissRequest = { showResetAgentConfirm = false },
+                    title = { Text("Reset Agent Book?", fontWeight = FontWeight.Bold) },
+                    text = { Text("Resets virtual Agent capital to ₹10,00,000, clears open/closed agent trades & watchlist, and resets config to baseline (10% / ₹1L max alloc).") },
+                    confirmButton = {
+                        Button(onClick = {
+                            showResetAgentConfirm = false
+                            if (bridge != null) {
+                                bridge.resetAgentBook { _, msg ->
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                }
+                            } else {
+                                scope.launch(Dispatchers.IO) {
+                                    Python.getInstance().getModule("app_entry")
+                                        .callAttr("reset_agent_book", context.filesDir.absolutePath)
+                                    DriveSyncManager.pushIfEnabledAsync(context, "agent_reset")
+                                    withContext(Dispatchers.Main) {
+                                        Toast.makeText(context, "Agent Book reset to ₹10,00,000 baseline.", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            }
+                        }) { Text("Reset") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showResetAgentConfirm = false }) { Text("Cancel") }
+                    }
+                )
             }
 
             var showAdvancedSettings by remember { mutableStateOf(false) }

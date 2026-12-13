@@ -108,7 +108,8 @@ fun StockDecisionDialog(
     }
 
     var selectedTab by remember(symbol) { mutableIntStateOf(0) }
-    var chartSubMode by remember(symbol) { mutableIntStateOf(0) } // 0=VCP 6M, 1=TradingView, 2=Dossier, 3=1D, 4=5D
+    var chartSubMode by remember(symbol) { mutableIntStateOf(0) } // 0=VCP 6M, 2=Dossier, 5=1Y, 6=All
+    var showFullTv by remember(symbol) { mutableStateOf(false) }
     var vcpChartJson by remember(symbol) { mutableStateOf<String?>(null) }
     var vcpChartError by remember(symbol) { mutableStateOf<String?>(null) }
     var vcpChartLoading by remember(symbol) { mutableStateOf(true) }
@@ -357,21 +358,6 @@ fun StockDecisionDialog(
                                             onClick = { chartSubMode = 6 },
                                             label = { Text("All", fontSize = 11.sp) }
                                         )
-                                        FilterChip(
-                                            selected = chartSubMode == 3,
-                                            onClick = { chartSubMode = 3 },
-                                            label = { Text("⚡ 1D", fontSize = 11.sp) }
-                                        )
-                                        FilterChip(
-                                            selected = chartSubMode == 4,
-                                            onClick = { chartSubMode = 4 },
-                                            label = { Text("5D", fontSize = 11.sp) }
-                                        )
-                                        FilterChip(
-                                            selected = chartSubMode == 1,
-                                            onClick = { chartSubMode = 1 },
-                                            label = { Text("📈 TV", fontSize = 11.sp) }
-                                        )
                                         if (hasPng) {
                                             FilterChip(
                                                 selected = chartSubMode == 2,
@@ -401,6 +387,10 @@ fun StockDecisionDialog(
                                             factory = { ctx ->
                                                 WebView(ctx).apply {
                                                     settings.javaScriptEnabled = true
+                                                    layoutParams = android.view.ViewGroup.LayoutParams(
+                                                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                                                        android.view.ViewGroup.LayoutParams.MATCH_PARENT
+                                                    )
                                                     settings.domStorageEnabled = true
                                                     isNestedScrollingEnabled = false
                                                     webViewClient = object : WebViewClient() {
@@ -458,6 +448,10 @@ fun StockDecisionDialog(
                                         AndroidView(
                                             factory = { ctx ->
                                                 WebView(ctx).apply {
+                                                    layoutParams = android.view.ViewGroup.LayoutParams(
+                                                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                                                        android.view.ViewGroup.LayoutParams.MATCH_PARENT
+                                                    )
                                                     com.vcp.trading.ui.configureTradingViewWebView(this)
                                                     webViewClient = WebViewClient()
                                                     tag = tvUrl
@@ -608,6 +602,23 @@ fun StockDecisionDialog(
                             ) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Text("Deep AI Report (${rev.optString("review_date", "")})", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                    val revAge = rev.optInt("review_age_days", -1)
+                                    if (revAge >= 0) {
+                                        val ageLbl = when {
+                                            revAge >= 5 -> "${revAge}d Stale"
+                                            revAge >= 3 -> "${revAge}d old"
+                                            revAge == 0 -> "Today"
+                                            else -> "${revAge}d old"
+                                        }
+                                        val ageCol = when {
+                                            revAge >= 5 -> redColor
+                                            revAge >= 3 -> amberColor
+                                            else -> greenColor
+                                        }
+                                        Surface(shape = RoundedCornerShape(4.dp), color = ageCol.copy(alpha = 0.16f)) {
+                                            Text(ageLbl, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = ageCol, modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp))
+                                        }
+                                    }
                                     val dTarget = rev.optDouble("target", 0.0)
                                     if (dTarget > 0) {
                                         Text("Target ₹${fmtIn(dTarget, 0)}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = greenColor)
@@ -796,26 +807,40 @@ fun StockDecisionDialog(
                     ) {
                         OutlinedButton(
                             onClick = onOpenLiveChart,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                            modifier = Modifier.weight(1f).height(36.dp)
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                            modifier = Modifier.weight(0.9f).height(36.dp)
                         ) {
-                            Text("📈 Live Chart", fontSize = 11.5.sp, maxLines = 1)
+                            Text("📐 VCP", fontSize = 11.sp, maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = { showFullTv = true },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                            modifier = Modifier.weight(0.85f).height(36.dp)
+                        ) {
+                            Text("📈 Live", fontSize = 11.sp, maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = { com.vcp.trading.ui.openTradingViewExternal(context, symbol) },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                            modifier = Modifier.weight(0.7f).height(36.dp)
+                        ) {
+                            Text("TV ↗", fontSize = 11.sp, maxLines = 1)
                         }
                         OutlinedButton(
                             onClick = onLogRealTrade,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                            modifier = Modifier.weight(1f).height(36.dp)
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                            modifier = Modifier.weight(0.95f).height(36.dp)
                         ) {
                             Icon(Icons.Filled.BookmarkAdd, contentDescription = null, modifier = Modifier.size(13.dp))
                             Spacer(modifier = Modifier.width(3.dp))
-                            Text("Log Real", fontSize = 11.5.sp, maxLines = 1)
+                            Text("Log Real", fontSize = 11.sp, maxLines = 1)
                         }
                         Button(
                             onClick = onOpenKiteOrder,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                            modifier = Modifier.weight(1.1f).height(36.dp)
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier.weight(0.95f).height(36.dp)
                         ) {
-                            Text("🚀 Kite", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                            Text("🚀 Kite", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                         }
                     }
                 }
@@ -829,6 +854,51 @@ fun StockDecisionDialog(
             url = artUrl,
             onDismiss = { readingArticle = null }
         )
+    }
+
+    if (showFullTv) {
+        val tvUrl = com.vcp.trading.ui.tradingViewChartUrl(symbol)
+        Dialog(
+            onDismissRequest = { showFullTv = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xFF0F1215))
+            ) {
+                AndroidView(
+                    factory = { ctx ->
+                        WebView(ctx).apply {
+                            layoutParams = android.view.ViewGroup.LayoutParams(
+                                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                                android.view.ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                            com.vcp.trading.ui.configureTradingViewWebView(this)
+                            webViewClient = WebViewClient()
+                            tag = tvUrl
+                            loadUrl(tvUrl)
+                        }
+                    },
+                    update = { wv ->
+                        if (wv.tag != tvUrl) {
+                            wv.tag = tvUrl
+                            wv.loadUrl(tvUrl)
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+                FilledTonalIconButton(
+                    onClick = { showFullTv = false },
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(16.dp)
+                        .size(38.dp)
+                ) {
+                    Text("✕", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
     }
 }
 

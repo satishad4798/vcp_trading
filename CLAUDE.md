@@ -82,3 +82,12 @@ to measure and tune the setup. Not investment advice. Real money is never traded
 - Don't read `data/*.csv`, `reports/dossier/*/dossier.json`, `reports/dashboard.html` or logs whole. Query with `sqlite3`,
   `head` or `grep`, or read only the section you need.
 - `scripts/paper_trader.py` is about 600 lines. Grep for the function before reading.
+
+## 1:1 Android & Mac Webview Parity (Mandatory)
+- Every UI feature, button, tab, modal, or data field added or changed in **Android** (`android/app/src/main/kotlin/com/vcp/trading/`) MUST also be implemented in **Mac Webview** (`scripts/web_dashboard.html` + `scripts/dashboard_server.py`), and vice versa, in the same task.
+- Always run `.venv/bin/python scripts/check_sync_parity.py --fix && .venv/bin/python scripts/check_sync_parity.py` after any Python/Webview change.
+
+## AI Prompts & Decision Contracts (Heart of the App — Mandatory)
+- Templates in `prompts/` (`agent/decide.md`, `agent/reflect.md`, `plan_review.md`, `holdings_review.md`, `deep_stock_report.md`, `news_sentiment.md`) are the **heart of this application's trading intelligence**. Treat prompt quality, accuracy, and schema alignment as critical first-class code during every feature change or bugfix.
+- Whenever thresholds, sizing rules, attribution tags, risk gates, news filters, or JSON response fields change in Python/Kotlin, update all affected `prompts/*.md` files in the same task—never leave stale rules, contradictory numeric thresholds, or broken JSON field types in prompts.
+- Every prompt MUST enforce anti-hallucination grounding (never invent unverified EPS/sales/news dates), strict JSON output types matching `app_entry.py` / `autonomous_agent/` parsers, and pass `test_markdown_prompts_load_and_render_without_unresolved_placeholders` + `check_sync_parity.py`.

@@ -146,6 +146,9 @@ fun configureTradingViewWebView(web: WebView) {
     web.settings.domStorageEnabled = true
     web.settings.loadWithOverviewMode = true
     web.settings.useWideViewPort = true
+    web.settings.setSupportZoom(true)
+    web.settings.builtInZoomControls = true
+    web.settings.displayZoomControls = false
     web.settings.javaScriptCanOpenWindowsAutomatically = false
     web.settings.setSupportMultipleWindows(false)
     web.settings.userAgentString =

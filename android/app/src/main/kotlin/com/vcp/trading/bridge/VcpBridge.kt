@@ -10,6 +10,7 @@ import androidx.core.content.ContextCompat
 import com.chaquo.python.Python
 import com.vcp.trading.VcpApp
 import com.vcp.trading.service.GeminiReviewService
+import com.vcp.trading.service.NotificationHelper
 import com.vcp.trading.service.SecurePrefs
 import com.vcp.trading.service.TradingService
 import com.vcp.trading.sync.DriveSyncManager
@@ -224,6 +225,94 @@ class VcpBridge(
                 withContext(Dispatchers.Main) {
                     onDone(false, e.message ?: "Error recording review")
                 }
+            }
+        }
+    }
+
+    fun runAgentDaily(onDone: (Boolean, String) -> Unit) {
+        val apiKey = SecurePrefs.get(context).getString("gemini_api_key", "") ?: ""
+        scope.launch(Dispatchers.IO) {
+            try {
+                val dataDir = VcpApp.getDataDir(context)
+                val res = JSONObject(
+                    Python.getInstance().getModule("app_entry")
+                        .callAttr("run_agent_daily", dataDir.absolutePath, apiKey).toString()
+                )
+                if (res.optBoolean("ok", false)) {
+                    NotificationHelper.postFromArray(context, res.optJSONArray("notifications_to_post"))
+                    DriveSyncManager.pushIfEnabledAsync(context, "agent_cycle")
+                    val summary = res.optString("summary", "Agent cycle complete")
+                    withContext(Dispatchers.Main) {
+                        onRefreshNeeded()
+                        onDone(true, summary)
+                    }
+                } else {
+                    withContext(Dispatchers.Main) { onDone(false, res.optString("error", "Agent run failed")) }
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) { onDone(false, e.message ?: "Agent error") }
+            }
+        }
+    }
+
+    fun copyAgentPrompt() {
+        scope.launch(Dispatchers.IO) {
+            try {
+                val dataDir = VcpApp.getDataDir(context)
+                val prompt = Python.getInstance().getModule("app_entry")
+                    .callAttr("export_agent_prompt_text", dataDir.absolutePath).toString()
+                withContext(Dispatchers.Main) {
+                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("VCP Agent Prompt", prompt))
+                    Toast.makeText(context, "Agent prompt copied! Paste into Claude Code / LLM.", Toast.LENGTH_LONG).show()
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(context, "Copy failed: ${e.message}", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    fun applyAgentResponse(responseText: String, onDone: (Boolean, String) -> Unit) {
+        scope.launch(Dispatchers.IO) {
+            try {
+                val dataDir = VcpApp.getDataDir(context)
+                val res = JSONObject(
+                    Python.getInstance().getModule("app_entry")
+                        .callAttr("apply_agent_prompt_response", dataDir.absolutePath, responseText).toString()
+                )
+                if (res.optBoolean("ok", false)) {
+                    NotificationHelper.postFromArray(context, res.optJSONArray("notifications_to_post"))
+                    DriveSyncManager.pushIfEnabledAsync(context, "agent_apply")
+                    withContext(Dispatchers.Main) {
+                        onRefreshNeeded()
+                        onDone(true, res.optString("summary", "Agent response applied!"))
+                    }
+                } else {
+                    withContext(Dispatchers.Main) { onDone(false, res.optString("error", "Invalid agent JSON")) }
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) { onDone(false, e.message ?: "Apply failed") }
+            }
+        }
+    }
+
+    fun resetAgentBook(onDone: (Boolean, String) -> Unit) {
+        scope.launch(Dispatchers.IO) {
+            try {
+                val dataDir = VcpApp.getDataDir(context)
+                val res = JSONObject(
+                    Python.getInstance().getModule("app_entry")
+                        .callAttr("reset_agent_book", dataDir.absolutePath).toString()
+                )
+                DriveSyncManager.pushIfEnabledAsync(context, "agent_reset")
+                withContext(Dispatchers.Main) {
+                    onRefreshNeeded()
+                    onDone(res.optBoolean("ok", true), "Agent Book reset to ₹10,00,000 baseline.")
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) { onDone(false, e.message ?: "Reset failed") }
             }
         }
     }

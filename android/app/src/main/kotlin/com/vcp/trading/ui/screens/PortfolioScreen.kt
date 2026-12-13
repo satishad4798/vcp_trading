@@ -71,6 +71,8 @@ fun PortfolioScreen(
     var selectedTab by remember { mutableIntStateOf(0) } // 0: Shadow Book, 1: Capital & Stats (when mode == "shadow")
     var shadowFilter by remember { mutableStateOf("OPEN") } // OPEN, ALL, BUY_ZONE, WINNING, CLOSED
     var selectedHolding by remember { mutableStateOf<JSONObject?>(null) }
+    var showReportsDialog by remember { mutableStateOf(false) }
+    var showHoldingFullTv by remember { mutableStateOf<String?>(null) }
     var selectedShadowItem by remember { mutableStateOf<JSONObject?>(null) }
     var viewingChartFor by remember { mutableStateOf<JSONObject?>(null) }
     var showAddRealDialog by remember { mutableStateOf(false) }
@@ -599,6 +601,8 @@ fun PortfolioScreen(
                                 }
 
                                 Spacer(modifier = Modifier.height(6.dp))
+
+                    Spacer(modifier = Modifier.height(6.dp))
                                 val dayPrefix = if (realDayPnl >= 0) "+" else ""
                                 val dayColor = if (realDayPnl >= 0) greenColor else redColor
                                 Row(
@@ -690,11 +694,11 @@ fun PortfolioScreen(
                                             Text("Prompt", fontSize = 11.5.sp)
                                         }
                                         OutlinedButton(
-                                            onClick = { onOpenChartsHub("PORTFOLIO", false) },
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                            onClick = { showReportsDialog = true },
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                             modifier = Modifier.height(32.dp)
                                         ) {
-                                            Text("📊", fontSize = 12.sp)
+                                            Text("📋 Reports", fontSize = 11.5.sp, maxLines = 1)
                                         }
                                     }
                                 }
@@ -1307,6 +1311,8 @@ fun PortfolioScreen(
                     }
 
                     Spacer(modifier = Modifier.height(6.dp))
+
+                    Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         "Numbered Lifecycle Events:",
                         fontWeight = FontWeight.Bold,
@@ -1413,6 +1419,8 @@ fun PortfolioScreen(
 
                     Spacer(modifier = Modifier.height(6.dp))
 
+                    Spacer(modifier = Modifier.height(6.dp))
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1444,76 +1452,170 @@ fun PortfolioScreen(
         val ltp = h.optDouble("ltp", 0.0)
         val gtt = h.optJSONObject("gtt")
 
-        AlertDialog(
+        androidx.compose.ui.window.Dialog(
             onDismissRequest = { selectedHolding = null },
-            title = {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(sym, fontWeight = FontWeight.Bold)
-                        if (isReal) {
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Badge(containerColor = Color(0xFF00C087)) {
-                                Text("REAL BOOK", color = Color.White)
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth(0.95f)
+                    .wrapContentHeight(),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 6.dp
+            ) {
+                Column(modifier = Modifier.fillMaxSize().padding(14.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(sym, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                            if (isReal) {
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Badge(containerColor = Color(0xFF00C087)) {
+                                    Text("REAL BOOK", color = Color.White)
+                                }
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (isReal && tid > 0) {
+                                TextButton(
+                                    onClick = { closingTrade = h },
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                    colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFEB5757))
+                                ) {
+                                    Text("Close Full Trade", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                            IconButton(onClick = { selectedHolding = null }, modifier = Modifier.size(32.dp)) {
+                                Text("✕", fontSize = 16.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
-                    if (isReal && tid > 0) {
-                        TextButton(
-                            onClick = { closingTrade = h },
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                            colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFEB5757))
-                        ) {
-                            Text("Close Full Trade", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    var holdingChartJson by remember(sym) { mutableStateOf<String?>(null) }
+                    var holdingChartLoading by remember(sym) { mutableStateOf(true) }
+                    LaunchedEffect(sym) {
+                        holdingChartLoading = true
+                        val raw = withContext(Dispatchers.IO) {
+                            runCatching {
+                                Python.getInstance().getModule("app_entry")
+                                    .callAttr(
+                                        "get_stock_chart_data",
+                                        VcpApp.getDataDir(context).absolutePath,
+                                        sym,
+                                        "6m"
+                                    ).toString()
+                            }.getOrNull()
+                        }
+                        holdingChartJson = raw
+                        holdingChartLoading = false
+                    }
+
+                    val isDarkTheme = MaterialTheme.colorScheme.background.red < 0.5f
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(230.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (isDarkTheme) Color(0xFF0F1215) else Color(0xFFFFFFFF))
+                    ) {
+                        androidx.compose.ui.viewinterop.AndroidView(
+                            factory = { ctx ->
+                                android.webkit.WebView(ctx).apply {
+                                    layoutParams = android.view.ViewGroup.LayoutParams(
+                                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                                        android.view.ViewGroup.LayoutParams.MATCH_PARENT
+                                    )
+                                    setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                                    settings.javaScriptEnabled = true
+                                    settings.domStorageEnabled = true
+                                    isNestedScrollingEnabled = false
+                                    webViewClient = object : android.webkit.WebViewClient() {
+                                        override fun onPageFinished(view: android.webkit.WebView?, url: String?) {
+                                            holdingChartJson?.let { raw ->
+                                                view?.evaluateJavascript("if (window.renderMaChart) window.renderMaChart($raw);", null)
+                                            }
+                                        }
+                                    }
+                                    loadDataWithBaseURL(null, buildMaCanvasHtml(isDarkTheme), "text/html", "UTF-8", null)
+                                }
+                            },
+                            update = { web ->
+                                holdingChartJson?.let { raw ->
+                                    web.evaluateJavascript("if (window.renderMaChart) window.renderMaChart($raw);", null)
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        if (holdingChartLoading) {
+                            CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
                         }
                     }
-                }
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    DetailRow("Quantity", "${h.optInt("qty")}")
-                    DetailRow("Avg Price", "₹${h.optDouble("avg")}")
-                    DetailRow("LTP", "₹$ltp")
-                    DetailRow("Invested", "₹${fmtIn(h.optDouble("invested"))}")
-                    DetailRow("Current Value", "₹${fmtIn(h.optInt("qty") * ltp)}")
-                    DetailRow("P&L", "₹${fmtIn(h.optDouble("pnl"))} (${h.optDouble("pnl_pct")}%)")
-                    DetailRow("Current Stop", "₹${h.optDouble("stop")}")
-                    if (gtt?.optBoolean("trailing", false) == true) {
-                        DetailRow("GTT", "Trailing active, edit in Kite")
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Column(
+                        modifier = Modifier
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        DetailRow("Quantity", "${h.optInt("qty")}")
+                        DetailRow("Avg Price", "₹${h.optDouble("avg")}")
+                        DetailRow("LTP", "₹$ltp")
+                        DetailRow("Invested", "₹${fmtIn(h.optDouble("invested"))}")
+                        DetailRow("Current Value", "₹${fmtIn(h.optInt("qty") * ltp)}")
+                        DetailRow("P&L", "₹${fmtIn(h.optDouble("pnl"))} (${h.optDouble("pnl_pct")}%)")
+                        DetailRow("Current Stop", "₹${h.optDouble("stop")}")
+                        if (gtt?.optBoolean("trailing", false) == true) {
+                            DetailRow("GTT", "Trailing active, edit in Kite")
+                        }
+                        if (!h.isNull("target_pct")) {
+                            DetailRow("Custom Target", "+${h.optDouble("target_pct")}%")
+                        }
+                        DetailRow("Stop Reason", h.optString("stop_type", "Initial Stop"))
+                        DetailRow("Holding Days", "${h.optInt("days")} days")
+                        DetailRow("Entry Date", h.optString("entry_date", ""))
                     }
-                    if (!h.isNull("target_pct")) {
-                        DetailRow("Custom Target", "+${h.optDouble("target_pct")}%")
-                    }
-                    DetailRow("Stop Reason", h.optString("stop_type", "Initial Stop"))
-                    DetailRow("Holding Days", "${h.optInt("days")} days")
-                    DetailRow("Entry Date", h.optString("entry_date", ""))
-                }
-            },
-            confirmButton = {
-                Column(modifier = Modifier.fillMaxWidth()) {
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         OutlinedButton(
                             onClick = { viewingChartFor = h },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier.weight(0.95f)
+                        ) {
+                            Text("📐 VCP", fontSize = 12.sp, maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = { showHoldingFullTv = sym },
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("📊 Live Chart", fontSize = 12.sp)
+                            Text("📈 Live", fontSize = 12.sp)
                         }
                         OutlinedButton(
                             onClick = { openTradingView(sym) },
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(0.85f)
                         ) {
-                            Text("TradingView ↗", fontSize = 12.sp)
+                            Text("TV ↗", fontSize = 12.sp)
                         }
                     }
 
                     if (isReal && tid > 0) {
                         Spacer(modifier = Modifier.height(6.dp))
+
+                    Spacer(modifier = Modifier.height(6.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1581,6 +1683,8 @@ fun PortfolioScreen(
 
                     Spacer(modifier = Modifier.height(6.dp))
 
+                    Spacer(modifier = Modifier.height(6.dp))
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End,
@@ -1592,7 +1696,57 @@ fun PortfolioScreen(
                     }
                 }
             }
-        )
+        }
+    }
+
+    showHoldingFullTv?.let { tvSym ->
+        val tvUrl = com.vcp.trading.ui.tradingViewChartUrl(tvSym)
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = { showHoldingFullTv = null },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xFF0F1215))
+            ) {
+                androidx.compose.ui.viewinterop.AndroidView(
+                    factory = { ctx ->
+                        android.webkit.WebView(ctx).apply {
+                            layoutParams = android.view.ViewGroup.LayoutParams(
+                                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                                android.view.ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                            com.vcp.trading.ui.configureTradingViewWebView(this)
+                            webViewClient = android.webkit.WebViewClient()
+                            tag = tvUrl
+                            loadUrl(tvUrl)
+                        }
+                    },
+                    update = { wv ->
+                        if (wv.tag != tvUrl) {
+                            wv.tag = tvUrl
+                            wv.loadUrl(tvUrl)
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+                FilledTonalIconButton(
+                    onClick = { showHoldingFullTv = null },
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(16.dp)
+                        .size(38.dp)
+                ) {
+                    Text("✕", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+
+    if (showReportsDialog) {
+        ReportsDialog(onDismiss = { showReportsDialog = false })
+        return
     }
 
     confirmingDismissAlert?.let { (alertKey, a, b) ->
@@ -1997,6 +2151,8 @@ fun PortfolioScreen(
             }
         )
     }
+}
+
 }
 
 @Composable
@@ -2554,6 +2710,123 @@ fun HoldingItemRow(
     }
 }
 
+fun buildMaCanvasHtml(isDark: Boolean): String {
+    val bg = if (isDark) "#0F1215" else "#FFFFFF"
+    val grid = if (isDark) "rgba(255,255,255,0.06)" else "rgba(0,0,0,0.06)"
+    val text = if (isDark) "#9AA4B2" else "#52606D"
+    return """
+<!DOCTYPE html>
+<html>
+<head>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"/>
+<style>
+  html,body{margin:0;padding:0;width:100%;height:100%;background:$bg;overflow:hidden;font-family:-apple-system,sans-serif;}
+  canvas{display:block;width:100%;height:100%;}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+function calcSma(arr, p) {
+  const out = new Array(arr.length).fill(null);
+  let sum = 0;
+  for (let i = 0; i < arr.length; i++) {
+    sum += arr[i];
+    if (i >= p) sum -= arr[i - p];
+    if (i >= p - 1) out[i] = sum / p;
+  }
+  return out;
+}
+function calcEma(arr, p) {
+  const out = new Array(arr.length).fill(null);
+  if (arr.length < p) return out;
+  const k = 2 / (p + 1);
+  let ema = arr.slice(0, p).reduce((a, b) => a + b, 0) / p;
+  out[p - 1] = ema;
+  for (let i = p; i < arr.length; i++) {
+    ema = arr[i] * k + ema * (1 - k);
+    out[i] = ema;
+  }
+  return out;
+}
+window.renderMaChart = function(data) {
+  const c = document.getElementById('c');
+  const dpr = window.devicePixelRatio || 1;
+  const W = c.clientWidth || 340, H = c.clientHeight || 220;
+  c.width = W * dpr; c.height = H * dpr;
+  const ctx = c.getContext('2d');
+  ctx.scale(dpr, dpr);
+  ctx.fillStyle = '$bg';
+  ctx.fillRect(0, 0, W, H);
+  const candles = (data && data.candles) ? data.candles : [];
+  if (!candles.length) {
+    ctx.fillStyle = '$text';
+    ctx.font = '12px sans-serif';
+    ctx.fillText('No chart data', 14, H / 2);
+    return;
+  }
+  const padL = 8, padR = 46, padT = 10, padB = 18;
+  const plotW = W - padL - padR, totalH = H - padT - padB;
+  const priceH = totalH * 0.76, volH = totalH * 0.20, volTop = padT + priceH + totalH * 0.04;
+  let minP = Infinity, maxP = -Infinity, maxV = 1;
+  for (let i = 0; i < candles.length; i++) {
+    minP = Math.min(minP, Number(candles[i].l ?? candles[i].low));
+    maxP = Math.max(maxP, Number(candles[i].h ?? candles[i].high));
+    maxV = Math.max(maxV, Number(candles[i].v ?? candles[i].volume ?? 0));
+  }
+  const span = (maxP - minP) || 1;
+  minP -= span * 0.04; maxP += span * 0.04;
+  const yOf = p => padT + (1 - (p - minP) / (maxP - minP)) * priceH;
+  const step = plotW / candles.length;
+  const cw = Math.max(1.5, step * 0.65);
+
+  ctx.strokeStyle = '$grid'; ctx.lineWidth = 1;
+  for (let g = 0; g <= 3; g++) {
+    const y = padT + (priceH * g / 3);
+    ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - padR, y); ctx.stroke();
+    const val = maxP - (maxP - minP) * (g / 3);
+    ctx.fillStyle = '$text'; ctx.font = '10px sans-serif';
+    ctx.fillText(val.toFixed(0), W - padR + 4, y + 3);
+  }
+
+  for (let i = 0; i < candles.length; i++) {
+    const k = candles[i];
+    const x = padL + i * step + step / 2;
+    const o = Number(k.o ?? k.open), cP = Number(k.c ?? k.close), hP = Number(k.h ?? k.high), lP = Number(k.l ?? k.low);
+    const v = Number(k.v ?? k.volume ?? 0);
+    const up = cP >= o;
+    ctx.strokeStyle = up ? '#00C087' : '#FF5252';
+    ctx.fillStyle = up ? '#00C087' : '#FF5252';
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(x, yOf(hP)); ctx.lineTo(x, yOf(lP)); ctx.stroke();
+    const yO = yOf(o), yC = yOf(cP);
+    ctx.fillRect(x - cw / 2, Math.min(yO, yC), cw, Math.max(1.2, Math.abs(yC - yO)));
+    const vh = (v / maxV) * volH;
+    ctx.fillStyle = up ? 'rgba(0,192,135,0.45)' : 'rgba(255,82,82,0.45)';
+    ctx.fillRect(x - cw / 2, volTop + volH - vh, cw, Math.max(1, vh));
+  }
+
+  // X-axis date labels
+  ctx.fillStyle = '$text';
+  ctx.font = '9.5px sans-serif';
+  const tickCount = Math.min(5, candles.length);
+  for (let t = 0; t < tickCount; t++) {
+    const idx = Math.round(t * (candles.length - 1) / Math.max(1, tickCount - 1));
+    const rawD = String(candles[idx].t ?? candles[idx].date ?? '');
+    const lbl = rawD.length >= 10 ? rawD.slice(5, 10) : rawD;
+    if (!lbl) continue;
+    const tx = padL + idx * step + step / 2;
+    ctx.textAlign = t === 0 ? 'left' : (t === tickCount - 1 ? 'right' : 'center');
+    ctx.fillText(lbl, tx, H - 4);
+  }
+  ctx.textAlign = 'left';
+};
+</script>
+</body>
+</html>
+""".trimIndent()
+}
+
 @Composable
 fun DetailRow(label: String, value: String) {
     Row(
@@ -2779,3 +3052,201 @@ fun GroupedNewsCard(
         }
     }
 }
+
+@Composable
+fun ReportsDialog(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var selectedTab by remember { mutableIntStateOf(0) }
+    var reportsJson by remember { mutableStateOf<JSONObject?>(null) }
+    var isLoading by remember { mutableStateOf(true) }
+    var isGenerating by remember { mutableStateOf(false) }
+
+    fun loadReports() {
+        scope.launch {
+            isLoading = true
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    val raw = Python.getInstance().getModule("app_entry")
+                        .callAttr("get_reports", VcpApp.getDataDir(context).absolutePath).toString()
+                    JSONObject(raw)
+                }.getOrNull()
+            }
+            reportsJson = res
+            isLoading = false
+        }
+    }
+
+    LaunchedEffect(Unit) { loadReports() }
+
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background
+    ) {
+        Column(modifier = Modifier.fillMaxSize().padding(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp)) {
+                        Text("←", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("📋 Reports", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                }
+                TextButton(
+                    enabled = !isGenerating,
+                    onClick = {
+                        scope.launch {
+                            isGenerating = true
+                            withContext(Dispatchers.IO) {
+                                runCatching {
+                                    Python.getInstance().getModule("app_entry")
+                                        .callAttr("generate_eod_report", VcpApp.getDataDir(context).absolutePath, false)
+                                }
+                            }
+                            isGenerating = false
+                            loadReports()
+                        }
+                    }
+                ) {
+                    Text(if (isGenerating) "Generating..." else "↻ Refresh EOD", fontSize = 12.sp)
+                }
+            }
+
+                TabRow(selectedTabIndex = selectedTab) {
+                    Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("EOD Reports", fontSize = 12.sp) })
+                    Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Strategy", fontSize = 12.sp) })
+                    Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("AI Advice", fontSize = 12.sp) })
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                if (isLoading) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        when (selectedTab) {
+                            0 -> {
+                                val arr = reportsJson?.optJSONArray("eod_reports")
+                                if (arr == null || arr.length() == 0) {
+                                    Text(
+                                        "No EOD reports yet. Tap '↻ Refresh EOD' above to generate today's report.",
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontSize = 13.sp
+                                    )
+                                } else {
+                                    for (i in 0 until arr.length()) {
+                                        val r = arr.getJSONObject(i)
+                                        val payload = r.optJSONObject("payload")
+                                        val mkt = payload?.optJSONObject("market")
+                                        val port = payload?.optJSONObject("portfolio")
+                                        val movers = payload?.optJSONObject("movers")
+                                        Card(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            shape = RoundedCornerShape(10.dp),
+                                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                                        ) {
+                                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Text(r.optString("title", "EOD Report"), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                                Text(r.optString("summary_text", ""), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                if (mkt != null) {
+                                                    val chg = mkt.optDouble("nifty50_chg_pct", 0.0)
+                                                    val chgColor = if (chg >= 0) Color(0xFF00C087) else Color(0xFFFF5252)
+                                                    Text(
+                                                        "Market: NIFTY 50 ${fmtIn(mkt.optDouble("nifty50_close", 0.0))} (${if (chg >= 0) "+" else ""}${String.format("%.2f", chg)}%) • ${mkt.optString("regime", "")}",
+                                                        fontSize = 12.sp,
+                                                        color = chgColor,
+                                                        fontWeight = FontWeight.SemiBold
+                                                    )
+                                                }
+                                                if (port != null) {
+                                                    val topG = port.optJSONObject("top_gainer")
+                                                    val topL = port.optJSONObject("top_loser")
+                                                    if (topG != null || topL != null) {
+                                                        Text(
+                                                            "Holdings: Top ${topG?.optString("symbol") ?: "-"} (${topG?.optDouble("pct") ?: 0.0}%) | Low ${topL?.optString("symbol") ?: "-"} (${topL?.optDouble("pct") ?: 0.0}%)",
+                                                            fontSize = 11.5.sp
+                                                        )
+                                                    }
+                                                }
+                                                if (movers != null) {
+                                                    val gainers = movers.optJSONArray("top_gainers")
+                                                    val losers = movers.optJSONArray("top_losers")
+                                                    if (gainers != null && gainers.length() > 0) {
+                                                        val gList = (0 until gainers.length()).joinToString(", ") { idx ->
+                                                            val o = gainers.getJSONObject(idx)
+                                                            "${o.optString("symbol")} (${o.optDouble("chg_pct")}%)"
+                                                        }
+                                                        Text("▲ Top Gainers: $gList", fontSize = 11.5.sp, color = Color(0xFF00C087))
+                                                    }
+                                                    if (losers != null && losers.length() > 0) {
+                                                        val lList = (0 until losers.length()).joinToString(", ") { idx ->
+                                                            val o = losers.getJSONObject(idx)
+                                                            "${o.optString("symbol")} (${o.optDouble("chg_pct")}%)"
+                                                        }
+                                                        Text("▼ Top Losers: $lList", fontSize = 11.5.sp, color = Color(0xFFFF5252))
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            1 -> {
+                                val strat = reportsJson?.optJSONObject("strategy_analytics")
+                                if (strat == null || strat.length() == 0) {
+                                    Text("No strategy analytics available yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                } else {
+                                    Card(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(10.dp),
+                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                                    ) {
+                                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            DetailRow("Total Closed Trades", "${strat.optInt("total_trades", 0)}")
+                                            DetailRow("Win Rate", "${strat.optDouble("win_rate", 0.0)}%")
+                                            DetailRow("Avg R-Multiple", "${strat.optDouble("avg_r", 0.0)}R")
+                                            DetailRow("Profit Factor", "${strat.optDouble("profit_factor", 0.0)}")
+                                        }
+                                    }
+                                }
+                            }
+                            2 -> {
+                                val briefs = reportsJson?.optJSONArray("ai_advice_history")
+                                if (briefs == null || briefs.length() == 0) {
+                                    Text("No AI advice history yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                } else {
+                                    for (i in 0 until briefs.length()) {
+                                        val b = briefs.getJSONObject(i)
+                                        Card(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            shape = RoundedCornerShape(10.dp),
+                                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                                        ) {
+                                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Text(b.optString("review_date", ""), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                                val advice = b.optString("portfolio_advice", "")
+                                                if (advice.isNotBlank() && advice != "null") {
+                                                    Text(advice, fontSize = 12.sp)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }

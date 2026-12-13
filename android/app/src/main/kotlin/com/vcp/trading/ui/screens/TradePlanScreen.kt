@@ -146,7 +146,8 @@ fun TradePlanScreen(
     fun openOrRunDeepAi(sym: String, cardDeepAi: JSONObject?) {
         val cached = cardDeepAi?.takeIf { it.optString("detailed_report").isNotBlank() }
             ?: deepAiReviewsMap?.optJSONObject(sym)?.takeIf { it.optString("detailed_report").isNotBlank() }
-        if (cached != null) {
+        val isStale = cached?.optBoolean("is_stale", false) == true || (cached?.optInt("review_age_days", -1) ?: -1) >= 5
+        if (cached != null && !isStale) {
             viewingDeepAiFor = sym to cached
             return
         }
@@ -155,6 +156,8 @@ fun TradePlanScreen(
             isRunningDeepAiFor = null
             res.onSuccess { rev ->
                 viewingDeepAiFor = sym to rev
+            }.onFailure {
+                if (cached != null) viewingDeepAiFor = sym to cached
             }
         }
     }
@@ -898,12 +901,35 @@ fun TradePlanScreen(
                                 fontSize = 16.sp
                             )
                             val rDate = currentRev?.optString("review_date", "") ?: ""
+                            val rAge = currentRev?.optInt("review_age_days", -1) ?: -1
                             if (rDate.isNotBlank()) {
-                                Text(
-                                    "Report Date: $rDate",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        "Report Date: $rDate",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    if (rAge >= 0) {
+                                        val (ageLbl, ageCol) = when {
+                                            rAge >= 5 -> "${rAge}d old • Stale" to Color(0xFFFF5252)
+                                            rAge >= 3 -> "${rAge}d old • Aging" to Color(0xFFFAB219)
+                                            rAge == 0 -> "Today" to Color(0xFF00C087)
+                                            else -> "${rAge}d old" to Color(0xFF00C087)
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(4.dp),
+                                            color = ageCol.copy(alpha = 0.16f)
+                                        ) {
+                                            Text(
+                                                ageLbl,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = ageCol,
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                         IconButton(onClick = { viewingDeepAiFor = null }, modifier = Modifier.size(30.dp)) {
@@ -1187,166 +1213,186 @@ fun RankedSignalCard(
         )
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
-            // Header: Rank Badge, Symbol, Action Badge, Deep AI, Chart & Live Chart in one line
+            // Row 1: Rank Badge, Favorite Star, Full Symbol Name, Action Badge
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (rank > 0) {
-                        Surface(
-                            color = if (isTopPick) Color(0xFFE65100) else MaterialTheme.colorScheme.surfaceVariant,
-                            shape = RoundedCornerShape(4.dp),
-                            modifier = Modifier.padding(end = 4.dp)
-                        ) {
-                            Text(
-                                text = if (isTopPick) "🔥#$rank" else "#$rank",
-                                color = if (isTopPick) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-
-                    Text(
-                        text = if (isFavorite) "★" else "☆",
-                        fontSize = 16.sp,
-                        color = if (isFavorite) Color(0xFFFAB219) else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier
-                            .clickable { curOnToggleFavorite() }
-                            .padding(end = 4.dp)
-                    )
-                    Text(
-                        symbol,
-                        fontSize = 14.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    val actionBadgeLabel = if (action == "WAIT-TRIGGER") "WAIT" else action
-                    Badge(
-                        containerColor = actionColor.copy(alpha = 0.2f)
+                if (rank > 0) {
+                    Surface(
+                        color = if (isTopPick) Color(0xFFE65100) else MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(4.dp),
+                        modifier = Modifier.padding(end = 6.dp)
                     ) {
                         Text(
-                            actionBadgeLabel,
-                            color = actionColor,
+                            text = if (isTopPick) "🔥#$rank" else "#$rank",
+                            color = if (isTopPick) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 9.5.sp,
                             maxLines = 1,
                             softWrap = false,
-                            modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp)
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.width(4.dp))
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                Text(
+                    text = if (isFavorite) "★" else "☆",
+                    fontSize = 16.sp,
+                    color = if (isFavorite) Color(0xFFFAB219) else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .clickable { curOnToggleFavorite() }
+                        .padding(end = 5.dp)
+                )
+                Text(
+                    symbol,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                val actionBadgeLabel = if (action == "WAIT-TRIGGER") "WAIT" else action
+                Badge(
+                    containerColor = actionColor.copy(alpha = 0.2f)
                 ) {
-                    val hasDeep = deepAiReview != null && deepAiReview.optString("detailed_report").isNotBlank()
-                    val deepGrade = deepAiReview?.optString("grade", "") ?: ""
-                    Surface(
-                        onClick = { if (!isRunningDeepAi) curOnDeepAi() },
-                        modifier = Modifier.onGloballyPositioned { onRegisterTourTarget("card_ai_report", it.boundsInRoot()) },
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (hasDeep) Color(0xFF00C087).copy(alpha = 0.16f) else Color(0xFFFAB219).copy(alpha = 0.16f),
-                        border = BorderStroke(
-                            0.75.dp,
-                            if (hasDeep) Color(0xFF00C087).copy(alpha = 0.5f) else Color(0xFFFAB219).copy(alpha = 0.55f)
-                        )
+                    Text(
+                        actionBadgeLabel,
+                        color = actionColor,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 9.5.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            // Row 2: Action Strip — Deep AI Report (+ age), In-App Chart, Live TV Chart
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                val hasDeep = deepAiReview != null && deepAiReview.optString("detailed_report").isNotBlank()
+                val deepGrade = deepAiReview?.optString("grade", "") ?: ""
+                val deepAge = if (hasDeep) (deepAiReview.optInt("review_age_days", -1)) else -1
+                val deepIsStale = hasDeep && (deepAiReview.optBoolean("is_stale", false) || deepAge >= 5)
+                val deepIsAging = hasDeep && !deepIsStale && deepAge >= 3
+                val deepBg = when {
+                    !hasDeep -> Color(0xFFFAB219).copy(alpha = 0.16f)
+                    deepIsStale -> Color(0xFFFF5252).copy(alpha = 0.16f)
+                    deepIsAging -> Color(0xFFFAB219).copy(alpha = 0.16f)
+                    else -> Color(0xFF00C087).copy(alpha = 0.16f)
+                }
+                val deepBorderCol = when {
+                    !hasDeep -> Color(0xFFFAB219).copy(alpha = 0.55f)
+                    deepIsStale -> Color(0xFFFF5252).copy(alpha = 0.55f)
+                    deepIsAging -> Color(0xFFFAB219).copy(alpha = 0.55f)
+                    else -> Color(0xFF00C087).copy(alpha = 0.5f)
+                }
+                val deepTxtCol = when {
+                    !hasDeep -> if (isDark) Color(0xFFFAB219) else Color(0xFF8D5B00)
+                    deepIsStale -> Color(0xFFFF5252)
+                    deepIsAging -> if (isDark) Color(0xFFFAB219) else Color(0xFF8D5B00)
+                    else -> if (isDark) Color(0xFF00C087) else Color(0xFF1B5E20)
+                }
+                val deepBtnTxt = if (hasDeep) {
+                    val gPart = if (deepGrade.isNotBlank()) deepGrade else "✓"
+                    val aPart = when {
+                        deepAge >= 5 -> " • ${deepAge}d Stale"
+                        deepAge >= 1 -> " • ${deepAge}d"
+                        deepAge == 0 -> " • Today"
+                        else -> ""
+                    }
+                    "✨AI Report ($gPart$aPart)"
+                } else "✨AI Report"
+                Surface(
+                    onClick = { if (!isRunningDeepAi) curOnDeepAi() },
+                    modifier = Modifier.onGloballyPositioned { onRegisterTourTarget("card_ai_report", it.boundsInRoot()) },
+                    shape = RoundedCornerShape(8.dp),
+                    color = deepBg,
+                    border = BorderStroke(0.75.dp, deepBorderCol)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (isRunningDeepAi) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(10.dp),
-                                    strokeWidth = 1.5.dp,
-                                    color = Color(0xFFFAB219)
-                                )
-                                Spacer(modifier = Modifier.width(3.dp))
-                                Text(
-                                    "AI…",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    color = if (isDark) Color(0xFFFAB219) else Color(0xFF8D5B00)
-                                )
-                            } else {
-                                Text(
-                                    if (hasDeep && deepGrade.isNotBlank()) "✨AI Report ($deepGrade)" else "✨AI Report",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    color = if (hasDeep) {
-                                        if (isDark) Color(0xFF00C087) else Color(0xFF1B5E20)
-                                    } else {
-                                        if (isDark) Color(0xFFFAB219) else Color(0xFF8D5B00)
-                                    }
-                                )
-                            }
+                        if (isRunningDeepAi) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(10.dp),
+                                strokeWidth = 1.5.dp,
+                                color = Color(0xFFFAB219)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                "Analyzing…",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
+                                color = if (isDark) Color(0xFFFAB219) else Color(0xFF8D5B00)
+                            )
+                        } else {
+                            Text(
+                                deepBtnTxt,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
+                                color = deepTxtCol
+                            )
                         }
                     }
+                }
 
-                    Surface(
-                        onClick = { curOnOpenLiveChart() },
-                        modifier = Modifier.onGloballyPositioned { onRegisterTourTarget("card_chart", it.boundsInRoot()) },
-                        shape = RoundedCornerShape(8.dp),
-                        color = Color.Transparent,
-                        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant)
+                Surface(
+                    onClick = { curOnOpenLiveChart() },
+                    modifier = Modifier.onGloballyPositioned { onRegisterTourTarget("card_chart", it.boundsInRoot()) },
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color.Transparent,
+                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Text(
+                        "📊 Chart",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+
+                Surface(
+                    onClick = { curOnOpenTradingView(curSymbol) },
+                    modifier = Modifier.onGloballyPositioned { onRegisterTourTarget("card_live_chart", it.boundsInRoot()) },
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color.Transparent,
+                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Icon(
+                            Icons.Filled.OpenInNew,
+                            contentDescription = "Live Chart",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(11.dp)
+                        )
+                        Spacer(modifier = Modifier.width(3.dp))
                         Text(
-                            "📊Chart",
-                            fontSize = 10.sp,
+                            "Live",
+                            fontSize = 10.5.sp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             softWrap = false,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+                            color = MaterialTheme.colorScheme.primary
                         )
-                    }
-
-                    Surface(
-                        onClick = { curOnOpenTradingView(curSymbol) },
-                        modifier = Modifier.onGloballyPositioned { onRegisterTourTarget("card_live_chart", it.boundsInRoot()) },
-                        shape = RoundedCornerShape(8.dp),
-                        color = Color.Transparent,
-                        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                Icons.Filled.OpenInNew,
-                                contentDescription = "Live Chart",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(11.dp)
-                            )
-                            Spacer(modifier = Modifier.width(2.dp))
-                            Text(
-                                "Live",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                softWrap = false,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
                     }
                 }
             }

@@ -66,6 +66,16 @@ CREATE TABLE IF NOT EXISTS notifications (
     symbol TEXT,
     is_read INTEGER DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS reports (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    report_date TEXT,
+    report_type TEXT DEFAULT 'EOD',
+    title TEXT,
+    summary_text TEXT,
+    payload_json TEXT,
+    created_at TEXT,
+    UNIQUE(report_date, report_type)
+);
 CREATE TABLE IF NOT EXISTS ai_reviews (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     review_date TEXT, symbol TEXT, grade TEXT,          -- A+ / A / B / C / PASS
@@ -229,6 +239,9 @@ def connect(path: str | Path = DEFAULT_DB) -> sqlite3.Connection:
     ):
         if col_name not in sn_cols:
             conn.execute(f"ALTER TABLE seen_news ADD COLUMN {col_name} {col_def}")
+    sm_cols = [r[1] for r in conn.execute("PRAGMA table_info(symbol_meta)").fetchall()]
+    if "sector" not in sm_cols:
+        conn.execute("ALTER TABLE symbol_meta ADD COLUMN sector TEXT DEFAULT ''")
     return conn
 
 

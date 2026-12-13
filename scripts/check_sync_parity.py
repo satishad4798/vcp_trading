@@ -102,19 +102,34 @@ def check_python_sync(fix: bool = False) -> list[str]:
             else:
                 issues.append(f"Missing core Python file in Android bundle: {core}")
 
-    # Sync editable Markdown prompt templates (prompts/*.md -> android/app/src/main/python/prompts/*.md)
+    # Sync autonomous_agent subpackage (scripts/autonomous_agent/*.py -> android/app/src/main/python/autonomous_agent/*.py)
+    agent_src = SCRIPTS_DIR / "autonomous_agent"
+    agent_dst = ANDROID_PY_DIR / "autonomous_agent"
+    if agent_src.is_dir():
+        for src in sorted(agent_src.glob("*.py")):
+            dst = agent_dst / src.name
+            if not dst.exists() or src.read_bytes() != dst.read_bytes():
+                if fix:
+                    agent_dst.mkdir(parents=True, exist_ok=True)
+                    dst.write_bytes(src.read_bytes())
+                    print(f"[FIXED] Copied autonomous_agent/{src.name} -> android/app/src/main/python/autonomous_agent/{src.name}")
+                else:
+                    issues.append(f"Agent package drift/missing: scripts/autonomous_agent/{src.name} != android/app/src/main/python/autonomous_agent/{src.name}")
+
+    # Sync editable Markdown prompt templates (prompts/**/*.md -> android/app/src/main/python/prompts/**/*.md)
     prompts_src = ROOT / "prompts"
     prompts_dst = ANDROID_PY_DIR / "prompts"
     if prompts_src.is_dir():
-        for src in sorted(prompts_src.glob("*.md")):
-            dst = prompts_dst / src.name
+        for src in sorted(prompts_src.rglob("*.md")):
+            rel = src.relative_to(prompts_src)
+            dst = prompts_dst / rel
             if not dst.exists() or src.read_bytes() != dst.read_bytes():
                 if fix:
-                    prompts_dst.mkdir(parents=True, exist_ok=True)
+                    dst.parent.mkdir(parents=True, exist_ok=True)
                     dst.write_bytes(src.read_bytes())
-                    print(f"[FIXED] Copied prompts/{src.name} -> android/app/src/main/python/prompts/{src.name}")
+                    print(f"[FIXED] Copied prompts/{rel} -> android/app/src/main/python/prompts/{rel}")
                 else:
-                    issues.append(f"Prompt drift/missing: prompts/{src.name} != android/app/src/main/python/prompts/{src.name}")
+                    issues.append(f"Prompt drift/missing: prompts/{rel} != android/app/src/main/python/prompts/{rel}")
     return issues
 
 

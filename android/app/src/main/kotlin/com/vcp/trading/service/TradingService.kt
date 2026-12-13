@@ -129,6 +129,17 @@ class TradingService : Service() {
             )
         }
 
+        if (success) {
+            runCatching {
+                val geminiKey = SecurePrefs.get(this).getString("gemini_api_key", "") ?: ""
+                val agentResStr = appEntry.callAttr("run_agent_daily", dataDir.absolutePath, geminiKey).toString()
+                val agentJson = JSONObject(agentResStr)
+                NotificationHelper.postFromArray(this, agentJson.optJSONArray("notifications_to_post"))
+            }.onFailure { err ->
+                Log.w(TAG, "Autonomous agent daily step failed: ${err.message}")
+            }
+        }
+
         // Await Google Drive push while ForegroundService is still active
         if (success && DriveSyncManager.isAutoSyncEnabled(this)) {
             DriveSyncManager.pushDatabaseNow(this, "daily_scan")

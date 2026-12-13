@@ -40,30 +40,21 @@ fun OrdersScreen(
     var viewingChartFor by remember { mutableStateOf<JSONObject?>(null) }
     val isDark = LocalIsDarkTheme.current
 
-    val openOrders = statusJson?.optJSONArray("open_orders") ?: JSONArray()
     val execTradesArr = statusJson?.optJSONArray("executed_trades") ?: JSONArray()
     val realClosedTrades = remember(execTradesArr) {
         (0 until execTradesArr.length())
             .map { execTradesArr.getJSONObject(it) }
             .filter { it.optString("account", "MOCK") == "REAL" }
     }
-    val shadowTrackerObj = statusJson?.optJSONObject("shadow_tracker")
-    val shadowItemsArr = shadowTrackerObj?.optJSONArray("items") ?: JSONArray()
-    val shadowList = remember(shadowItemsArr) {
-        (0 until shadowItemsArr.length()).map { shadowItemsArr.getJSONObject(it) }
-    }
+    val agentBook = statusJson?.optJSONObject("agent_book")
+    val agentSummary = agentBook?.optJSONObject("summary")
+    val agentOpenArr = agentBook?.optJSONArray("open_positions") ?: JSONArray()
+    val agentClosedArr = agentBook?.optJSONArray("closed_trades") ?: JSONArray()
+    val agentOpenList = remember(agentOpenArr) { (0 until agentOpenArr.length()).map { agentOpenArr.getJSONObject(it) } }
+    val agentClosedList = remember(agentClosedArr) { (0 until agentClosedArr.length()).map { agentClosedArr.getJSONObject(it) } }
 
     val greenColor = if (isDark) Color(0xFF00C087) else Color(0xFF2E7D32)
     val redColor = if (isDark) Color(0xFFEB5757) else Color(0xFFC62828)
-
-    val filteredShadowList = remember(shadowList, historyFilter) {
-        when (historyFilter) {
-            "OPEN" -> shadowList.filter { it.optString("status") != "STOPPED_OUT" }
-            "CLOSED" -> shadowList.filter { it.optString("status") == "STOPPED_OUT" }
-            "BUY_ZONE" -> shadowList.filter { it.optString("status") == "IN_BUY_ZONE" }
-            else -> shadowList
-        }
-    }
 
     fun openTradingView(sym: String) {
         com.vcp.trading.ui.openTradingViewExternal(context, sym)
@@ -83,7 +74,7 @@ fun OrdersScreen(
                         onClick = { selectedTab = 0 },
                         text = {
                             Text(
-                                "Open (${openOrders.length()})",
+                                "Real (${realClosedTrades.size})",
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 12.5.sp,
                                 maxLines = 1,
@@ -96,20 +87,7 @@ fun OrdersScreen(
                         onClick = { selectedTab = 1 },
                         text = {
                             Text(
-                                "Real (${realClosedTrades.size})",
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 12.5.sp,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    )
-                    Tab(
-                        selected = selectedTab == 2,
-                        onClick = { selectedTab = 2 },
-                        text = {
-                            Text(
-                                "Shadow (${shadowList.size})",
+                                "Agent (${agentOpenList.size + agentClosedList.size})",
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 12.5.sp,
                                 maxLines = 1,
@@ -127,68 +105,6 @@ fun OrdersScreen(
                 .padding(padding)
         ) {
             if (selectedTab == 0) {
-                // Header / Refresh Row
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        "Active Buy-Stop (SL-M) Orders",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    IconButton(onClick = onRefresh) {
-                        Icon(Icons.Filled.Refresh, contentDescription = "Refresh", tint = MaterialTheme.colorScheme.primary)
-                    }
-                }
-
-                // Open Buy-Stop Orders
-                if (openOrders.length() == 0) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(24.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                "No open orders",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                "Buy-stop orders are placed automatically when actionable setups break out.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                            )
-                        }
-                    }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        items(
-                            items = (0 until openOrders.length()).map { openOrders.getJSONObject(it) },
-                            key = { "oo_${it.optString("order_id", it.optString("symbol"))}" }
-                        ) { order ->
-                            val sym = order.optString("symbol")
-                            OpenOrderItemCard(
-                                order = order,
-                                isDark = isDark,
-                                onOpenLiveChart = { viewingChartFor = order },
-                                onOpenTradingView = { openTradingView(sym) }
-                            )
-                        }
-                    }
-                }
-            } else if (selectedTab == 1) {
                 if (realClosedTrades.isEmpty()) {
                     Box(
                         modifier = Modifier.fillMaxSize().padding(24.dp),
@@ -279,95 +195,118 @@ fun OrdersScreen(
                     }
                 }
             } else {
-                // Strategy Lifecycle History (₹1 Lakh Sizing & Full Numbered Lifecycle)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        "Lifecycle Tracked (Standard ₹1L)",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    IconButton(onClick = onRefresh) {
-                        Icon(Icons.Filled.Refresh, contentDescription = "Refresh", tint = MaterialTheme.colorScheme.primary)
-                    }
-                }
+                // Autonomous Agent Trades & Orders (Booked, Unrealized, Total, Active)
+                val agTotal = agentSummary?.optDouble("total_pnl", 0.0) ?: 0.0
+                val agBooked = agentSummary?.optDouble("realized_pnl", 0.0) ?: 0.0
+                val agUnreal = agentSummary?.optDouble("unrealized_pnl", 0.0) ?: 0.0
+                val agWinRate = agentSummary?.optDouble("win_rate", 0.0) ?: 0.0
+                val agAvgR = agentSummary?.optDouble("avg_r", 0.0) ?: 0.0
 
-                // Filter chips
-                LazyRow(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     item {
-                        FilterChip(
-                            selected = historyFilter == "ALL",
-                            onClick = { historyFilter = "ALL" },
-                            label = { Text("All (${shadowList.size})", fontSize = 12.sp) }
-                        )
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Column {
+                                        Text("Total P&L", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(
+                                            "${if (agTotal >= 0) "+" else ""}₹${fmtIn(agTotal)}",
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (agTotal >= 0) greenColor else redColor
+                                        )
+                                    }
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Text("Booked (Realized)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(
+                                            "${if (agBooked >= 0) "+" else ""}₹${fmtIn(agBooked)}",
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (agBooked >= 0) greenColor else redColor
+                                        )
+                                    }
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text("Unrealized", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(
+                                            "${if (agUnreal >= 0) "+" else ""}₹${fmtIn(agUnreal)}",
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (agUnreal >= 0) greenColor else redColor
+                                        )
+                                    }
+                                }
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("Active: ${agentOpenList.size} • Closed: ${agentClosedList.size}", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("Win: ${agWinRate}% • Avg: ${agAvgR}R", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
                     }
-                    item {
-                        FilterChip(
-                            selected = historyFilter == "OPEN",
-                            onClick = { historyFilter = "OPEN" },
-                            label = { Text("Open (${shadowList.count { it.optString("status") != "STOPPED_OUT" }})", fontSize = 12.sp) }
-                        )
-                    }
-                    item {
-                        FilterChip(
-                            selected = historyFilter == "BUY_ZONE",
-                            onClick = { historyFilter = "BUY_ZONE" },
-                            label = { Text("In Buy Zone (${shadowList.count { it.optString("status") == "IN_BUY_ZONE" }})", fontSize = 12.sp) }
-                        )
-                    }
-                    item {
-                        FilterChip(
-                            selected = historyFilter == "CLOSED",
-                            onClick = { historyFilter = "CLOSED" },
-                            label = { Text("Closed / Stopped (${shadowList.count { it.optString("status") == "STOPPED_OUT" }})", fontSize = 12.sp) }
-                        )
-                    }
-                }
 
-                Spacer(modifier = Modifier.height(4.dp))
-
-                if (filteredShadowList.isEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(24.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            "No setups matching '$historyFilter'.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        items(
-                            items = filteredShadowList,
-                            key = { "sh_${it.optString("symbol")}_${it.optString("signal_date")}" }
-                        ) { item ->
-                            val sym = item.optString("symbol")
-                            LifecycleHistoryCard(
-                                item = item,
-                                isDark = isDark,
-                                greenColor = greenColor,
-                                redColor = redColor,
-                                onOpenLiveChart = { viewingChartFor = item },
-                                onOpenTradingView = { openTradingView(sym) }
+                    if (agentOpenList.isEmpty() && agentClosedList.isEmpty()) {
+                        item {
+                            Text(
+                                "No Agent trades executed yet. Run the Agent tab to evaluate & execute swing trades.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(vertical = 12.dp)
                             )
+                        }
+                    } else {
+                        items(
+                            items = agentOpenList,
+                            key = { "ag_o_${it.optInt("id", it.hashCode())}_${it.optString("symbol")}" }
+                        ) { tr ->
+                            val pnl = tr.optDouble("unrealized_pnl", 0.0)
+                            val pCol = if (pnl >= 0) greenColor else redColor
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("${tr.optString("symbol")} • ACTIVE", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                        Text("${if (pnl >= 0) "+" else ""}₹${fmtIn(pnl)} (${tr.optDouble("current_r", 0.0)}R)", fontWeight = FontWeight.Bold, color = pCol)
+                                    }
+                                    val agQty = tr.optInt("qty_open")
+                                    val agInv = tr.optDouble("invested", agQty * tr.optDouble("entry_price"))
+                                    Text(
+                                        "Invested ₹${fmtIn(agInv)} • Qty $agQty • Entry ₹${fmtIn(tr.optDouble("entry_price"))} • LTP ₹${fmtIn(tr.optDouble("ltp"))} • SL ₹${fmtIn(tr.optDouble("current_stop"))}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                        items(
+                            items = agentClosedList,
+                            key = { "ag_c_${it.optInt("id", it.hashCode())}_${it.optString("symbol")}" }
+                        ) { tr ->
+                            val pnl = tr.optDouble("realized_pnl", 0.0)
+                            val pCol = if (pnl >= 0) greenColor else redColor
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("${tr.optString("symbol")} • CLOSED", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                        Text("${if (pnl >= 0) "+" else ""}₹${fmtIn(pnl)} (${tr.optDouble("r_multiple", 0.0)}R)", fontWeight = FontWeight.Bold, color = pCol)
+                                    }
+                                    val attrTag = tr.optString("attribution_tag", "")
+                                    val rew = tr.optDouble("reward_score", 0.0)
+                                    val rewStr = if (tr.has("reward_score") && !tr.isNull("reward_score")) " • Rew ${if (rew >= 0) "+" else ""}${String.format("%.1f", rew)}/10" else ""
+                                    Text(
+                                        "Entry ₹${fmtIn(tr.optDouble("entry_price"))} → Exit ₹${fmtIn(tr.optDouble("avg_exit_price"))} • ${tr.optInt("holding_days", 0)}d • ${if (attrTag.isNotBlank()) attrTag else tr.optString("exit_reason")}$rewStr",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
                         }
                     }
                 }

@@ -99,6 +99,22 @@ class CatchupWorker(
                     }
                 }
 
+                // 4. Daily Post-Market Autonomous Agent Cycle (after 15:35 IST)
+                val lastAgentDate = prefs.getString("last_agent_date", "") ?: ""
+                if (nowTime.isAfter(LocalTime.of(15, 35)) && lastAgentDate != todayStr) {
+                    runCatching {
+                        val agentResStr = appEntry.callAttr("run_agent_daily", dataDir.absolutePath, geminiKey).toString()
+                        val agentJson = JSONObject(agentResStr)
+                        if (agentJson.optBoolean("ok", false)) {
+                            prefs.edit().putString("last_agent_date", todayStr).apply()
+                            NotificationHelper.postFromArray(applicationContext, agentJson.optJSONArray("notifications_to_post"))
+                            shouldPushDrive = true
+                        }
+                    }.onFailure { err ->
+                        Log.w(TAG, "CatchupWorker agent run failed: ${err.message}")
+                    }
+                }
+
                 // 4. Once-nightly 20:45+ IST News Digest (holdings + Plan/Watchlist critical + 1x/day Gemini batch)
                 val lastNightNewsDate = prefs.getString("last_night_news_date", "") ?: ""
                 if (nowTime.isAfter(LocalTime.of(20, 45)) && lastNightNewsDate != todayStr) {

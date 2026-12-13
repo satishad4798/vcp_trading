@@ -508,6 +508,28 @@ class SecurityHardeningSpecTest(unittest.TestCase):
                 "vol_line": "Tight", "news_str": "Order win",
             }),
             ("news_sentiment", {"headlines_json": '[{"title_hash":"h1","symbol":"MARINE","title":"Order"}]'}),
+            ("agent/decide", {
+                "config_version": 1, "market_state": "STRONG", "equity": "10,00,000", "cash": "9,50,000",
+                "open_count": 1, "max_positions": 10, "stop_pct": 5.0, "risk_per_trade_pct": 1.5,
+                "max_alloc_pct": 10.0, "max_atr_pct": 4.5, "min_vcp": 3, "min_rs": 70.0,
+                "max_extension_pct": 5.0, "min_vol_ratio": 1.2, "target_r": 2.5,
+                "scale_in_trigger_r": 1.0, "partial_profit_r": 2.0,
+                "learned_rules": "- Firm 5% SL", "edge_scoreboard": "- STRONG|BUY|HIGH_VOL",
+                "sector_cooldowns": "- None", "recent_reflections": "- None",
+                "open_positions_json": "[]", "agent_watchlist_json": "[]", "candidates_json": "[]",
+            }),
+            ("agent/reflect", {
+                "symbol": "MARINE", "market_state": "STRONG", "entry_date": "2026-12-01", "entry_price": 460.0,
+                "initial_stop": 437.0, "stop_pct": 5.0, "exit_date": "2026-12-10", "exit_price": 518.0,
+                "exit_reason": "TARGET_HIT", "realized_pnl": 5800.0, "r_multiple": 2.52,
+                "mfe_pct": 13.0, "mae_pct": -1.5, "holding_days": 9,
+                "attribution_tag": "ALPHA_WINNER", "reward_score": "+8.5",
+                "forensic_summary": "Beat Nifty cleanly", "entry_reasoning": "VCP pivot breakout",
+                "vcp_score": 4, "rs": 85.0, "contractions": "14 -> 6", "ext_pct": 1.1, "vol_ratio": 1.9,
+                "config_version": 1, "max_atr_pct": 4.5, "min_vcp": 3, "min_rs": 70.0,
+                "max_extension_pct": 5.0, "min_vol_ratio": 1.2, "target_r": 2.5,
+                "scale_in_trigger_r": 1.0, "partial_profit_r": 2.0, "learned_rules": "- Firm 5% SL",
+            }),
         ]
         for name, kwargs in cases:
             rendered = prompt_loader.load_prompt(name, **kwargs)
