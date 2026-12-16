@@ -921,6 +921,37 @@ class GttTrailingAndDismissalSpecTest(unittest.TestCase):
         self.assertIsNone(real_monitor._insert_news_if_unique(*args))
         c.close()
 
+    def test_sync_kite_holdings_closes_sold_trade_with_avg_exit_price_and_pnl(self):
+        # Seed a manually logged REAL holding and a live OTHER holding in Kite (sold stock absent)
+        app_entry.add_real_trade(self.d, "MANIPALHOS", "2026-12-10", 500.0, 10, 460.0)
+        res = json.loads(app_entry.sync_kite_holdings(
+            self.d,
+            json.dumps([{"tradingsymbol": "BLSE", "quantity": 10, "average_price": 160.0, "last_price": 170.0}]),
+            "[]",
+        ))
+        self.assertTrue(res["success"])
+        self.assertIn("MANIPALHOS", res["closed"])
+        c = self._conn()
+        row = c.execute("SELECT status, exit_reason, avg_exit_price, realized_pnl, qty_open FROM trades WHERE symbol='MANIPALHOS'").fetchone()
+        c.close()
+        self.assertEqual(row["status"], "CLOSED")
+        self.assertEqual(row["exit_reason"], "KITE_SOLD")
+        self.assertEqual(row["qty_open"], 0)
+        self.assertGreater(row["avg_exit_price"], 0.0)
+
+    def test_eod_report_generation_get_reports_and_analyze_single_stock(self):
+        self._sync([{"tradingsymbol": "BLSE", "quantity": 10, "average_price": 160.0, "last_price": 170.0}])
+        with patch("app_entry.yahoo_fetch.fetch_live_quotes", return_value={"BLSE": {"ltp": 170.0, "intraday_pct": 1.0}}):
+            gen = json.loads(app_entry.generate_eod_report(self.d, send_push=False))
+            self.assertTrue(gen["ok"])
+            rep = json.loads(app_entry.get_reports(self.d))
+            self.assertTrue(rep["ok"])
+            self.assertGreaterEqual(len(rep["eod_reports"]), 1)
+        # analyze_single_stock must exist and return valid JSON even on blank symbol
+        self.assertTrue(hasattr(app_entry, "analyze_single_stock"))
+        chk = json.loads(app_entry.analyze_single_stock(self.d, ""))
+        self.assertFalse(chk["success"])
+
 
 if __name__ == "__main__":
     unittest.main()

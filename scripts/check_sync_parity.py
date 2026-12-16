@@ -9,10 +9,15 @@ Verifies:
 """
 from __future__ import annotations
 
+import ast
 import filecmp
 import json
+import os
+import re
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -36,6 +41,9 @@ REQUIRED_TOP_KEYS = {
     "signals",
     "ad_hoc_checks",
     "shadow_tracker",
+    "agent_book",
+    "price_alerts",
+    "price_alert_history",
 }
 
 REQUIRED_SHADOW_ITEM_KEYS = {
@@ -182,12 +190,142 @@ def check_mac_mirror_mode() -> list[str]:
     return issues
 
 
+def check_python_syntax() -> list[str]:
+    issues = []
+    for p in sorted(SCRIPTS_DIR.rglob("*.py")):
+        try:
+            ast.parse(p.read_text(encoding="utf-8"), filename=str(p))
+        except SyntaxError as e:
+            issues.append(f"Python syntax error in {p.relative_to(ROOT)}:{e.lineno}: {e.msg}")
+    return issues
+
+
+def check_kotlin_python_bridge() -> list[str]:
+    issues = []
+    kt_dir = ROOT / "android" / "app" / "src" / "main"
+    if not kt_dir.exists():
+        return issues
+
+    py_funcs: dict[str, set[str]] = {}
+    for p in SCRIPTS_DIR.rglob("*.py"):
+        mod = ".".join(p.relative_to(SCRIPTS_DIR).with_suffix("").parts)
+        try:
+            tree = ast.parse(p.read_text(encoding="utf-8"))
+        except SyntaxError:
+            continue
+        names = {n.name for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
+        py_funcs[mod] = names
+        py_funcs.setdefault(p.stem, set()).update(names)
+
+    for kf in sorted(kt_dir.rglob("*.kt")):
+        txt = kf.read_text(encoding="utf-8")
+        mods = dict(re.findall(r'val\s+(\w+)\s*=\s*\w+\.getModule\("([^"]+)"\)', txt))
+        for var, fn in re.findall(r'(\w+)\.callAttr\("([^"]+)"', txt):
+            mod = mods.get(var)
+            if mod and mod in py_funcs and fn not in py_funcs[mod]:
+                issues.append(f"Broken Kotlin->Python bridge in {kf.relative_to(ROOT)}: {mod}.{fn}() does not exist")
+        for mod, fn in re.findall(r'getModule\("([^"]+)"\)\.callAttr\("([^"]+)"', txt):
+            if mod in py_funcs and fn not in py_funcs[mod]:
+                issues.append(f"Broken Kotlin->Python bridge in {kf.relative_to(ROOT)}: {mod}.{fn}() does not exist")
+    return issues
+
+
+def check_compose_dialog_scopes() -> list[str]:
+    issues = []
+    screens_dir = ROOT / "android" / "app" / "src" / "main" / "kotlin" / "com" / "vcp" / "trading" / "ui" / "screens"
+    if not screens_dir.exists():
+        return issues
+
+    top_level_modals = (
+        "confirmingDismissAlert?.let",
+        "editingNoteFor?.let",
+        "alertingStock?.let",
+        "viewingChartFor?.let",
+        "showReportsDialog)",
+        "showAddRealDialog)",
+        "editingRealTrade?.let",
+        "partialSellingTrade?.let",
+        "closingTrade?.let",
+        "selectedHolding?.let",
+        "selectedShadowItem?.let",
+        "showCreateAlert)",
+        "editingAlert?.let",
+        "showPasteDialog)",
+        "showResetConfirm)",
+        "showSingleStockDialog)",
+        "viewingDeepAiFor?.let",
+    )
+
+    for kf in sorted(screens_dir.glob("*.kt")):
+        depth = 0
+        in_str = False
+        esc = False
+        for i, line in enumerate(kf.read_text(encoding="utf-8").splitlines(), 1):
+            stripped = line.strip()
+            if any(tok in stripped for tok in top_level_modals) and depth != 1:
+                issues.append(
+                    f"Compose modal scope error in {kf.name}:{i} (depth={depth}, expected 1): {stripped[:70]}"
+                )
+            for ch in line:
+                if esc:
+                    esc = False
+                    continue
+                if ch == "\\":
+                    esc = True
+                    continue
+                if ch == '"':
+                    in_str = not in_str
+                    continue
+                if not in_str:
+                    if ch == "{":
+                        depth += 1
+                    elif ch == "}":
+                        depth -= 1
+        if depth != 0:
+            issues.append(f"Unbalanced braces in {kf.name}: end_depth={depth}")
+    return issues
+
+
+def check_webview_js_syntax() -> list[str]:
+    issues = []
+    html_path = SCRIPTS_DIR / "web_dashboard.html"
+    if not html_path.exists():
+        return issues
+    scripts = re.findall(r"<script>(.*?)</script>", html_path.read_text(encoding="utf-8"), re.S)
+    if not scripts:
+        return ["No <script> block found in scripts/web_dashboard.html"]
+
+    node_bin = shutil.which("node")
+    if not node_bin:
+        if os.environ.get("CI"):
+            issues.append("node binary not found in CI environment for web_dashboard.html JS syntax check")
+        else:
+            print("[WARN] node not found on PATH; skipping web_dashboard.html JS syntax check.")
+        return issues
+
+    with tempfile.NamedTemporaryFile(suffix=".js", mode="w", encoding="utf-8", delete=False) as tf:
+        tf.write("\n".join(scripts))
+        tmp_name = tf.name
+    try:
+        res = subprocess.run([node_bin, "--check", tmp_name], capture_output=True, text=True)
+        if res.returncode != 0:
+            err = (res.stderr or res.stdout).strip()
+            issues.append(f"JavaScript syntax error in scripts/web_dashboard.html: {err}")
+    finally:
+        Path(tmp_name).unlink(missing_ok=True)
+    return issues
+
+
 def main():
     fix = "--fix" in sys.argv
     all_issues = []
+    all_issues.extend(check_python_syntax())
     all_issues.extend(check_python_sync(fix=fix))
     all_issues.extend(check_shared_contract())
     all_issues.extend(check_mac_mirror_mode())
+    all_issues.extend(check_kotlin_python_bridge())
+    all_issues.extend(check_compose_dialog_scopes())
+    all_issues.extend(check_webview_js_syntax())
 
     drive_matches = list((Path.home() / "Library" / "CloudStorage").glob("GoogleDrive-*/My Drive/VCP_Sync"))
     drive_msg = str(drive_matches[0]) if drive_matches else "Not found"

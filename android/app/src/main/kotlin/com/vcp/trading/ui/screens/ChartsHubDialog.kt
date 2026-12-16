@@ -164,7 +164,7 @@ fun ChartsHubDialog(
                     .put("action", item.action)
                 val res = JSONObject(
                     Python.getInstance().getModule("app_entry")
-                        .callAttr("toggle_favorite_stock", dataDir.absolutePath, item.symbol, snap.toString())
+                        .callAttr("toggle_favorite", dataDir.absolutePath, item.symbol, "CHARTS_HUB", snap.toString())
                         .toString()
                 )
                 if (res.optBoolean("success", false)) {

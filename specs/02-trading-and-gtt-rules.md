@@ -11,7 +11,8 @@
 ## 2. Real Trades Lifecycle (`account = 'REAL'`)
 
 - Configurable real capital (default ₹10,00,000).
-- Supports full trade lifecycle: entry (`OPEN`), trailing stop/target updates (`MANUAL_TRAIL`), partial profit booking (reduces open quantity and accumulates realized P&L), and full close (`CLOSED` with realized P&L and R-multiple).
+- Supports full trade lifecycle: entry (`OPEN`), trailing stop/target updates (`MANUAL_TRAIL`), partial profit booking (reduces open quantity and accumulates realized P&L), and full close (`CLOSED` with `avg_exit_price`, realized P&L, and R-multiple).
+- **Kite Sold Sync:** When `sync_kite_holdings()` detects an `OPEN` `REAL` holding is no longer present in a non-empty Kite holdings snapshot (`qty == 0`), it closes the trade with `exit_reason='KITE_SOLD'`, `avg_exit_price` (`last_ltp` / `max_price` / `entry_price`), `realized_pnl`, and `r_multiple`.
 
 ## 3. Kite Connect Orders & Stop-Loss GTT
 

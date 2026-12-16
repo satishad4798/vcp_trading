@@ -241,10 +241,13 @@ class VcpBridge(
                 if (res.optBoolean("ok", false)) {
                     NotificationHelper.postFromArray(context, res.optJSONArray("notifications_to_post"))
                     DriveSyncManager.pushIfEnabledAsync(context, "agent_cycle")
+                    val src = res.optString("decision_source", "LOCAL_HEURISTIC")
+                    val srcLabel = if (src == "GEMINI_AI") "🤖 Gemini AI" else "⚙️ Local Heuristic"
                     val summary = res.optString("summary", "Agent cycle complete")
+                    val toastMsg = if (summary.startsWith("[")) summary else "$srcLabel: $summary"
                     withContext(Dispatchers.Main) {
                         onRefreshNeeded()
-                        onDone(true, summary)
+                        onDone(true, toastMsg)
                     }
                 } else {
                     withContext(Dispatchers.Main) { onDone(false, res.optString("error", "Agent run failed")) }

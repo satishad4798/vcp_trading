@@ -18,7 +18,7 @@ object AlarmScheduler {
     val IST_ZONE: ZoneId = ZoneId.of("Asia/Kolkata")
 
     // Default daily scan windows & Real AI time (overridable in Advanced Settings)
-    val DEFAULT_SCAN_1: LocalTime = LocalTime.of(12, 0, 0)
+    val DEFAULT_SCAN_1: LocalTime = LocalTime.of(11, 0, 0)
     val DEFAULT_SCAN_2: LocalTime = LocalTime.of(15, 5, 0)
     val DEFAULT_REAL_AI_TIME: LocalTime = LocalTime.of(14, 0, 0)
 
@@ -34,7 +34,7 @@ object AlarmScheduler {
 
     fun getScanWindows(context: Context): List<LocalTime> {
         val prefs = context.getSharedPreferences("vcp_prefs", Context.MODE_PRIVATE)
-        val t1 = parseTimeOrDefault(prefs.getString("adv_scan1_time", "12:00"), DEFAULT_SCAN_1)
+        val t1 = parseTimeOrDefault(prefs.getString("adv_scan1_time", "11:00"), DEFAULT_SCAN_1)
         val t2 = parseTimeOrDefault(prefs.getString("adv_scan2_time", "15:05"), DEFAULT_SCAN_2)
         return listOf(t1, t2).distinct().sorted()
     }

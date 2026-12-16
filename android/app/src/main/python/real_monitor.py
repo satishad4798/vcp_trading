@@ -955,7 +955,9 @@ def run_hourly_real_monitor(
     prefs = load_notification_prefs(root)
     move_step = int(prefs.get("intraday_move_step_pct", 2))
     effective_news = bool(include_news) and bool(prefs.get("include_news", True))
-    syms = sorted({r["symbol"] for r in real_rows})
+    active_alerts = db.get_price_alerts(conn, enabled_only=True) if not night_mode else []
+    real_syms = sorted({r["symbol"] for r in real_rows})
+    syms = sorted(set(real_syms) | {str(a["symbol"]).upper() for a in active_alerts})
     quotes = {} if (night_mode or not syms) else yahoo_fetch.fetch_live_quotes(syms)
 
     notifications_to_post: list[dict] = []
@@ -1080,12 +1082,74 @@ def run_hourly_real_monitor(
                 (today, sym, new_bucket, ",".join(sorted(sent_types)), ltp, now_ts),
             )
 
+        # 2. User-configured Kite-style Price Alerts (fresh-cross detection)
+        for al in active_alerts:
+            sym = str(al["symbol"]).upper()
+            q = quotes.get(sym)
+            if not q:
+                continue
+            ltp = float(q.get("ltp") or 0.0)
+            if ltp <= 0:
+                continue
+            cond = str(al.get("condition") or "ABOVE").upper()
+            target = float(al.get("target_value") or 0.0)
+            base_p = float(al.get("baseline_price") or 0.0)
+            matched = False
+            if cond == "ABOVE":
+                matched = ltp >= target
+            elif cond == "BELOW":
+                matched = ltp <= target
+            elif cond == "PCT_UP":
+                pct_chg = ((ltp / base_p) - 1.0) * 100.0 if base_p > 0 else float(q.get("intraday_pct") or 0.0)
+                matched = pct_chg >= target
+            elif cond == "PCT_DOWN":
+                pct_chg = ((ltp / base_p) - 1.0) * 100.0 if base_p > 0 else float(q.get("intraday_pct") or 0.0)
+                matched = pct_chg <= -abs(target)
+
+            was_triggered = int(al.get("is_triggered_state") or 0) == 1
+            repeat_mode = str(al.get("repeat_mode") or "ONE_TIME").upper()
+            if matched and not was_triggered:
+                al_name = str(al.get("name") or f"{sym} {cond} {target}")
+                unit_lbl = f"{target:.1f}%" if "PCT_" in cond else f"₹{target:,.2f}"
+                msg = f"{al_name}: LTP ₹{ltp:,.2f} crossed {cond} {unit_lbl}"
+                title = f"🔔 Price Alert: {sym}"
+                conn.execute(
+                    """INSERT INTO price_alert_history
+                       (alert_id, symbol, alert_name, condition, target_value, triggered_price, triggered_at, message)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (al["id"], sym, al_name, cond, target, ltp, now_ts, msg),
+                )
+                new_enabled = 0 if repeat_mode == "ONE_TIME" else 1
+                conn.execute(
+                    """UPDATE price_alerts
+                       SET is_triggered_state=1, enabled=?, triggered_count=COALESCE(triggered_count,0)+1,
+                           last_triggered_at=?, updated_at=?
+                       WHERE id=?""",
+                    (new_enabled, now_ts, now_ts, al["id"]),
+                )
+                _record_notif_db(conn, today, title, msg, "PRICE_ALERT", sym)
+                notifications_to_post.append({
+                    "kind": "PRICE_ALERT",
+                    "title": title,
+                    "body": msg,
+                    "symbol": sym,
+                    "category": "PRICE_ALERT",
+                    "group": "negative" if cond in ("BELOW", "PCT_DOWN") else "positive",
+                    "tab": 4,
+                })
+            elif not matched and was_triggered:
+                # Re-arm once price crosses back across threshold (fresh cross)
+                conn.execute(
+                    "UPDATE price_alerts SET is_triggered_state=0, updated_at=? WHERE id=?",
+                    (now_ts, al["id"]),
+                )
+
     # 3. 3-Source News Watchdog (Priority: NSE Official Filings -> Direct Stock RSS -> Google News)
     if effective_news:
-        plan_watch = _get_plan_watch_symbols(conn, set(syms), limit=15) if night_mode else []
-        all_news_syms = list(syms) + [pw_sym for pw_sym, _ in plan_watch]
+        plan_watch = _get_plan_watch_symbols(conn, set(real_syms), limit=15) if night_mode else []
+        all_news_syms = list(real_syms) + [pw_sym for pw_sym, _ in plan_watch]
         if all_news_syms:
-            scope_map = {s: "HOLDING" for s in syms}
+            scope_map = {s: "HOLDING" for s in real_syms}
             scope_map.update({pw_sym: pw_scope for pw_sym, pw_scope in plan_watch})
             crit_only_syms = {pw_sym for pw_sym, _ in plan_watch}
             company_names = _get_or_update_company_names(conn, all_news_syms, quotes=quotes)

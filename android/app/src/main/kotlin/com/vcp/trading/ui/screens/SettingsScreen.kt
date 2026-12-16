@@ -5,20 +5,13 @@ import com.vcp.trading.ui.fmtIn
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.provider.Settings
 import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
-import androidx.compose.material.icons.filled.BatteryAlert
-import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.DarkMode
-import androidx.compose.material.icons.filled.FileDownload
-import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -34,21 +27,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.FileProvider
 import com.chaquo.python.Python
 import com.vcp.trading.VcpApp
 import com.vcp.trading.bridge.VcpBridge
 import com.vcp.trading.service.KiteConnectService
 import com.vcp.trading.service.NotificationHelper
 import com.vcp.trading.service.SecurePrefs
-import com.vcp.trading.sync.DriveSyncManager
 import com.vcp.trading.ui.components.KiteLoginDialog
 import org.json.JSONObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.io.FileOutputStream
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -66,12 +55,7 @@ fun SettingsScreen(
     val securePrefs = remember { SecurePrefs.get(context) }
 
     var apiKey by remember { mutableStateOf(securePrefs.getString("gemini_api_key", "") ?: "") }
-    var nextRunText by remember { mutableStateOf(prefs.getString("next_run_text", "12:00 IST (Next Trading Day)") ?: "") }
-    var driveUrl by remember { mutableStateOf(prefs.getString(DriveSyncManager.KEY_URL, "") ?: "") }
-    var driveSecret by remember { mutableStateOf(securePrefs.getString(DriveSyncManager.KEY_SECRET, "") ?: "") }
-    var driveAutoSync by remember { mutableStateOf(prefs.getBoolean(DriveSyncManager.KEY_AUTO_SYNC, true)) }
-    var driveLastStatus by remember { mutableStateOf(prefs.getString(DriveSyncManager.KEY_LAST_STATUS, "Not synced yet") ?: "Not synced yet") }
-    var isSyncingNow by remember { mutableStateOf(false) }
+    var nextRunText by remember { mutableStateOf(prefs.getString("next_run_text", "11:00 IST (Next Trading Day)") ?: "") }
     var realCapitalText by remember { mutableStateOf(prefs.getString("real_capital_str", "1000000") ?: "1000000") }
     var idealStockText by remember { mutableStateOf(prefs.getString("ideal_stock_amount_str", "100000") ?: "100000") }
     var kiteApiKey by remember { mutableStateOf(KiteConnectService.getApiKey(context)) }
@@ -86,7 +70,6 @@ fun SettingsScreen(
     var kiteUserName by remember { mutableStateOf(KiteConnectService.getUserName(context)) }
 
     val dataDir = remember { VcpApp.getDataDir(context) }
-    val dbFile = remember { File(dataDir, "data/paper/paper.db") }
 
     var notifyAiHold by remember { mutableStateOf(false) }
     var moveStepPct by remember { mutableIntStateOf(2) }
@@ -116,25 +99,6 @@ fun SettingsScreen(
                 Python.getInstance().getModule("app_entry")
                     .callAttr("set_notification_prefs", dataDir.absolutePath, hold, step, news)
             } catch (_: Exception) {}
-        }
-    }
-
-    // File picker launcher to import paper.db
-    val importLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
-        if (uri != null) {
-            try {
-                dbFile.parentFile?.mkdirs()
-                context.contentResolver.openInputStream(uri)?.use { input ->
-                    FileOutputStream(dbFile).use { output ->
-                        input.copyTo(output)
-                    }
-                }
-                Toast.makeText(context, "paper.db imported successfully!", Toast.LENGTH_LONG).show()
-            } catch (e: Exception) {
-                Toast.makeText(context, "Import failed: ${e.message}", Toast.LENGTH_LONG).show()
-            }
         }
     }
 
@@ -227,7 +191,7 @@ fun SettingsScreen(
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text("Daily Schedule & Action Alerts", fontWeight = FontWeight.Bold)
                     Spacer(modifier = Modifier.height(6.dp))
-                    Text("Full VCP Scans: 12:00 & 15:05 IST (Mon–Fri)", style = MaterialTheme.typography.bodyMedium)
+                    Text("Full VCP Scans: 11:00 & 15:05 IST (Mon–Fri)", style = MaterialTheme.typography.bodyMedium)
                     Text("Hourly Real Monitor: Stops, Targets, Intraday Moves & News (09:20–15:35 IST)", style = MaterialTheme.typography.bodySmall)
                     Spacer(modifier = Modifier.height(4.dp))
                     Text("Next Full Scan: $nextRunText", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -425,7 +389,7 @@ fun SettingsScreen(
                                 val appEntry = Python.getInstance().getModule("app_entry")
                                 appEntry.callAttr("set_real_capital", dataDir.absolutePath, cap)
                                 appEntry.callAttr("set_ideal_stock_amount", dataDir.absolutePath, idealAmt)
-                                DriveSyncManager.pushIfEnabledAsync(context, "ideal_stock_amount")
+                                com.vcp.trading.sync.DriveSyncManager.pushIfEnabledAsync(context, "ideal_stock_amount")
                                 withContext(Dispatchers.Main) {
                                     Toast.makeText(context, "Saved: Capital ₹${fmtIn(cap, 0)} • Ideal/Stock ₹${fmtIn(idealAmt, 0)}", Toast.LENGTH_SHORT).show()
                                 }
@@ -438,212 +402,7 @@ fun SettingsScreen(
                 }
             }
 
-            // Section 2.5: Google Drive Auto-Sync (Mobile -> Mac Webview)
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .onGloballyPositioned {
-                        cardOffsets["settings_drive"] = it.positionInParent().y.toInt()
-                        onRegisterTourTarget("settings_drive", it.boundsInRoot())
-                    }
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.CloudUpload, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Google Drive Sync (Mobile -> Mac)", fontWeight = FontWeight.Bold)
-                    }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        "Automatically pushes paper.db to VCP_Sync on Google Drive so your Mac Webview mirrors Mobile 1:1. Set SYNC_SECRET in Apps Script to any password you choose.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        TextButton(
-                            onClick = { openUrl("https://script.google.com/") },
-                            contentPadding = PaddingValues(0.dp)
-                        ) {
-                            Text("🔗 Open Apps Script →", fontSize = 12.sp)
-                        }
-                        TextButton(
-                            onClick = { openUrl("https://github.com/satishad4798/vcp_trading/blob/main/docs/SETUP_AND_ARCHITECTURE.md#2-google-drive-sync-setup-optional-for-mac-mirror") },
-                            contentPadding = PaddingValues(0.dp)
-                        ) {
-                            Text("📖 Setup Guide →", fontSize = 12.sp)
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = driveUrl,
-                        onValueChange = { driveUrl = it },
-                        label = { Text("Apps Script Web App URL (https://script.google.com/...)") },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = driveSecret,
-                        onValueChange = { driveSecret = it },
-                        label = { Text("Sync Secret") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Auto-sync after scans & trades", style = MaterialTheme.typography.bodyMedium)
-                        Switch(
-                            checked = driveAutoSync,
-                            onCheckedChange = {
-                                driveAutoSync = it
-                                prefs.edit().putBoolean(DriveSyncManager.KEY_AUTO_SYNC, it).apply()
-                            }
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        "Status: $driveLastStatus",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = {
-                                prefs.edit()
-                                    .putString(DriveSyncManager.KEY_URL, driveUrl.trim())
-                                    .putBoolean(DriveSyncManager.KEY_AUTO_SYNC, driveAutoSync)
-                                    .apply()
-                                securePrefs.edit()
-                                    .putString(DriveSyncManager.KEY_SECRET, driveSecret.trim())
-                                    .apply()
-                                Toast.makeText(context, "Drive sync settings saved!", Toast.LENGTH_SHORT).show()
-                            },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Save")
-                        }
-                        Button(
-                            enabled = !isSyncingNow,
-                            onClick = {
-                                prefs.edit()
-                                    .putString(DriveSyncManager.KEY_URL, driveUrl.trim())
-                                    .putBoolean(DriveSyncManager.KEY_AUTO_SYNC, driveAutoSync)
-                                    .apply()
-                                securePrefs.edit()
-                                    .putString(DriveSyncManager.KEY_SECRET, driveSecret.trim())
-                                    .apply()
-                                isSyncingNow = true
-                                scope.launch {
-                                    val res = DriveSyncManager.pushDatabaseNow(context, "manual")
-                                    isSyncingNow = false
-                                    driveLastStatus = prefs.getString(DriveSyncManager.KEY_LAST_STATUS, "") ?: ""
-                                    res.onSuccess { msg ->
-                                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                                    }.onFailure { err ->
-                                        Toast.makeText(context, "Sync failed: ${err.message}", Toast.LENGTH_LONG).show()
-                                    }
-                                }
-                            },
-                            modifier = Modifier.weight(1.3f)
-                        ) {
-                            Text(if (isSyncingNow) "Syncing..." else "Push DB Now")
-                        }
-                    }
-                }
-            }
-
-            // Section 3: Data Migration & Backup
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text("Data Migration & Backup", fontWeight = FontWeight.Bold)
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        "Import your existing ₹5L paper account history from your Mac, or export backups.",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    Spacer(modifier = Modifier.height(14.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = { importLauncher.launch(arrayOf("*/*")) },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Filled.FileUpload, contentDescription = null)
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Import DB")
-                        }
-
-                        Button(
-                            onClick = {
-                                if (dbFile.exists()) {
-                                    try {
-                                        val uri = FileProvider.getUriForFile(
-                                            context,
-                                            "${context.packageName}.fileprovider",
-                                            dbFile
-                                        )
-                                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                            type = "application/octet-stream"
-                                            putExtra(Intent.EXTRA_STREAM, uri)
-                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                        }
-                                        context.startActivity(Intent.createChooser(shareIntent, "Backup paper.db"))
-                                    } catch (e: Exception) {
-                                        Toast.makeText(context, "Export error: ${e.message}", Toast.LENGTH_SHORT).show()
-                                    }
-                                } else {
-                                    Toast.makeText(context, "No paper.db created yet.", Toast.LENGTH_SHORT).show()
-                                }
-                            },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Filled.FileDownload, contentDescription = null)
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Export DB")
-                        }
-                    }
-                }
-            }
-
-            // Section 4: Battery Optimization
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row {
-                        Icon(Icons.Filled.BatteryAlert, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Battery Optimization Exemption", fontWeight = FontWeight.Bold)
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        "To guarantee 12:00 IST alarms fire on OEM devices (Samsung, Xiaomi, OnePlus), disable battery optimizations.",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    OutlinedButton(
-                        onClick = {
-                            val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-                            context.startActivity(intent)
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Open Battery Settings")
-                    }
-                }
-            }
-
-            // Section 4.5: Zerodha Kite Connect
+            // Section 3: Zerodha Kite Connect
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -808,62 +567,15 @@ fun SettingsScreen(
                 }
             }
 
-            var showResetAgentConfirm by remember { mutableStateOf(false) }
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("🤖 Reset Autonomous Agent Book", fontWeight = FontWeight.Bold)
-                        Text(
-                            "Clears agent open/closed trades & watchlist and resets virtual capital to ₹10,00,000 (10% / ₹1L max cap)",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    OutlinedButton(
-                        onClick = { showResetAgentConfirm = true },
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFF5252))
-                    ) {
-                        Text("Reset", fontSize = 12.sp)
-                    }
-                }
-            }
-            if (showResetAgentConfirm) {
-                AlertDialog(
-                    onDismissRequest = { showResetAgentConfirm = false },
-                    title = { Text("Reset Agent Book?", fontWeight = FontWeight.Bold) },
-                    text = { Text("Resets virtual Agent capital to ₹10,00,000, clears open/closed agent trades & watchlist, and resets config to baseline (10% / ₹1L max alloc).") },
-                    confirmButton = {
-                        Button(onClick = {
-                            showResetAgentConfirm = false
-                            if (bridge != null) {
-                                bridge.resetAgentBook { _, msg ->
-                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                                }
-                            } else {
-                                scope.launch(Dispatchers.IO) {
-                                    Python.getInstance().getModule("app_entry")
-                                        .callAttr("reset_agent_book", context.filesDir.absolutePath)
-                                    DriveSyncManager.pushIfEnabledAsync(context, "agent_reset")
-                                    withContext(Dispatchers.Main) {
-                                        Toast.makeText(context, "Agent Book reset to ₹10,00,000 baseline.", Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            }
-                        }) { Text("Reset") }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { showResetAgentConfirm = false }) { Text("Cancel") }
-                    }
-                )
-            }
-
             var showAdvancedSettings by remember { mutableStateOf(false) }
-            Card(modifier = Modifier.fillMaxWidth()) {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onGloballyPositioned {
+                        cardOffsets["settings_drive"] = it.positionInParent().y.toInt()
+                        onRegisterTourTarget("settings_drive", it.boundsInRoot())
+                    }
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(14.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -872,7 +584,7 @@ fun SettingsScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("⚙️ Advanced Settings", fontWeight = FontWeight.Bold)
                         Text(
-                            "Daily alert/scan times, VCP filter link, and risk/VCP parameters",
+                            "Screener link, VCP/risk params, Drive sync, DB backup, battery, Agent reset & logs",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -884,7 +596,10 @@ fun SettingsScreen(
                 }
             }
             if (showAdvancedSettings) {
-                AdvancedSettingsDialog(onDismiss = { showAdvancedSettings = false })
+                AdvancedSettingsDialog(
+                    onDismiss = { showAdvancedSettings = false },
+                    bridge = bridge
+                )
             }
         }
     }

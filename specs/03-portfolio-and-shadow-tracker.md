@@ -1,16 +1,17 @@
 # 03 — Portfolio, Shadow Tracker & Formatting
 
-## 1. Shadow Tracker
+## 1. Shadow Engine (Backend Analytics) & Removal of Legacy Shadow UI
 
-- **Standardized Sizing:** Evaluates every VCP signal with a uniform **₹1,00,000** allocation (`qty`, `invested`, `current_val`, `pnl_amount`, `current_pnl_pct`, `current_r`).
-- **Noise Pullback Detection:** Flags shallow pullbacks within normal volatility (`is_noise_pullback`) to distinguish healthy consolidation from breakdowns.
-- **Lifecycle Events:** Chronological numbered event trace (`ENTRY`, `STOP_MOVE`, `PARTIAL_SELL`, `EXIT`) rendered identically across Android and Mac Webview.
+- Backend analytics (`shadow_tracker`) continues evaluating forward VCP setups on **₹1,00,000** virtual sizing for strategy win-rate/R metrics; the legacy Shadow UI tab in Portfolio & Orders was replaced by the isolated **Autonomous Agent** (`Agent` tab & `Orders -> Agent`).
+- **Pre-Trigger & Post-Trigger Yield:** Triggered `BUY` stock cards display `Yield: +X.XX%` (`R`) from `First Trigger`; un-triggered `WAIT-TRIGGER`/`WATCH` cards show `⏱️ Yet to trigger · Since Buy: 0.00%`.
 
 ## 2. Real Portfolio & Strategy Analytics
 
 - Aggregates open real positions, invested capital, current value, **Day's P&L** (`day_pnl`, `day_pnl_pct`), **Total P&L**, and closed/partial realized P&L, win rate, and average R-multiple.
 - **Privacy Mode:** Persistent toggle in Portfolio (`portfolio_privacy_mode`) masks total portfolio ₹ amounts (`Real Invested`, `Current Value`, `Day's P&L ₹`, `Total P&L ₹`) and per-stock invested / ₹ P&L (`₹•••••`), while keeping all `%` returns (including Day `%` and Total `%`) and `R` multiples visible.
-- Active risk/trail alerts on Portfolio require explicit user confirmation before dismissal. A dismissal hides that stock + action for **3 days** (`EXIT`: rest of that day only); a different action shows immediately. Stored in `action_log`.
+- Active risk/trail alerts on Portfolio require explicit math-confirm dismissal (`✕` -> `dismiss_real_action()`). All Portfolio holding cards display a separate full-width clickable horizontal `📝 Add personal note...` strip (outside the card-open click container) and a `🔔` Price Alert icon.
+- **Single-Stock Ad-hoc Check & Search:** `analyze_single_stock(data_dir, symbol)` computes live Minervini/VCP checks for any NSE symbol; top-nav **Stock Search** includes a `★` Favourite toggle and click-to-navigate straight to that stock's tab and card.
+- **EOD Reports & Error Logs:** `generate_eod_report` / `get_reports` store and return EOD reports via `db.connect(...)`; runtime failures in Scan / Agent / Gemini are captured in `app_error_logs` (last 50 rows) and viewable/copyable in **Settings → Error Logs**.
 - **Sticky Filters:** Filter/sort chips on Plan, Watch, Shadow and Portfolio lists stay pinned while scrolling.
 - **Unified Favourites (Wishlist) & Stock Notes:**
   - `favorites(symbol, added_at, source, snapshot_json)` persists user-starred stocks from any tab (`Plan`, `Watch`, `Portfolio`, `Shadow`, or `Stock Search`).

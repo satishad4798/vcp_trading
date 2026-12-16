@@ -22,7 +22,7 @@ Mac Local Dashboard (http://127.0.0.1:8765, Read-Only Mirror)
 - **Single Source of Truth (Data):** Android owns all writes to `paper.db`. Mac `com.vcp.papertrade` scanner and write endpoints remain disabled while Mobile is active.
 - **Credential Security:** API keys, Kite login/TOTP secrets, and Drive sync secrets are stored in Android Keystore-backed `EncryptedSharedPreferences` (never in `paper.db` or Drive), with `android:allowBackup="false"` and `android:usesCleartextTraffic="false"`.
 - **Attack Surface Hardening:**
-  - `dashboard_server.py` binds to `127.0.0.1` and serves only `/`, `/api/*`, and `/reports/*` (never `/data/`, `/config/`, `/scripts/`, or `/.git/`).
+  - `dashboard_server.py` binds to `127.0.0.1` and serves only `/`, `/api/*`, and `/reports/*` (never `/data/`, `/config/`, `/scripts/`, or `/.git/`), returning structured JSON errors on exceptions.
   - Android alarm execution receivers (`DailyAlarmReceiver`) are `exported="false"`; Kite OAuth runs inside the in-app WebView without unvalidated external deep links.
   - Google Drive Apps Script accepts `POST` only (no URL-query secrets), restricts uploads to `paper.db`, and validates the SQLite file header.
 - **Single Source of Truth (Logic):** All analytics, ranking, sizing, P&L, and lifecycle state live in `scripts/app_entry.py` (`get_status()`). Kotlin and browser JS are thin renderers over that JSON contract.
@@ -39,21 +39,23 @@ Top-level required keys (verified by `scripts/check_sync_parity.py`):
 - `holdings`, `real_holdings`
 - `open_orders`, `executed_trades`
 - `signals` (list of analyzed setups with `symbol`, `action`, `close`, `pivot`, `stop`, `stop_pct`, `rank`, `rank_score`, `is_actionable`, `freshness_label`, `why_bullets`, `cautions`, `suggested_qty`, `suggested_alloc`)
-- `ad_hoc_checks`
-- `shadow_tracker` (`items[]` + `summary`)
+- `ad_hoc_checks`, `shadow_tracker` (`items[]` + `summary`)
+- `agent_book` (`summary`, `config`, `open_positions`, `watchlist`, `closed_trades`, `reflections`, `pending_lessons`, `critical_news_alerts`, `action_items`)
+- `price_alerts`, `price_alert_history`
 
 ---
 
 ## 3. UI & Navigation Parity
 
-Android top bar displays the benchmark index + market state badge (`STRONG`/`WEAK`/`RECOVERING`) on the left, and Search (across Plan, Watchlist, Shadow, and Real holdings), Notifications, and Settings actions on the right.
+Android top bar displays the benchmark index + market state badge (`STRONG`/`WEAK`/`RECOVERING`) on the left, and Search (across Plan, Watchlist, Agent, and Real holdings — with `★` Favourite toggle and click-to-scroll navigation), News (`📰`), Notifications (`🔔` + Alert History), and Settings (`⚙️` + Error Logs) on the right.
 
-Android bottom navigation has 5 tabs (`MainActivity.kt`), defaulting to **Portfolio** (`tab 1`) on launch (switching to **Plan** `tab 0` during first-time onboarding):
-1. **Plan** (`TradePlanScreen.kt`) ↔ `renderTradePlan()`
-2. **Portfolio** (`PortfolioScreen.kt`) ↔ `renderPortfolio()` (Shadow Book, Real Trades, Capital & Stats)
-3. **Shadow** (`PortfolioScreen.kt` / Shadow view) ↔ `renderPortfolio("shadow")`
-4. **Watch** (Watchlist / Ad-hoc checks)
-5. **Orders** (`OrdersScreen.kt`) ↔ `renderOrders()` (Open Orders + Strategy History)
+Android bottom navigation has 6 tabs (`MainActivity.kt`), defaulting to **Portfolio** (`tab 1`) on launch (switching to **Plan** `tab 0` during first-time onboarding), mirrored 1:1 in `scripts/web_dashboard.html`:
+1. **Plan** (`TradePlanScreen.kt`) ↔ `renderPlan('actionable')` (`Actionable Plan` + `★ Favourites`)
+2. **Portfolio** (`PortfolioScreen.kt`) ↔ `renderPortfolio('real')` (Real Holdings, AI Advice, Error-free `✕` Dismissals, Notes)
+3. **Agent** (`AgentScreen.kt`) ↔ `renderAgentBook()` (Autonomous Agent equity, Pending Lessons approval, News Alerts, Action Items)
+4. **Watch** (`TradePlanScreen.kt`) ↔ `renderPlan('watchlist')` (Full scanned universe + Watchlist critical alerts)
+5. **Charts** (`ChartsHubDialog.kt`) ↔ `renderCharts()` (Unified interactive & TradingView Focus charts)
+6. **Orders** (`OrdersScreen.kt`) ↔ `renderOrders()` (`Real` | `Agent` | `🔔 Alerts`)
 
 ### Acceptance Criteria
 - **Given** a Python change in `scripts/*.py`, **When** `check_sync_parity.py` runs, **Then** it exits `0` only if `android/app/src/main/python/` matches `scripts/` and `get_status()` includes all required keys.

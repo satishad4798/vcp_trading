@@ -24,7 +24,9 @@ import org.json.JSONObject
 fun AgentScreen(
     bridge: VcpBridge,
     statusJson: JSONObject?,
-    onRefresh: () -> Unit
+    onRefresh: () -> Unit,
+    targetScrollSymbol: String? = null,
+    onTargetScrollHandled: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val agentBook = statusJson?.optJSONObject("agent_book")
@@ -38,6 +40,9 @@ fun AgentScreen(
     val closedTrades = agentBook?.optJSONArray("closed_trades") ?: JSONArray()
     val reflections = agentBook?.optJSONArray("reflections") ?: JSONArray()
     val decisions = agentBook?.optJSONArray("recent_decisions") ?: JSONArray()
+    val critNews = agentBook?.optJSONArray("critical_news_alerts") ?: JSONArray()
+    val actionItems = agentBook?.optJSONArray("action_items") ?: JSONArray()
+    val pendingLessons = agentBook?.optJSONArray("pending_lessons") ?: JSONArray()
 
     var subTab by remember { mutableIntStateOf(0) } // 0=Positions, 1=Agent Watchlist, 2=Reflections & Closed
     var brainExpanded by remember { mutableStateOf(false) }
@@ -45,6 +50,37 @@ fun AgentScreen(
     var showPasteDialog by remember { mutableStateOf(false) }
     var pasteText by remember { mutableStateOf("") }
     var showResetConfirm by remember { mutableStateOf(false) }
+    var alertingStock by remember { mutableStateOf<Pair<String, Double>?>(null) }
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    LaunchedEffect(targetScrollSymbol, subTab, openPos.length(), watchlist.length()) {
+        val tSym = targetScrollSymbol?.trim()
+        if (!tSym.isNullOrBlank()) {
+            val openIdx = (0 until openPos.length()).firstOrNull {
+                openPos.getJSONObject(it).optString("symbol", "").equals(tSym, ignoreCase = true)
+            }
+            val watchIdx = (0 until watchlist.length()).firstOrNull {
+                watchlist.getJSONObject(it).optString("symbol", "").equals(tSym, ignoreCase = true)
+            }
+            val headerOffset = 3 +
+                (if (pendingLessons.length() > 0) 1 else 0) +
+                (if (critNews.length() > 0) 1 else 0) +
+                (if (actionItems.length() > 0) 1 else 0)
+            if (openIdx != null) {
+                if (subTab != 0) {
+                    subTab = 0
+                    return@LaunchedEffect
+                }
+                listState.animateScrollToItem(headerOffset + openIdx)
+            } else if (watchIdx != null) {
+                if (subTab != 1) {
+                    subTab = 1
+                    return@LaunchedEffect
+                }
+                listState.animateScrollToItem(headerOffset + watchIdx)
+            }
+            onTargetScrollHandled()
+        }
+    }
 
     val equity = summary?.optDouble("equity", 1000000.0) ?: 1000000.0
     val cash = summary?.optDouble("cash", 1000000.0) ?: 1000000.0
@@ -60,6 +96,12 @@ fun AgentScreen(
     val maxDd = summary?.optDouble("max_drawdown_pct", 0.0) ?: 0.0
     val lastSummary = summary?.optString("last_cycle_summary", "") ?: ""
     val lastDate = summary?.optString("last_cycle_date", "") ?: ""
+    val isAgentStale = try {
+        lastDate.isBlank() || java.time.temporal.ChronoUnit.DAYS.between(
+            java.time.LocalDate.parse(lastDate.take(10)),
+            java.time.LocalDate.now()
+        ) > 1
+    } catch (_: Exception) { true }
 
     val green = Color(0xFF00C087)
     val red = Color(0xFFFF5252)
@@ -67,6 +109,7 @@ fun AgentScreen(
     val cyan = Color(0xFF38BDF8)
 
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize().padding(bottom = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -135,6 +178,13 @@ fun AgentScreen(
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
                         )
                     }
+
+                    Text(
+                        "Last Run: ${if (lastDate.isNotBlank()) lastDate else "Never"}",
+                        fontSize = 11.sp,
+                        color = if (isAgentStale) red else MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = if (isAgentStale) FontWeight.Bold else FontWeight.Normal
+                    )
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -271,6 +321,92 @@ fun AgentScreen(
             }
         }
 
+        // 2b. Agent News Analysis, Action Items & Pending Lessons
+        if (pendingLessons.length() > 0) {
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = amber.copy(alpha = 0.09f))
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("🧠 Pending Lessons (${pendingLessons.length()})", fontWeight = FontWeight.Bold, fontSize = 12.5.sp, color = amber)
+                        for (i in 0 until minOf(5, pendingLessons.length())) {
+                            val pl = pendingLessons.getJSONObject(i)
+                            val lid = pl.optInt("id", 0)
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    "• [${pl.optString("symbol")}] ${pl.optString("lesson")}",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    TextButton(
+                                        onClick = {
+                                            com.chaquo.python.Python.getInstance().getModule("app_entry")
+                                                .callAttr("review_agent_lesson", com.vcp.trading.VcpApp.getDataDir(context).absolutePath, lid, true)
+                                            onRefresh()
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                    ) { Text("✓ Approve", color = green, fontSize = 11.sp) }
+                                    TextButton(
+                                        onClick = {
+                                            com.chaquo.python.Python.getInstance().getModule("app_entry")
+                                                .callAttr("review_agent_lesson", com.vcp.trading.VcpApp.getDataDir(context).absolutePath, lid, false)
+                                            onRefresh()
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                    ) { Text("✕ Reject", color = red, fontSize = 11.sp) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (critNews.length() > 0) {
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = red.copy(alpha = 0.08f))
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("🚨 Agent News Alerts (${critNews.length()})", fontWeight = FontWeight.Bold, fontSize = 12.5.sp, color = red)
+                        for (i in 0 until minOf(5, critNews.length())) {
+                            val n = critNews.getJSONObject(i)
+                            Text(
+                                "• ${n.optString("symbol")} [${n.optString("scope")}]: ${n.optString("title")}",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        if (actionItems.length() > 0) {
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = cyan.copy(alpha = 0.08f))
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("📋 Agent Action Items (${actionItems.length()})", fontWeight = FontWeight.Bold, fontSize = 12.5.sp, color = cyan)
+                        for (i in 0 until minOf(6, actionItems.length())) {
+                            val a = actionItems.getJSONObject(i)
+                            Text(
+                                "• ${a.optString("symbol")} → ${a.optString("action")}: ${a.optString("next_step").ifBlank { a.optString("reasoning") }}",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // 3. Sub-Tabs: Positions | Agent Watch | Reflections
         item {
             TabRow(
@@ -326,9 +462,19 @@ fun AgentScreen(
                                                 modifier = Modifier.padding(horizontal = 4.dp)
                                             )
                                         }
-                                        Text("${t.optInt("holding_days")}d • v${t.optInt("config_version", 1)}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        val srcBadge = if (t.optString("decision_source", "GEMINI_AI") == "CLAUDE_OVERRIDE") "📋 Claude" else "🤖 Gemini"
+                                        Text("${t.optInt("holding_days")}d • v${t.optInt("config_version", 1)} • $srcBadge", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
-                                    Text("${sign}₹${fmtIn(pnl)} (${sign}${pnlPct}% • ${sign}${curR}R)", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = pCol)
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text("${sign}₹${fmtIn(pnl)} (${sign}${pnlPct}% • ${sign}${curR}R)", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = pCol)
+                                        Text(
+                                            "🔔",
+                                            fontSize = 12.sp,
+                                            modifier = Modifier
+                                                .clickable { alertingStock = t.optString("symbol", "") to t.optDouble("ltp", 0.0) }
+                                                .padding(horizontal = 4.dp, vertical = 2.dp)
+                                        )
+                                    }
                                 }
                                 val qtyOpen = t.optInt("qty_open")
                                 val invested = t.optDouble("invested", qtyOpen * t.optDouble("entry_price"))
@@ -385,7 +531,16 @@ fun AgentScreen(
                                             Text(st, color = badgeCol, fontSize = 10.sp, modifier = Modifier.padding(horizontal = 4.dp))
                                         }
                                     }
-                                    Text("Conf ${w.optInt("confidence", 50)}% • LTP ₹${w.optDouble("ltp")}", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text("Conf ${w.optInt("confidence", 50)}% • LTP ₹${w.optDouble("ltp")}", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(
+                                            "🔔",
+                                            fontSize = 12.sp,
+                                            modifier = Modifier
+                                                .clickable { alertingStock = w.optString("symbol", "") to w.optDouble("ltp", 0.0) }
+                                                .padding(horizontal = 4.dp, vertical = 2.dp)
+                                        )
+                                    }
                                 }
                                 Text(
                                     "Trigger ₹${w.optDouble("trigger_price")} • Planned SL ₹${w.optDouble("planned_stop")} • Target ₹${w.optDouble("planned_target")}",
@@ -510,6 +665,18 @@ fun AgentScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showResetConfirm = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    alertingStock?.let { (aSym, aLtp) ->
+        com.vcp.trading.ui.components.CreatePriceAlertDialog(
+            initialSymbol = aSym,
+            initialLtp = aLtp,
+            onDismiss = { alertingStock = null },
+            onSaved = {
+                alertingStock = null
+                onRefresh()
             }
         )
     }

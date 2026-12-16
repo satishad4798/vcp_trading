@@ -13,12 +13,20 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.chaquo.python.Python
+import com.vcp.trading.VcpApp
+import com.vcp.trading.sync.DriveSyncManager
 import com.vcp.trading.ui.fmtIn
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 
 private data class SearchMatch(
@@ -172,8 +180,17 @@ private fun findStockMatches(statusJson: JSONObject?, query: String): List<Searc
 fun StockSearchDialog(
     statusJson: JSONObject?,
     onSelectTab: (Int) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onNavigateToMatch: (Int, String) -> Unit = { tab, _ -> onSelectTab(tab) },
+    onRefresh: () -> Unit = {}
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val favArr = statusJson?.optJSONArray("favorites") ?: JSONArray()
+    val initialFavs = remember(favArr) {
+        (0 until favArr.length()).map { favArr.getJSONObject(it).optString("symbol").uppercase() }.toSet()
+    }
+    var localFavOverrides by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
     var query by remember { mutableStateOf("") }
     val results = remember(statusJson, query) { findStockMatches(statusJson, query) }
 
@@ -237,18 +254,19 @@ fun StockSearchDialog(
                     }
                     else -> {
                         Text(
-                            "${results.size} match(es) — tap to open tab",
+                            "${results.size} match(es) — tap to jump to stock card",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(results) { item ->
+                                val isFav = localFavOverrides[item.symbol] ?: (item.symbol in initialFavs)
                                 Card(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clickable {
-                                            onSelectTab(item.targetTab)
+                                            onNavigateToMatch(item.targetTab, item.symbol)
                                             onDismiss()
                                         }
                                 ) {
@@ -267,17 +285,36 @@ fun StockSearchDialog(
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
-                                        Surface(
-                                            color = item.badgeColor.copy(alpha = 0.16f),
-                                            shape = RoundedCornerShape(6.dp)
-                                        ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                             Text(
-                                                item.bucket,
-                                                color = item.badgeColor,
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 11.sp,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                if (isFav) "★" else "☆",
+                                                fontSize = 19.sp,
+                                                color = if (isFav) Color(0xFFFAB219) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier
+                                                    .clickable {
+                                                        val nextFav = !isFav
+                                                        localFavOverrides = localFavOverrides + (item.symbol to nextFav)
+                                                        scope.launch(Dispatchers.IO) {
+                                                            Python.getInstance().getModule("app_entry")
+                                                                .callAttr("toggle_favorite", VcpApp.getDataDir(context).absolutePath, item.symbol, item.bucket, "{}")
+                                                            DriveSyncManager.pushIfEnabledAsync(context, "favorite_toggle")
+                                                            withContext(Dispatchers.Main) { onRefresh() }
+                                                        }
+                                                    }
+                                                    .padding(horizontal = 6.dp, vertical = 2.dp)
                                             )
+                                            Surface(
+                                                color = item.badgeColor.copy(alpha = 0.16f),
+                                                shape = RoundedCornerShape(6.dp)
+                                            ) {
+                                                Text(
+                                                    item.bucket,
+                                                    color = item.badgeColor,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 11.sp,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                )
+                                            }
                                         }
                                     }
                                 }

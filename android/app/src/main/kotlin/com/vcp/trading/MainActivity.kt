@@ -453,6 +453,37 @@ fun MainAppScaffold(
                 .padding(padding),
             color = MaterialTheme.colorScheme.background
         ) {
+            var targetScrollSymbol by remember { mutableStateOf<String?>(null) }
+            fun navigateToStock(sym: String, preferredTab: Int? = null) {
+                val symU = sym.trim().uppercase()
+                if (symU.isBlank()) return
+                val tab = preferredTab ?: run {
+                    val realArr = statusJson?.optJSONArray("real_holdings")
+                    val inReal = realArr != null && (0 until realArr.length()).any {
+                        realArr.optJSONObject(it)?.optString("symbol")?.equals(symU, ignoreCase = true) == true
+                    }
+                    val ab = statusJson?.optJSONObject("agent_book")
+                    val abOpen = ab?.optJSONArray("open_positions")
+                    val abWatch = ab?.optJSONArray("watchlist")
+                    val inAgent = (abOpen != null && (0 until abOpen.length()).any { abOpen.optJSONObject(it)?.optString("symbol")?.equals(symU, ignoreCase = true) == true }) ||
+                        (abWatch != null && (0 until abWatch.length()).any { abWatch.optJSONObject(it)?.optString("symbol")?.equals(symU, ignoreCase = true) == true })
+                    val sigArr = statusJson?.optJSONArray("latest_signals")
+                    val sigMatch = if (sigArr != null) (0 until sigArr.length()).mapNotNull { sigArr.optJSONObject(it) }.firstOrNull {
+                        it.optString("symbol").equals(symU, ignoreCase = true)
+                    } else null
+                    val sigAct = sigMatch?.optString("action", "")?.uppercase() ?: ""
+                    when {
+                        inReal -> 1
+                        inAgent -> 2
+                        sigAct in listOf("BUY", "WAIT-TRIGGER") -> 0
+                        sigMatch != null -> 3
+                        else -> 0
+                    }
+                }
+                targetScrollSymbol = symU
+                selectedTab = tab
+            }
+
             when (selectedTab) {
                 0 -> TradePlanScreen(
                     bridge = bridge,
@@ -464,7 +495,9 @@ fun MainAppScaffold(
                         chartsHubInitialSource = src
                         chartsHubStartFocus = focus
                         showChartsHub = true
-                    }
+                    },
+                    targetScrollSymbol = targetScrollSymbol,
+                    onTargetScrollHandled = { targetScrollSymbol = null }
                 )
                 1 -> PortfolioScreen(
                     bridge = bridge,
@@ -475,12 +508,16 @@ fun MainAppScaffold(
                         chartsHubInitialSource = src
                         chartsHubStartFocus = focus
                         showChartsHub = true
-                    }
+                    },
+                    targetScrollSymbol = targetScrollSymbol,
+                    onTargetScrollHandled = { targetScrollSymbol = null }
                 )
                 2 -> AgentScreen(
                     bridge = bridge,
                     statusJson = statusJson,
-                    onRefresh = { onRefreshRequested() }
+                    onRefresh = { onRefreshRequested() },
+                    targetScrollSymbol = targetScrollSymbol,
+                    onTargetScrollHandled = { targetScrollSymbol = null }
                 )
                 3 -> TradePlanScreen(
                     bridge = bridge,
@@ -491,12 +528,15 @@ fun MainAppScaffold(
                         chartsHubInitialSource = src
                         chartsHubStartFocus = focus
                         showChartsHub = true
-                    }
+                    },
+                    targetScrollSymbol = targetScrollSymbol,
+                    onTargetScrollHandled = { targetScrollSymbol = null }
                 )
                 4 -> OrdersScreen(
                     bridge = bridge,
                     statusJson = statusJson,
-                    onRefresh = { onRefreshRequested() }
+                    onRefresh = { onRefreshRequested() },
+                    onNavigateToSymbol = { sym -> navigateToStock(sym) }
                 )
             }
 
@@ -504,7 +544,9 @@ fun MainAppScaffold(
                 StockSearchDialog(
                     statusJson = statusJson,
                     onSelectTab = { tab -> selectedTab = tab },
-                    onDismiss = { showSearchDialog = false }
+                    onDismiss = { showSearchDialog = false },
+                    onNavigateToMatch = { tab, sym -> navigateToStock(sym, preferredTab = tab) },
+                    onRefresh = { onRefreshRequested() }
                 )
             }
 
@@ -512,7 +554,9 @@ fun MainAppScaffold(
                 NotificationsSheet(
                     onDismiss = { showNotificationsSheet = false },
                     onNotificationUpdated = { onRefreshRequested() },
-                    onOpenTab = { tab -> selectedTab = tab }
+                    onOpenTab = { tab -> selectedTab = tab },
+                    priceAlertHistory = statusJson?.optJSONArray("price_alert_history") ?: org.json.JSONArray(),
+                    onNavigateToSymbol = { sym -> navigateToStock(sym) }
                 )
             }
 

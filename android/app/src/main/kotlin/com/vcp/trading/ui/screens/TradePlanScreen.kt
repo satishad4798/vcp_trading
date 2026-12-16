@@ -34,6 +34,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -44,6 +45,7 @@ import com.chaquo.python.Python
 import com.vcp.trading.VcpApp
 import com.vcp.trading.bridge.VcpBridge
 import com.vcp.trading.sync.DriveSyncManager
+import com.vcp.trading.ui.components.CreatePriceAlertDialog
 import com.vcp.trading.ui.components.KiteOrderConfirmDialog
 import com.vcp.trading.ui.components.KiteOrderPrefill
 import com.vcp.trading.ui.components.StockDecisionDialog
@@ -62,7 +64,9 @@ fun TradePlanScreen(
     onRefresh: () -> Unit,
     mode: String = "actionable",
     onRegisterTourTarget: (String, Rect) -> Unit = { _, _ -> },
-    onOpenChartsHub: (String, Boolean) -> Unit = { _, _ -> }
+    onOpenChartsHub: (String, Boolean) -> Unit = { _, _ -> },
+    targetScrollSymbol: String? = null,
+    onTargetScrollHandled: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val dataDir = remember { VcpApp.getDataDir(context) }
@@ -75,6 +79,7 @@ fun TradePlanScreen(
     var trackerFilter by remember { mutableStateOf("ALL") } // ALL, BUY_ZONE, WINNING, PENDING, STOPPED
     var loggingTrade by remember { mutableStateOf<JSONObject?>(null) }
     var viewingChartFor by remember { mutableStateOf<JSONObject?>(null) }
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     var showSingleStockDialog by remember { mutableStateOf(false) }
     var viewingDeepAiFor by remember { mutableStateOf<Pair<String, JSONObject?>?>(null) }
     var inspectingSignal by remember { mutableStateOf<JSONObject?>(null) }
@@ -82,6 +87,7 @@ fun TradePlanScreen(
     var kitePrefill by remember { mutableStateOf<KiteOrderPrefill?>(null) }
     var dismissedCriticalHashes by remember { mutableStateOf(setOf<String>()) }
     var readingArticle by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var alertingStock by remember { mutableStateOf<Pair<String, Double>?>(null) }
 
     val deepAiReviewsMap = statusJson?.optJSONObject("deep_ai_reviews")
 
@@ -275,7 +281,56 @@ fun TradePlanScreen(
             }
         }
     ) { innerPad ->
+        val critAlertsArr = statusJson?.optJSONArray("critical_news_alerts") ?: JSONArray()
+        val favSymbolsSet = favoritesList.map { it.optString("symbol").uppercase() }.toSet()
+        val watchSymbolsSet = displayList.map { it.optString("symbol").uppercase() }.toSet()
+        val tabCritNews = (0 until critAlertsArr.length())
+            .map { critAlertsArr.getJSONObject(it) }
+            .filter { item ->
+                val th = item.optString("title_hash", "")
+                val sc = item.optString("scope", "HOLDING").uppercase()
+                val symU = item.optString("symbol", "").uppercase()
+                val matchesTab = when {
+                    mode == "actionable" && planSubTab == "FAV" -> symU in favSymbolsSet
+                    mode == "actionable" -> sc == "PLAN" || symU in watchSymbolsSet
+                    else -> sc in listOf("WATCHLIST", "WATCH", "PLAN") || symU in watchSymbolsSet
+                }
+                matchesTab && th !in dismissedCriticalHashes
+            }
+        val hasStickySort = !(mode == "actionable" && planSubTab == "FAV")
+        val stickyOffsetPx = with(LocalDensity.current) { 56.dp.roundToPx() }
+        val preCardCount = 1 +
+            (if (hasStickySort) 1 else 0) +
+            (if (mode == "actionable" && aiMarketBrief.isNotBlank()) 1 else 0) +
+            (if (mode == "actionable" && swapSuggestions.length() > 0) 1 else 0) +
+            (if (tabCritNews.isNotEmpty()) 1 else 0)
+
+        LaunchedEffect(targetScrollSymbol, planSubTab, displayList.size, preCardCount) {
+            val tSym = targetScrollSymbol?.trim()
+            if (!tSym.isNullOrBlank()) {
+                if (mode == "actionable" && planSubTab == "FAV") {
+                    val inFav = displayList.any { it.optString("symbol", "").equals(tSym, ignoreCase = true) }
+                    if (!inFav) {
+                        planSubTab = "ALL"
+                        return@LaunchedEffect
+                    }
+                }
+                if (displayList.isNotEmpty()) {
+                    val idx = displayList.indexOfFirst {
+                        it.optString("symbol", "").equals(tSym, ignoreCase = true)
+                    }
+                    if (idx >= 0) {
+                        listState.animateScrollToItem(
+                            index = preCardCount + idx,
+                            scrollOffset = if (hasStickySort) -stickyOffsetPx else 0
+                        )
+                    }
+                    onTargetScrollHandled()
+                }
+            }
+        }
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPad),
@@ -301,10 +356,17 @@ fun TradePlanScreen(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     if (runDate.isNotBlank()) {
+                        val isScanStale = try {
+                            java.time.temporal.ChronoUnit.DAYS.between(
+                                java.time.LocalDate.parse(runDate.take(10)),
+                                java.time.LocalDate.now()
+                            ) > 1
+                        } catch (_: Exception) { false }
                         Text(
-                            text = "Scan: $runDate",
+                            text = "Last Run: $runDate",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = if (isScanStale) Color(0xFFFF5252) else MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = if (isScanStale) FontWeight.Bold else FontWeight.Normal
                         )
                     }
                 }
@@ -533,21 +595,6 @@ fun TradePlanScreen(
                         }
                     }
 
-                    val critAlertsArr = statusJson?.optJSONArray("critical_news_alerts") ?: JSONArray()
-                    val favSymbolsSet = favoritesList.map { it.optString("symbol").uppercase() }.toSet()
-                    val tabCritNews = (0 until critAlertsArr.length())
-                        .map { critAlertsArr.getJSONObject(it) }
-                        .filter { item ->
-                            val th = item.optString("title_hash", "")
-                            val sc = item.optString("scope", "HOLDING").uppercase()
-                            val symU = item.optString("symbol", "").uppercase()
-                            val matchesTab = when {
-                                mode == "actionable" && planSubTab == "FAV" -> symU in favSymbolsSet
-                                mode == "actionable" -> sc == "PLAN"
-                                else -> sc in listOf("WATCHLIST", "PLAN")
-                            }
-                            matchesTab && th !in dismissedCriticalHashes
-                        }
                     if (tabCritNews.isNotEmpty()) {
                         item {
                             GroupedNewsCard(
@@ -620,7 +667,8 @@ fun TradePlanScreen(
                             onRegisterTourTarget = if (isFirstCard) onRegisterTourTarget else { _, _ -> },
                             onToggleFavorite = { toggleFavoriteStock(signal) },
                             onEditNote = { editingNoteFor = sym to signal.optString("user_note", "") },
-                            onOpenHub = { inspectingSignal = signal }
+                            onOpenHub = { inspectingSignal = signal },
+                            onCreateAlert = { alertingStock = sym to signal.optDouble("close", signal.optDouble("pivot", 0.0)) }
                         )
                     }
         }
@@ -732,6 +780,18 @@ fun TradePlanScreen(
         )
     }
 
+    alertingStock?.let { (aSym, aLtp) ->
+        CreatePriceAlertDialog(
+            initialSymbol = aSym,
+            initialLtp = aLtp,
+            onDismiss = { alertingStock = null },
+            onSaved = {
+                alertingStock = null
+                onRefresh()
+            }
+        )
+    }
+
     // Paste Claude / Manual AI Reply JSON Dialog
     // Single-Stock VCP + AI Analyzer Dialog
     if (showSingleStockDialog) {
@@ -809,12 +869,39 @@ fun TradePlanScreen(
 
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    val idx = displayList.indexOfFirst {
+                                        it.optString("symbol", "").equals(sSym, ignoreCase = true)
+                                    }
+                                    showSingleStockDialog = false
+                                    if (idx >= 0) {
+                                        scope.launch { listState.animateScrollToItem(idx) }
+                                    }
+                                },
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text("$sSym · $sAct", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                            Text("VCP $sVcp/5 · RS ${sRs.toInt()} · TT $sTt", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                val isFavSearch = favoritesList.any { it.optString("symbol").equals(sSym, ignoreCase = true) }
+                                Text(
+                                    if (isFavSearch) "★" else "☆",
+                                    fontSize = 18.sp,
+                                    color = if (isFavSearch) Color(0xFFFAB219) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .clickable {
+                                            scope.launch(Dispatchers.IO) {
+                                                com.chaquo.python.Python.getInstance().getModule("app_entry")
+                                                    .callAttr("toggle_favorite", dataDir.absolutePath, sSym, "SINGLE_STOCK", st.toString())
+                                                withContext(Dispatchers.Main) { onRefresh() }
+                                            }
+                                        }
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                                Text("VCP $sVcp/5 · RS ${sRs.toInt()} · TT $sTt", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
+                            }
                         }
                         Text(
                             "Close ₹${fmtIn(sClose)} · Pivot ₹${fmtIn(sPivot)} · Stop ₹${fmtIn(sStop, 1)} ($sStopPct%)",
@@ -836,7 +923,10 @@ fun TradePlanScreen(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             OutlinedButton(
-                                onClick = { viewingChartFor = st },
+                                onClick = {
+                                    viewingChartFor = st
+                                    showSingleStockDialog = false
+                                },
                                 modifier = Modifier.weight(1f),
                                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)
                             ) { Text("📊 Chart", fontSize = 11.sp) }
@@ -1151,7 +1241,8 @@ fun RankedSignalCard(
     onRegisterTourTarget: (String, Rect) -> Unit = { _, _ -> },
     onToggleFavorite: () -> Unit = {},
     onEditNote: () -> Unit = {},
-    onOpenHub: () -> Unit = {}
+    onOpenHub: () -> Unit = {},
+    onCreateAlert: () -> Unit = {}
 ) {
     val symbol = signal.optString("symbol", "")
     var showCautions by remember(symbol) { mutableStateOf(false) }
@@ -1395,6 +1486,19 @@ fun RankedSignalCard(
                         )
                     }
                 }
+
+                Surface(
+                    onClick = onCreateAlert,
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color.Transparent,
+                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Text(
+                        "🔔",
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                    )
+                }
             }
 
             if (freshnessLabel.isNotBlank() || tagTxt.isNotBlank()) {
@@ -1482,6 +1586,31 @@ fun RankedSignalCard(
                                 color = pnlCol
                             )
                         }
+                    }
+                }
+            } else {
+                Spacer(modifier = Modifier.height(4.dp))
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = if (isDark) Color(0xFF1E2225) else Color(0xFFF1F3F5),
+                    shape = RoundedCornerShape(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "⏱️ Yet to trigger",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            "Since Buy: 0.00%",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }

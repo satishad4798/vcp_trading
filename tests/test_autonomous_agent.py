@@ -3,6 +3,7 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 import sys
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -55,6 +56,25 @@ def _seed_signals(db_path: Path, run_date: str, market_state: str, rows: list[di
     return conn
 
 
+def _mock_gemini_from_db(data_dir):
+    from autonomous_agent.agent_engine import _get_conn, _latest_market_context, _compute_equity, _heuristic_decide, _filter_and_rank_candidates
+    from autonomous_agent.config_manager import get_active_config
+    c = _get_conn(str(data_dir))
+    rd, ms, smap, pr = _latest_market_context(c)
+    cfg = get_active_config(c)
+    st, eq, _ = _compute_equity(c, pr)
+    op = [dict(r) for r in c.execute("SELECT * FROM agent_trades WHERE status='OPEN'").fetchall()]
+    from autonomous_agent.context_enricher import enrich_symbols_context
+    octx = enrich_symbols_context(c, [str(x["symbol"]).upper() for x in op], reference_date=rd)
+    for x in op:
+        su = str(x["symbol"]).upper()
+        x["ltp"] = float(pr.get(su) or x["entry_price"])
+        if su in octx:
+            x.update(octx[su])
+    cands = _filter_and_rank_candidates(smap, cfg, max_candidates=12, conn=c, market_state=ms, cycle_date=rd)
+    c.close()
+    return _heuristic_decide(ms, float(st["cash"]), eq, cfg, op, cands)
+
 class AutonomousAgentTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -64,6 +84,12 @@ class AutonomousAgentTest(unittest.TestCase):
         self.db_path = db_dir / "paper.db"
         c = paper_db.connect(str(self.db_path))
         c.close()
+        self._gemini_patcher = patch(
+            "autonomous_agent.agent_engine.call_gemini_json",
+            side_effect=lambda *a, **kw: _mock_gemini_from_db(self.data_dir),
+        )
+        self._gemini_patcher.start()
+        self.addCleanup(self._gemini_patcher.stop)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -82,9 +108,15 @@ class AutonomousAgentTest(unittest.TestCase):
         conn.commit()
         conn.close()
 
-        res = json.loads(run_agent_cycle(str(self.data_dir), run_date="2026-12-10"))
-        self.assertTrue(res["ok"])
-        self.assertEqual(len(res["buys"]), 0)  # WEAK market -> stays 100% cash
+        res = json.loads(run_agent_cycle(str(self.data_dir), run_date="2026-12-10", gemini_api_key=""))
+        self.assertFalse(res["ok"])
+        self.assertIn("Gemini API key", res["error"])
+
+        # With valid Gemini response on WEAK market -> stays 100% cash
+        with patch("autonomous_agent.agent_engine.call_gemini_json", return_value={"cycle_summary": "Weak market", "manage_open": [], "buy_orders": [], "watchlist_updates": []}):
+            res_ok = json.loads(run_agent_cycle(str(self.data_dir), run_date="2026-12-10", gemini_api_key="test-key"))
+        self.assertTrue(res_ok["ok"])
+        self.assertEqual(len(res_ok["buys"]), 0)
 
         conn = paper_db.connect(str(self.db_path))
         status = get_agent_book_status(conn, {"SYRMA": 1000.0})
@@ -107,7 +139,7 @@ class AutonomousAgentTest(unittest.TestCase):
         )
         conn.close()
 
-        res1 = json.loads(run_agent_cycle(str(self.data_dir), run_date="2026-12-10"))
+        res1 = json.loads(run_agent_cycle(str(self.data_dir), gemini_api_key="test-key", run_date="2026-12-10"))
         self.assertTrue(res1["ok"])
         syms_bought = [b["symbol"] for b in res1["buys"]]
         self.assertIn("GOODSYM", syms_bought)
@@ -127,7 +159,7 @@ class AutonomousAgentTest(unittest.TestCase):
             "STRONG",
             [{"symbol": "GOODSYM", "action": "WAIT", "close": 940.0, "stop": 900.0, "vcp_score": 3, "rs": 75.0}],
         ).close()
-        res2 = json.loads(run_agent_cycle(str(self.data_dir), run_date="2026-12-11"))
+        res2 = json.loads(run_agent_cycle(str(self.data_dir), gemini_api_key="test-key", run_date="2026-12-11"))
         self.assertEqual(res2["closed"], 1)
         self.assertEqual(len(res2["reflections"]), 1)
         self.assertIn("reward_score", res2["reflections"][0])
@@ -177,7 +209,7 @@ class AutonomousAgentTest(unittest.TestCase):
         conn.commit()
         conn.close()
 
-        res = json.loads(run_agent_cycle(str(self.data_dir), run_date="2026-12-10"))
+        res = json.loads(run_agent_cycle(str(self.data_dir), gemini_api_key="test-key", run_date="2026-12-10"))
         self.assertTrue(res["ok"])
         bought_syms = [b["symbol"] for b in res["buys"]]
         self.assertNotIn("BADNEWS", bought_syms)
@@ -210,7 +242,7 @@ class AutonomousAgentTest(unittest.TestCase):
         self.assertNotIn("DEEPNOISE", ranked_syms)
         self.assertIn("TRIGWATCH", ranked_syms)
 
-        res = json.loads(run_agent_cycle(str(self.data_dir), run_date="2026-12-10"))
+        res = json.loads(run_agent_cycle(str(self.data_dir), gemini_api_key="test-key", run_date="2026-12-10"))
         bought = {b["symbol"]: b for b in res["buys"]}
         self.assertIn("TRIGWATCH", bought)
         self.assertNotIn("STALKWAIT", bought)
@@ -226,7 +258,7 @@ class AutonomousAgentTest(unittest.TestCase):
         conn.close()
 
         # First run opens 2 positions (slots_left=2)
-        res1 = json.loads(run_agent_cycle(str(self.data_dir), run_date="2026-12-10"))
+        res1 = json.loads(run_agent_cycle(str(self.data_dir), gemini_api_key="test-key", run_date="2026-12-10"))
         self.assertEqual(len(res1["buys"]), 2)
 
         # Second click on same cycle_date must NOT open 2 more positions, yet must re-evaluate open positions (e.g. exit on new critical negative news)
@@ -240,7 +272,7 @@ class AutonomousAgentTest(unittest.TestCase):
         conn.commit()
         conn.close()
 
-        res2 = json.loads(run_agent_cycle(str(self.data_dir), run_date="2026-12-10"))
+        res2 = json.loads(run_agent_cycle(str(self.data_dir), gemini_api_key="test-key", run_date="2026-12-10"))
         self.assertEqual(len(res2["buys"]), 0)
 
         conn = paper_db.connect(str(self.db_path))
@@ -270,12 +302,123 @@ class AutonomousAgentTest(unittest.TestCase):
         conn.commit()
         conn.close()
 
-        res = json.loads(run_agent_cycle(str(self.data_dir), run_date="2026-12-10"))
+        res = json.loads(run_agent_cycle(str(self.data_dir), gemini_api_key="test-key", run_date="2026-12-10"))
         bought = [b["symbol"] for b in res["buys"]]
         self.assertIn("TATAMOTORS", bought)
 
         prompt = export_agent_prompt(str(self.data_dir))
         self.assertNotIn("OLD_EARNINGS_DATA_9D_AGO", prompt)
+
+    def test_actionable_priority_compact_json_and_batch_pre_enrichment(self):
+        rows = [
+            {"symbol": "ACTBUY", "action": "BUY", "close": 505.0, "pivot": 500.0, "stop": 480.0, "stop_pct": 4.0, "vcp_score": 4, "rs": 84.0, "vol_ratio": 1.6},
+            {"symbol": "WATCH5", "action": "WATCH", "close": 495.0, "pivot": 500.0, "stop": 475.0, "stop_pct": 4.0, "vcp_score": 5, "rs": 84.0, "vol_ratio": 1.6},
+        ]
+        conn = _seed_signals(self.db_path, "2026-12-10", "STRONG", rows)
+        conn.close()
+
+        from autonomous_agent.agent_engine import _pre_enrich_top_candidates, _filter_and_rank_candidates, _latest_market_context
+        from autonomous_agent.agent_db import ensure_agent_schema
+        from autonomous_agent.config_manager import get_active_config
+
+        conn = paper_db.connect(str(self.db_path))
+        ensure_agent_schema(conn)
+        _, ms, smap, _ = _latest_market_context(conn)
+        cands = _filter_and_rank_candidates(smap, get_active_config(conn), max_candidates=12, conn=conn, market_state=ms, cycle_date="2026-12-10")
+        self.assertEqual(cands[0]["symbol"], "ACTBUY")
+
+        pre_payload = {"reviews": [{"symbol": "ACTBUY", "grade": "A", "verdict": "BUY_NOW", "earnings_financials": "Q2 PAT +32% YoY", "news_catalysts": "Order win"}]}
+        with patch("autonomous_agent.agent_engine.call_gemini_json", return_value=pre_payload):
+            updated = _pre_enrich_top_candidates(conn, cands, "test-key", "2026-12-10")
+        self.assertEqual(updated, 1)
+        row = conn.execute("SELECT grade, earnings_financials FROM deep_ai_reviews WHERE symbol='ACTBUY'").fetchone()
+        self.assertEqual(row["grade"], "A")
+        self.assertIn("Q2 PAT +32% YoY", row["earnings_financials"])
+        conn.close()
+
+    def test_configurable_capital_and_per_stock_limit_for_new_trades(self):
+        rows = [
+            {"symbol": "CAPTEST", "action": "BUY", "close": 100.0, "pivot": 100.0, "stop": 95.0, "stop_pct": 5.0, "vcp_score": 5, "rs": 88.0, "vol_ratio": 2.0},
+        ]
+        conn = _seed_signals(self.db_path, "2026-12-10", "STRONG", rows)
+        conn.close()
+
+        from autonomous_agent.agent_engine import run_agent_cycle
+
+        plan = {
+            "market_assessment": "STRONG",
+            "watchlist_add": [],
+            "watchlist_remove": [],
+            "manage_open": [],
+            "buy_orders": [{"symbol": "CAPTEST", "reasoning": "Clean breakout", "next_step": "Hold"}],
+        }
+        # Configure ₹20,00,000 capital and ₹1,50,000 per-stock limit (7.5% of ₹20L)
+        res = json.loads(run_agent_cycle(
+            str(self.db_path.parent.parent.parent),
+            override_plan=plan,
+            starting_capital=2000000.0,
+            max_stock_amount=150000.0,
+        ))
+        self.assertTrue(res["ok"])
+        c2 = paper_db.connect(str(self.db_path))
+        st = c2.execute("SELECT starting_capital FROM agent_account_state WHERE id=1").fetchone()
+        tr = c2.execute("SELECT qty_open, entry_price FROM agent_trades WHERE status='OPEN'").fetchall()
+        c2.close()
+        self.assertEqual(st["starting_capital"], 2000000.0)
+        self.assertEqual(len(tr), 1)
+        # Starter tranche is half of max_alloc_pct (3.75% of 20L = 75,000) -> 750 shares @ 100
+        invested = tr[0]["qty_open"] * tr[0]["entry_price"]
+        self.assertLessEqual(invested, 150000.0)
+        self.assertGreater(invested, 50000.0)
+
+    def test_pending_lessons_approval_queue_and_8_rule_cap(self):
+        root = str(self.db_path.parent.parent.parent)
+        conn = _seed_signals(self.db_path, "2026-12-10", "STRONG", [])
+        from autonomous_agent.agent_db import ensure_agent_schema
+        from autonomous_agent.agent_engine import get_agent_book_status, review_pending_lesson
+        from autonomous_agent.config_manager import get_active_config
+        from autonomous_agent.reflection_engine import reflect_on_closed_trade
+        ensure_agent_schema(conn)
+
+        trade = {
+            "id": 99, "symbol": "TCS", "entry_date": "2026-12-01", "entry_price": 100.0,
+            "initial_stop": 95.0, "exit_date": "2026-12-05", "avg_exit_price": 112.0,
+            "realized_pnl": 1200.0, "r_multiple": 2.4, "mfe_pct": 13.0, "mae_pct": -1.0,
+            "holding_days": 4, "exit_reason": "TARGET_HIT",
+        }
+        ai_ref = {
+            "verdict": "WIN_REWARD",
+            "lesson": "Scale leaders above 1.5x breakout volume.",
+            "updated_learned_rules": ["Scale leaders above 1.5x breakout volume.", "Reject extended entries."],
+            "recommended_deltas": {},
+        }
+        with patch("autonomous_agent.reflection_engine.call_gemini_json", return_value=ai_ref), \
+             patch("autonomous_agent.reflection_engine.analyze_closed_trade", return_value={
+                 "attribution_tag": "ALPHA_WINNER", "reward_score": 8.0, "stock_ret_pct": 12.0,
+                 "index_ret_pct": 1.0, "sector_ret_pct": 2.0, "relative_alpha_pct": 10.0,
+                 "sector": "IT", "sector_index": "^CNXIT", "severity": 0.0,
+                 "post_news_negative_count": 0, "macro_shock_count": 0, "forensic_summary": "Alpha",
+             }):
+            reflect_on_closed_trade(conn, trade, gemini_api_key="test-key")
+        conn.commit()
+        status = get_agent_book_status(conn, {})
+        pending = status["pending_lessons"]
+        self.assertEqual(len(pending), 2)
+        # Rules must NOT auto-merge before approval
+        cfg_before = get_active_config(conn)
+        self.assertNotIn("Scale leaders above 1.5x breakout volume.", cfg_before.get("learned_rules") or [])
+        conn.close()
+
+        # Approve first, reject second
+        review_pending_lesson(root, pending[0]["id"], approve=True)
+        review_pending_lesson(root, pending[1]["id"], approve=False)
+        c2 = paper_db.connect(str(self.db_path))
+        cfg_after = get_active_config(c2)
+        status2 = get_agent_book_status(c2, {})
+        c2.close()
+        self.assertEqual(len(status2["pending_lessons"]), 0)
+        self.assertLessEqual(len(cfg_after["learned_rules"]), 8)
+        self.assertTrue(any(r in cfg_after["learned_rules"] for r in ("Scale leaders above 1.5x breakout volume.", "Reject extended entries.")))
 
 
 if __name__ == "__main__":

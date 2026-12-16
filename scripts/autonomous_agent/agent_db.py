@@ -133,6 +133,14 @@ CREATE TABLE IF NOT EXISTS agent_sector_cooldowns (
     severity REAL DEFAULT 1.0,
     updated_at TEXT
 );
+CREATE TABLE IF NOT EXISTS agent_pending_lessons (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    attribution_tag TEXT DEFAULT '',
+    lesson TEXT NOT NULL,
+    status TEXT DEFAULT 'PENDING'
+);
 """
 
 
@@ -155,6 +163,8 @@ def ensure_agent_schema(conn: sqlite3.Connection) -> None:
     _ensure_column(conn, "agent_trades", "forensic_json", "TEXT DEFAULT '{}'")
     _ensure_column(conn, "agent_trades", "setup_bucket", "TEXT DEFAULT ''")
     _ensure_column(conn, "agent_trades", "starter_tranche_pct", "REAL DEFAULT 5.0")
+    _ensure_column(conn, "agent_trades", "decision_source", "TEXT DEFAULT 'GEMINI_AI'")
+    _ensure_column(conn, "agent_decisions", "decision_source", "TEXT DEFAULT 'GEMINI_AI'")
     _ensure_column(conn, "agent_reflections", "reward_score", "REAL DEFAULT 0.0")
     _ensure_column(conn, "agent_reflections", "attribution_tag", "TEXT DEFAULT ''")
     _ensure_column(conn, "agent_reflections", "forensic_summary", "TEXT DEFAULT ''")

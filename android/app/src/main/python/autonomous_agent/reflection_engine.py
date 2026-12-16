@@ -19,26 +19,55 @@ from .forensic_analyzer import analyze_closed_trade  # noqa: E402
 from .reward_engine import record_trade_reward, should_run_batch_tune, evaluate_missed_watch_outcomes  # noqa: E402
 
 
+_LAST_GEMINI_ERROR = ""
+
+
+def get_last_gemini_error() -> str:
+    return _LAST_GEMINI_ERROR
+
+
 def call_gemini_json(api_key: str, prompt: str, model: str = "gemini-2.5-flash") -> dict | None:
     """Invoke Gemini generateContent and parse JSON object response safely."""
+    global _LAST_GEMINI_ERROR
+    _LAST_GEMINI_ERROR = ""
     key = (api_key or "").strip()
     if not key:
+        _LAST_GEMINI_ERROR = "Empty Gemini API key"
         return None
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
-    payload = json.dumps({
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"},
-    }).encode("utf-8")
-    req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
-    try:
-        with urllib.request.urlopen(req, timeout=25) as resp:
-            body = json.loads(resp.read().decode("utf-8"))
-        text = body["candidates"][0]["content"]["parts"][0]["text"]
-        text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text.strip())
-        m = re.search(r"\{.*\}", text, re.S)
-        return json.loads(m.group(0) if m else text)
-    except Exception:
-        return None
+    models_to_try = [model]
+    if "gemini-3.8-flash" not in models_to_try:
+        models_to_try.append("gemini-3.8-flash")
+    for m_name in models_to_try:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{m_name}:generateContent?key={key}"
+        gen_cfg: dict = {"temperature": 0.2, "responseMimeType": "application/json"}
+        if "2.5" in m_name:
+            gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
+        payload = json.dumps({
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": gen_cfg,
+        }).encode("utf-8")
+        req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                body = json.loads(resp.read().decode("utf-8"))
+            text = body["candidates"][0]["content"]["parts"][0]["text"]
+            text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text.strip())
+            m = re.search(r"\{.*\}", text, re.S)
+            return json.loads(m.group(0) if m else text)
+        except urllib.error.HTTPError as exc:
+            err_body = ""
+            try:
+                err_body = exc.read().decode("utf-8", errors="ignore")[:220]
+            except Exception:
+                pass
+            _LAST_GEMINI_ERROR = f"HTTP {exc.code} ({m_name}): {err_body or exc.reason}"
+            if exc.code in (404, 429):
+                continue
+            return None
+        except Exception as exc:
+            _LAST_GEMINI_ERROR = str(exc)[:180]
+            return None
+    return None
 
 
 def _heuristic_reflection(trade: dict, setup: dict, cfg: dict, forensic: dict) -> dict:
@@ -248,19 +277,19 @@ def reflect_on_closed_trade(
         )
         cfg_ver_after = int(updated_cfg.get("version") or cfg_ver_before)
     elif new_rules:
-        # Persist learned_rules update immediately onto latest config row without churning numeric config versions on single trades
-        cleaned = []
-        seen = set()
+        # Queue newly proposed rules into agent_pending_lessons for user review before merging into active memory
+        existing_set = {str(x).strip() for x in (cfg_before.get("learned_rules") or [])}
+        now_q = datetime.now().isoformat(timespec="seconds")
         for r in new_rules:
             sr = str(r).strip()
-            if sr and sr not in seen:
-                seen.add(sr)
-                cleaned.append(sr)
-        if cleaned:
-            conn.execute(
-                "UPDATE agent_config SET learned_rules_json=? WHERE version=?",
-                (json.dumps(cleaned[:8]), cfg_ver_before),
-            )
+            if sr and sr not in existing_set:
+                try:
+                    conn.execute(
+                        "INSERT INTO agent_pending_lessons (created_at, symbol, attribution_tag, lesson, status) VALUES (?, ?, ?, ?, 'PENDING')",
+                        (now_q, str(trade.get("symbol") or ""), str(forensic.get("attribution_tag") or ""), sr),
+                    )
+                except sqlite3.OperationalError:
+                    pass
 
     now_iso = datetime.now().isoformat(timespec="seconds")
 

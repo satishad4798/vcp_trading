@@ -142,7 +142,7 @@ def _filter_and_rank_candidates(
             + (12.0 if -1.0 <= ext <= 3.0 else 4.0)
             - atr_pct * 3.0
             + (10.0 if (c.get("positive_news") or str(c.get("ai_grade") or "").upper() in ("A+", "A")) else 0.0)
-            + (5.0 if str(c.get("action") or "").upper() in ("BUY", "WAIT-TRIGGER") else 0.0)
+            + (20.0 if str(c.get("action") or "").upper() == "BUY" else (12.0 if str(c.get("action") or "").upper() == "WAIT-TRIGGER" else 0.0))
         )
         starter_pct = min(5.0, max_alloc_cap)
         edge_note = ""
@@ -378,6 +378,129 @@ def _heuristic_decide(
     }
 
 
+def _compact_candidates_json(candidates: list[dict]) -> str:
+    slim = []
+    for c in candidates:
+        slim.append({
+            "symbol": c.get("symbol"),
+            "action": c.get("action"),
+            "close": c.get("close"),
+            "pivot": c.get("pivot"),
+            "stop": c.get("stop"),
+            "atr_pct": c.get("atr_pct"),
+            "ext_pct": c.get("ext_pct"),
+            "vcp_score": c.get("vcp_score"),
+            "rs": c.get("rs"),
+            "vol_ratio": c.get("vol_ratio"),
+            "sector": c.get("sector"),
+            "starter_alloc_pct": c.get("starter_alloc_pct"),
+            "critical_negative_news": c.get("critical_negative_news"),
+            "earnings_catalyst": c.get("earnings_catalyst"),
+            "ai_grade": c.get("ai_grade"),
+            "news_alerts": (c.get("news_alerts") or [])[:2],
+        })
+    return json.dumps(slim, default=str)
+
+
+def _compact_open_json(open_after_sl: list[dict]) -> str:
+    slim = []
+    for t in open_after_sl:
+        slim.append({
+            "symbol": t.get("symbol"),
+            "entry_price": t.get("entry_price"),
+            "current_stop": t.get("current_stop"),
+            "qty_open": t.get("qty_open"),
+            "holding_days": t.get("holding_days"),
+            "current_r": t.get("current_r"),
+            "mfe_pct": t.get("mfe_pct"),
+            "mae_pct": t.get("mae_pct"),
+            "scaled_in": t.get("scaled_in"),
+            "critical_negative_news": t.get("critical_negative_news"),
+            "news_alerts": (t.get("news_alerts") or [])[:2],
+        })
+    return json.dumps(slim, default=str)
+
+
+def _pre_enrich_top_candidates(
+    conn: sqlite3.Connection,
+    candidates: list[dict],
+    gemini_api_key: str,
+    cycle_date: str,
+) -> int:
+    if not (gemini_api_key or "").strip() or not candidates:
+        return 0
+    needs_refresh = [
+        c for c in candidates
+        if (not c.get("earnings_catalyst"))
+        or bool(c.get("report_is_stale"))
+        or abs(float(c.get("ext_pct") or 0.0)) >= 3.0
+    ]
+    if not needs_refresh:
+        return 0
+
+    brief_list = [
+        {
+            "symbol": c.get("symbol"),
+            "action": c.get("action"),
+            "close": c.get("close"),
+            "pivot": c.get("pivot"),
+            "ext_pct": c.get("ext_pct"),
+            "vcp_score": c.get("vcp_score"),
+            "rs": c.get("rs"),
+            "sector": c.get("sector"),
+        }
+        for c in needs_refresh
+    ]
+    prompt = (
+        "Provide concise pre-trade fundamental, earnings, and catalyst intelligence for these NSE swing candidates.\n"
+        f"Candidates: {json.dumps(brief_list, default=str)}\n\n"
+        "Return strict JSON only:\n"
+        '{"reviews": [{"symbol": "SYM", "grade": "A+|A|B|C", "verdict": "BUY|WAIT|AVOID", '
+        '"earnings_financials": "1-sentence earnings/margin trend", '
+        '"news_catalysts": "1-sentence recent catalyst or risk"}]}'
+    )
+    try:
+        res = call_gemini_json(gemini_api_key, prompt)
+    except Exception:
+        return 0
+    if not isinstance(res, dict) or not isinstance(res.get("reviews"), list):
+        return 0
+
+    now_iso = datetime.now().isoformat(timespec="seconds")
+    by_sym = {str(r.get("symbol") or "").upper().strip(): r for r in res["reviews"] if isinstance(r, dict)}
+    updated = 0
+    for c in candidates:
+        sym = str(c.get("symbol") or "").upper().strip()
+        r = by_sym.get(sym)
+        if not r:
+            continue
+        grade = str(r.get("grade") or c.get("ai_grade") or "B")
+        verdict = str(r.get("verdict") or c.get("ai_verdict") or "WAIT")
+        earnings = str(r.get("earnings_financials") or "")
+        catalysts = str(r.get("news_catalysts") or "")
+        try:
+            conn.execute(
+                """INSERT INTO deep_ai_reviews (review_date, symbol, grade, verdict, earnings_financials, news_catalysts, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(review_date, symbol) DO UPDATE SET
+                     grade=excluded.grade,
+                     verdict=excluded.verdict,
+                     earnings_financials=excluded.earnings_financials,
+                     news_catalysts=excluded.news_catalysts,
+                     created_at=excluded.created_at""",
+                (cycle_date[:10], sym, grade, verdict, earnings, catalysts, now_iso),
+            )
+            updated += 1
+        except sqlite3.OperationalError:
+            pass
+        c["ai_grade"] = grade
+        c["ai_verdict"] = verdict
+        c["earnings_catalyst"] = earnings
+        c["news_catalysts"] = catalysts
+        c["report_is_stale"] = False
+    return updated
+
+
 def _build_decide_prompt(conn: sqlite3.Connection, market_state: str, prices: dict[str, float], signals_map: dict[str, dict], cycle_date: str | None = None) -> str:
     """Render prompts/agent/decide.md with latest config, rules, reflections, holdings, and candidates."""
     cfg = get_active_config(conn)
@@ -440,9 +563,9 @@ def _build_decide_prompt(conn: sqlite3.Connection, market_state: str, prices: di
         recent_reflections=refs_md,
         edge_scoreboard=edge_md,
         sector_cooldowns=cd_md,
-        open_positions_json=json.dumps(open_after_sl, default=str)[:4000],
+        open_positions_json=_compact_open_json(open_after_sl),
         agent_watchlist_json=json.dumps(watchlist_rows, default=str)[:2500],
-        candidates_json=json.dumps(candidates, default=str)[:6000],
+        candidates_json=_compact_candidates_json(candidates),
     )
 
 
@@ -469,9 +592,24 @@ def apply_agent_response(data_dir: str, response_text: str, run_date: str | None
     return run_agent_cycle(data_dir, run_date=run_date, override_plan=plan)
 
 
-def run_agent_cycle(data_dir: str, run_date: str | None = None, gemini_api_key: str = "", override_plan: dict | None = None) -> str:
+def run_agent_cycle(
+    data_dir: str,
+    run_date: str | None = None,
+    gemini_api_key: str = "",
+    override_plan: dict | None = None,
+    starting_capital: float | None = None,
+    max_stock_amount: float | None = None,
+) -> str:
     """Execute one daily autonomous swing evaluation + closed-trade reflection loop."""
     conn = _get_conn(data_dir)
+    if starting_capital is not None and float(starting_capital) > 0:
+        trade_cnt = conn.execute("SELECT COUNT(*) FROM agent_trades").fetchone()[0]
+        if int(trade_cnt or 0) == 0:
+            cap_val = float(starting_capital)
+            conn.execute(
+                "UPDATE agent_account_state SET starting_capital=?, cash=?, peak_equity=? WHERE id=1",
+                (cap_val, cap_val, cap_val),
+            )
     ctx_date, market_state, signals_map, prices = _latest_market_context(conn)
     cycle_date = run_date or ctx_date or datetime.now().strftime("%Y-%m-%d")
     now_iso = datetime.now().isoformat(timespec="seconds")
@@ -601,13 +739,29 @@ def run_agent_cycle(data_dir: str, run_date: str | None = None, gemini_api_key: 
     )
 
     ai_plan = override_plan
-    if ai_plan is None and (gemini_api_key or "").strip():
+    decision_source = "CLAUDE_OVERRIDE" if override_plan is not None else "GEMINI_AI"
+    if ai_plan is None:
+        if not (gemini_api_key or "").strip():
+            conn.commit()
+            conn.close()
+            return json.dumps({
+                "ok": False,
+                "error": "Gemini API key is not configured. Add your Gemini API key in Settings to run the Autonomous Agent.",
+            })
+        _pre_enrich_top_candidates(conn, candidates, gemini_api_key, cycle_date)
         prompt = _build_decide_prompt(conn, market_state, prices, signals_map, cycle_date=cycle_date)
         ai_plan = call_gemini_json(gemini_api_key, prompt)
+        if not (isinstance(ai_plan, dict) and ("buy_orders" in ai_plan or "manage_open" in ai_plan)):
+            from autonomous_agent.reflection_engine import get_last_gemini_error
+            err_detail = get_last_gemini_error()
+            conn.commit()
+            conn.close()
+            return json.dumps({
+                "ok": False,
+                "error": f"Gemini AI call failed: {err_detail}" if err_detail else "Gemini AI call failed or returned invalid JSON. Please check your API key/network and retry.",
+            })
 
-    plan = ai_plan if isinstance(ai_plan, dict) and ("buy_orders" in ai_plan or "manage_open" in ai_plan) else _heuristic_decide(
-        market_state, cash, equity, cfg, open_after_sl, candidates, allow_new_buys=not same_day_rerun
-    )
+    plan = ai_plan
     if same_day_rerun:
         plan = dict(plan)
         plan["buy_orders"] = []
@@ -617,7 +771,10 @@ def run_agent_cycle(data_dir: str, run_date: str | None = None, gemini_api_key: 
 
     # Apply manage_open decisions (HOLD / TRAIL_STOP / SCALE_IN / PARTIAL_PROFIT / TRIM / SELL)
     open_by_sym = {str(p["symbol"]).upper(): p for p in open_after_sl}
+    state, equity, _ = _compute_equity(conn, prices)
     max_alloc_pct = min(10.0, float(cfg.get("max_alloc_pct", 10.0)))
+    if max_stock_amount is not None and float(max_stock_amount) > 0 and equity > 0:
+        max_alloc_pct = min(25.0, max(1.0, (float(max_stock_amount) / equity) * 100.0))
     for m in (plan.get("manage_open") or []):
         sym = str(m.get("symbol") or "").upper()
         trade = open_by_sym.get(sym)
@@ -683,10 +840,10 @@ def run_agent_cycle(data_dir: str, run_date: str | None = None, gemini_api_key: 
         ).fetchone()
         if not (last_dec and last_dec["action"] == act and (last_dec["next_step"] or "") == next_step):
             conn.execute(
-                """INSERT INTO agent_decisions (cycle_date, symbol, action, price, stop_price, target_price, qty, confidence, next_step, reasoning, config_version, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, 80, ?, ?, ?, ?)""",
+                """INSERT INTO agent_decisions (cycle_date, symbol, action, price, stop_price, target_price, qty, confidence, next_step, reasoning, config_version, decision_source, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, 80, ?, ?, ?, ?, ?)""",
                 (cycle_date, sym, act, round(ltp, 2), float(m.get("new_stop") or trade["current_stop"]), float(m.get("target_price") or trade["target_price"] or 0),
-                 int(trade["qty_open"]), next_step, reasoning, cfg_ver, now_iso),
+                 int(trade["qty_open"]), next_step, reasoning, cfg_ver, decision_source, now_iso),
             )
 
     # Apply autonomous BUY decisions enforcing firm 5% SL, 1.5% capital risk & max allocation
@@ -736,19 +893,19 @@ def run_agent_cycle(data_dir: str, run_date: str | None = None, gemini_api_key: 
             """INSERT INTO agent_trades
                (symbol, status, entry_date, entry_price, qty_initial, qty_open, initial_stop, current_stop,
                 target_price, pivot, market_state, config_version, entry_reasoning, next_step, setup_json,
-                max_price, min_price, mfe_pct, mae_pct, holding_days, scaled_in, partials_taken, setup_bucket, starter_tranche_pct, last_updated)
-               VALUES (?, 'OPEN', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0.0, 0.0, 0, 0, 0, ?, ?, ?)""",
+                max_price, min_price, mfe_pct, mae_pct, holding_days, scaled_in, partials_taken, setup_bucket, starter_tranche_pct, decision_source, last_updated)
+               VALUES (?, 'OPEN', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0.0, 0.0, 0, 0, 0, ?, ?, ?, ?)""",
             (sym, cycle_date, round(entry_p, 2), qty, qty, round(stop_p, 2), round(stop_p, 2), round(target_p, 2),
              float(setup_info.get("pivot") or entry_p), market_state, cfg_ver, reasoning, next_step,
              json.dumps(setup_info, default=str), round(entry_p, 2), round(entry_p, 2),
-             str(setup_info.get("setup_bucket") or ""), tranche_pct, now_iso),
+             str(setup_info.get("setup_bucket") or ""), tranche_pct, decision_source, now_iso),
         )
         conn.execute("DELETE FROM agent_watchlist WHERE symbol=?", (sym,))
         conn.execute(
-            """INSERT INTO agent_decisions (cycle_date, symbol, action, price, stop_price, target_price, qty, confidence, next_step, reasoning, config_version, created_at)
-               VALUES (?, ?, 'BUY', ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            """INSERT INTO agent_decisions (cycle_date, symbol, action, price, stop_price, target_price, qty, confidence, next_step, reasoning, config_version, decision_source, created_at)
+               VALUES (?, ?, 'BUY', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (cycle_date, sym, round(entry_p, 2), round(stop_p, 2), round(target_p, 2), qty, int(b.get("confidence") or 75),
-             next_step, reasoning, cfg_ver, now_iso),
+             next_step, reasoning, cfg_ver, decision_source, now_iso),
         )
         open_syms_now.add(sym)
         buys_executed.append({"symbol": sym, "qty": qty, "entry": round(entry_p, 2), "stop": round(stop_p, 2)})
@@ -789,7 +946,12 @@ def run_agent_cycle(data_dir: str, run_date: str | None = None, gemini_api_key: 
     peak = max(float(state.get("peak_equity") or STARTING_CAPITAL), final_equity)
     dd = round(((final_equity - peak) / peak * 100.0), 2) if peak > 0 else 0.0
     max_dd = min(float(state.get("max_drawdown_pct") or 0.0), dd)
-    cycle_summary = str(plan.get("cycle_summary") or f"Cycle {cycle_date} complete.")
+    src_tag = (
+        "[Gemini AI]" if decision_source == "GEMINI_AI"
+        else ("[Claude Override]" if decision_source == "CLAUDE_OVERRIDE" else "[Local Heuristic]")
+    )
+    raw_summary = str(plan.get("cycle_summary") or f"Cycle {cycle_date} complete.")
+    cycle_summary = raw_summary if raw_summary.startswith("[") else f"{src_tag} {raw_summary}"
     conn.execute(
         "UPDATE agent_account_state SET peak_equity=?, max_drawdown_pct=?, last_cycle_date=?, last_cycle_summary=?, updated_at=? WHERE id=1",
         (peak, max_dd, cycle_date, cycle_summary, now_iso),
@@ -799,6 +961,7 @@ def run_agent_cycle(data_dir: str, run_date: str | None = None, gemini_api_key: 
     return json.dumps({
         "ok": True,
         "cycle_date": cycle_date,
+        "decision_source": decision_source,
         "summary": cycle_summary,
         "buys": buys_executed,
         "closed": len(newly_closed),
@@ -874,11 +1037,39 @@ def get_agent_book_status(conn: sqlite3.Connection, prices: dict[str, float]) ->
     today_iso = datetime.now().strftime("%Y-%m-%d")
     sector_cooldowns = [dict(r) for r in conn.execute("SELECT * FROM agent_sector_cooldowns WHERE cooldown_until >= ? ORDER BY cooldown_until DESC", (today_iso,)).fetchall()]
     decisions = [dict(r) for r in conn.execute("SELECT * FROM agent_decisions ORDER BY id DESC LIMIT 30").fetchall()]
+    agent_syms = sorted({str(t["symbol"]).upper() for t in open_rows} | {str(w["symbol"]).upper() for w in watchlist_rows})
+    agent_ctx = enrich_symbols_context(conn, agent_syms, today_iso) if agent_syms else {}
+    critical_news_alerts: list[dict] = []
+    for sym_u, ctx in agent_ctx.items():
+        if ctx.get("critical_negative_news") or (ctx.get("news_alerts") or []):
+            for n in (ctx.get("news_alerts") or [])[:2]:
+                critical_news_alerts.append({
+                    "symbol": sym_u,
+                    "title": n.get("title", ""),
+                    "sentiment": n.get("sentiment", "NEUTRAL"),
+                    "is_critical": bool(ctx.get("critical_negative_news")),
+                    "scope": "OPEN" if any(str(t["symbol"]).upper() == sym_u for t in open_rows) else "WATCH",
+                })
+    last_c_date = str(state.get("last_cycle_date") or "")
+    action_items = [
+        d for d in decisions
+        if (not last_c_date or str(d.get("cycle_date") or "") == last_c_date)
+        and str(d.get("action") or "").upper() in ("BUY", "SCALE_IN", "PARTIAL_PROFIT", "TRIM", "TRAIL_STOP", "SELL")
+    ][:8]
     cfg = get_active_config(conn)
     cfg_hist = [dict(r) for r in conn.execute(
         "SELECT version, stop_pct, max_atr_pct, min_vcp, min_rs, max_extension_pct, target_r, scale_in_trigger_r, partial_profit_r, update_reason, created_at FROM agent_config ORDER BY version DESC LIMIT 10"
     ).fetchall()]
 
+    pending_lessons = []
+    try:
+        pending_lessons = [
+            dict(r) for r in conn.execute(
+                "SELECT id, created_at, symbol, attribution_tag, lesson FROM agent_pending_lessons WHERE status='PENDING' ORDER BY id DESC LIMIT 15"
+            ).fetchall()
+        ]
+    except sqlite3.OperationalError:
+        pass
     return {
         "summary": {
             "starting_capital": start_cap,
@@ -908,4 +1099,32 @@ def get_agent_book_status(conn: sqlite3.Connection, prices: dict[str, float]) ->
         "edge_buckets": edge_buckets,
         "sector_cooldowns": sector_cooldowns,
         "recent_decisions": decisions,
+        "critical_news_alerts": critical_news_alerts,
+        "action_items": action_items,
+        "pending_lessons": pending_lessons,
     }
+
+
+def review_pending_lesson(data_dir: str, lesson_id: int, approve: bool) -> dict:
+    """Approve (merge into active learned_rules capped at 8) or reject a pending lesson."""
+    conn = _get_conn(data_dir)
+    row = conn.execute("SELECT * FROM agent_pending_lessons WHERE id=?", (int(lesson_id),)).fetchone()
+    if not row:
+        conn.close()
+        return {"ok": False, "error": "Lesson not found"}
+    if approve:
+        cfg = get_active_config(conn)
+        rules = list(cfg.get("learned_rules") or [])
+        lesson_txt = str(row["lesson"]).strip()
+        if lesson_txt and lesson_txt not in rules:
+            rules.insert(0, lesson_txt)
+        conn.execute(
+            "UPDATE agent_config SET learned_rules_json=? WHERE version=?",
+            (json.dumps(rules[:8]), int(cfg.get("version") or 1)),
+        )
+        conn.execute("UPDATE agent_pending_lessons SET status='APPROVED' WHERE id=?", (int(lesson_id),))
+    else:
+        conn.execute("UPDATE agent_pending_lessons SET status='REJECTED' WHERE id=?", (int(lesson_id),))
+    conn.commit()
+    conn.close()
+    return {"ok": True}

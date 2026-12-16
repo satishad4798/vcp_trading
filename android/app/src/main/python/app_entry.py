@@ -269,6 +269,12 @@ def run_daily(data_dir: str, run_date: str | None = None) -> str:
 
     except Exception as e:
         err = traceback.format_exc()
+        try:
+            c_err = db.connect(db_file)
+            db.log_app_error(c_err, "SCAN", str(e), err)
+            c_err.close()
+        except Exception:
+            pass
         return json.dumps({
             "success": False,
             "date": today,
@@ -1526,6 +1532,11 @@ def get_status(data_dir: str) -> str:
         agent_book = get_agent_book_status(conn, prices)
     except Exception:
         agent_book = None
+    price_alerts_list = db.get_price_alerts(conn, enabled_only=False)
+    for al in price_alerts_list:
+        sym_u = str(al.get("symbol") or "").upper()
+        al["ltp"] = float(prices.get(sym_u) or al.get("baseline_price") or 0.0)
+    price_alert_history_list = db.get_price_alert_history(conn, limit=100)
     conn.close()
 
     n50_close, n50_chg = _get_nifty50_quote()
@@ -1536,6 +1547,8 @@ def get_status(data_dir: str) -> str:
         "equity": dict(last_equity) if last_equity else None,
         "unread_notifications": unread_count,
         "notifications": notifications_list,
+        "price_alerts": price_alerts_list,
+        "price_alert_history": price_alert_history_list,
         "strategy_analytics": strategy_analytics,
         "portfolio": {
             "total_invested": mock_summary["total_invested"],
@@ -2119,13 +2132,24 @@ def sync_kite_holdings(data_dir: str, holdings_json: str, gtts_json: str = "null
             added.append(sym)
 
     for sym, tr in open_by_sym.items():
-        if sym not in kite_map and tr["entry_type"] == "KITE_SYNC":
+        if sym not in kite_map and kite_map:
+            setup_d = {}
+            try:
+                setup_d = json.loads(tr["setup_json"] or "{}")
+            except Exception:
+                pass
+            exit_p = float(setup_d.get("last_ltp") or tr["max_price"] or tr["entry_price"] or 0.0)
+            entry_p = float(tr["entry_price"] or exit_p or 0.0)
+            init_stop = float(tr["initial_stop"] or 0.0)
+            risk_per_sh = (entry_p - init_stop) if (entry_p > init_stop > 0) else (entry_p * 0.08)
+            rpnl = round((exit_p - entry_p) * int(tr["qty_open"] or 0), 2)
+            rmult = round((exit_p - entry_p) / max(0.01, risk_per_sh), 2) if risk_per_sh > 0 else 0.0
             conn.execute(
-                "UPDATE trades SET status='CLOSED', exit_date=?, exit_reason='KITE_SOLD', qty_open=0, last_update=? WHERE id=?",
-                (today, today, tr["id"]),
+                "UPDATE trades SET status='CLOSED', exit_date=?, avg_exit_price=?, exit_reason='KITE_SOLD', qty_open=0, realized_pnl=?, r_multiple=?, last_update=? WHERE id=?",
+                (today, exit_p, rpnl, rmult, today, tr["id"]),
             )
-            db.log_event(conn, today, sym, "EXIT", float(tr["max_price"] or tr["entry_price"]), tr["qty_open"],
-                         note="Closed by Kite Holdings sync (qty=0 in Kite)", trade_id=tr["id"])
+            db.log_event(conn, today, sym, "EXIT", exit_p, tr["qty_open"],
+                         note=f"Closed by Kite Holdings sync (est. @ ₹{exit_p:.2f}, P&L ₹{rpnl:+,.0f})", trade_id=tr["id"])
             closed.append(sym)
 
     if added or closed:
@@ -2149,6 +2173,9 @@ def sync_kite_holdings(data_dir: str, holdings_json: str, gtts_json: str = "null
         "closed": closed,
         "total_kite": len(kite_map),
     })
+
+
+def analyze_single_stock(data_dir: str, symbol: str) -> str:
     """Run live Minervini VCP & Trend Template check on ANY NSE ticker (outside sam47 screener too)."""
     root = setup_env(data_dir)
     sym = symbol.strip().upper().replace(".NS", "").replace(".BO", "")
@@ -3011,7 +3038,8 @@ def generate_eod_report(data_dir: str, send_push: bool = False) -> str:
         "key_news": key_news,
     }
 
-    conn = get_conn(data_dir)
+    root = setup_env(data_dir)
+    conn = db.connect(root / "data" / "paper" / "paper.db")
     now_iso = datetime.now().isoformat(timespec="seconds")
     cutoff = (datetime.now() - timedelta(days=30)).strftime("%Y-%m-%d")
     conn.execute("DELETE FROM reports WHERE report_date < ?", (cutoff,))
@@ -3036,7 +3064,8 @@ def generate_eod_report(data_dir: str, send_push: bool = False) -> str:
 
 def get_reports(data_dir: str) -> str:
     """Return EOD reports, strategy analytics, and AI advice history."""
-    conn = get_conn(data_dir)
+    root = setup_env(data_dir)
+    conn = db.connect(root / "data" / "paper" / "paper.db")
     rows = conn.execute(
         "SELECT id, report_date, report_type, title, summary_text, payload_json, created_at FROM reports ORDER BY report_date DESC LIMIT 30"
     ).fetchall()
@@ -3069,8 +3098,62 @@ def get_reports(data_dir: str) -> str:
 def run_agent_daily(data_dir: str, gemini_api_key: str = "", run_date: str | None = None) -> str:
     """Run one daily cycle of the isolated Autonomous Trading Agent."""
     root = setup_env(data_dir)
+    cfg_file = root / "config" / "paper.json"
+    cfg = json.loads(cfg_file.read_text()) if cfg_file.exists() else dict(DEFAULT_CONFIG)
+    cap = float(cfg.get("real_capital") or _get_real_capital(root))
+    max_stock = float(cfg.get("ideal_stock_amount") or _get_ideal_stock_amount(root))
     from autonomous_agent.agent_engine import run_agent_cycle
-    return run_agent_cycle(str(root), run_date=run_date, gemini_api_key=gemini_api_key)
+    try:
+        res_str = run_agent_cycle(
+            str(root),
+            run_date=run_date,
+            gemini_api_key=gemini_api_key,
+            starting_capital=cap,
+            max_stock_amount=max_stock,
+        )
+        try:
+            parsed = json.loads(res_str)
+            if isinstance(parsed, dict) and not parsed.get("ok"):
+                conn = db.connect(root / "data" / "paper" / "paper.db")
+                db.log_app_error(conn, "AGENT", str(parsed.get("error") or "Agent run failed"), res_str)
+                conn.close()
+        except Exception:
+            pass
+        return res_str
+    except Exception as exc:
+        import traceback
+        try:
+            conn = db.connect(root / "data" / "paper" / "paper.db")
+            db.log_app_error(conn, "AGENT", str(exc), traceback.format_exc())
+            conn.close()
+        except Exception:
+            pass
+        return json.dumps({"ok": False, "error": str(exc)})
+
+
+def get_error_logs(data_dir: str) -> str:
+    """Return recent application error logs as JSON."""
+    root = setup_env(data_dir)
+    conn = db.connect(root / "data" / "paper" / "paper.db")
+    logs = db.get_error_logs(conn, limit=50)
+    conn.close()
+    return json.dumps({"ok": True, "logs": logs})
+
+
+def clear_error_logs(data_dir: str) -> str:
+    """Clear stored application error logs."""
+    root = setup_env(data_dir)
+    conn = db.connect(root / "data" / "paper" / "paper.db")
+    db.clear_error_logs(conn)
+    conn.close()
+    return json.dumps({"ok": True})
+
+
+def review_agent_lesson(data_dir: str, lesson_id: int, approve: bool) -> str:
+    """Approve or reject a pending Autonomous Agent lesson."""
+    root = setup_env(data_dir)
+    from autonomous_agent.agent_engine import review_pending_lesson
+    return json.dumps(review_pending_lesson(str(root), int(lesson_id), bool(approve)))
 
 
 def export_agent_prompt_text(data_dir: str) -> str:
@@ -3092,6 +3175,48 @@ def reset_agent_book(data_dir: str) -> str:
     root = setup_env(data_dir)
     from autonomous_agent.agent_engine import reset_agent_book as _reset
     return _reset(str(root))
+
+
+def save_price_alert(data_dir: str, alert_json: str) -> str:
+    """Create or update a Kite-style price alert."""
+    root = setup_env(data_dir)
+    payload = json.loads(alert_json) if isinstance(alert_json, str) else dict(alert_json)
+    conn = db.connect(root / "data" / "paper" / "paper.db")
+    try:
+        al = db.save_price_alert(conn, payload)
+        return json.dumps({"ok": True, "alert": al})
+    except Exception as exc:
+        return json.dumps({"ok": False, "error": str(exc)})
+    finally:
+        conn.close()
+
+
+def toggle_price_alert(data_dir: str, alert_id: int, enabled: bool) -> str:
+    """Enable or pause a price alert."""
+    root = setup_env(data_dir)
+    conn = db.connect(root / "data" / "paper" / "paper.db")
+    db.toggle_price_alert(conn, int(alert_id), bool(enabled))
+    conn.close()
+    return json.dumps({"ok": True})
+
+
+def delete_price_alert(data_dir: str, alert_id: int) -> str:
+    """Delete a configured price alert."""
+    root = setup_env(data_dir)
+    conn = db.connect(root / "data" / "paper" / "paper.db")
+    db.delete_price_alert(conn, int(alert_id))
+    conn.close()
+    return json.dumps({"ok": True})
+
+
+def get_price_alerts(data_dir: str) -> str:
+    """Return configured price alerts and trigger history."""
+    root = setup_env(data_dir)
+    conn = db.connect(root / "data" / "paper" / "paper.db")
+    alerts = db.get_price_alerts(conn)
+    history = db.get_price_alert_history(conn)
+    conn.close()
+    return json.dumps({"ok": True, "alerts": alerts, "history": history})
 
 
 if __name__ == "__main__":

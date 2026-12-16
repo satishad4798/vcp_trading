@@ -23,7 +23,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.chaquo.python.Python
+import com.vcp.trading.VcpApp
 import com.vcp.trading.bridge.VcpBridge
+import com.vcp.trading.sync.DriveSyncManager
+import com.vcp.trading.ui.components.CreatePriceAlertDialog
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -32,12 +39,16 @@ import org.json.JSONObject
 fun OrdersScreen(
     bridge: VcpBridge,
     statusJson: JSONObject?,
-    onRefresh: () -> Unit
+    onRefresh: () -> Unit,
+    onNavigateToSymbol: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var selectedTab by remember { mutableIntStateOf(0) }
     var historyFilter by remember { mutableStateOf("ALL") } // ALL, OPEN, CLOSED, BUY_ZONE
     var viewingChartFor by remember { mutableStateOf<JSONObject?>(null) }
+    var editingAlert by remember { mutableStateOf<JSONObject?>(null) }
+    var showCreateAlert by remember { mutableStateOf(false) }
     val isDark = LocalIsDarkTheme.current
 
     val execTradesArr = statusJson?.optJSONArray("executed_trades") ?: JSONArray()
@@ -52,6 +63,9 @@ fun OrdersScreen(
     val agentClosedArr = agentBook?.optJSONArray("closed_trades") ?: JSONArray()
     val agentOpenList = remember(agentOpenArr) { (0 until agentOpenArr.length()).map { agentOpenArr.getJSONObject(it) } }
     val agentClosedList = remember(agentClosedArr) { (0 until agentClosedArr.length()).map { agentClosedArr.getJSONObject(it) } }
+    val alertsArr = statusJson?.optJSONArray("price_alerts") ?: JSONArray()
+    val alertsList = remember(alertsArr) { (0 until alertsArr.length()).map { alertsArr.getJSONObject(it) } }
+    val activeAlertsCount = alertsList.count { it.optInt("enabled", 1) == 1 }
 
     val greenColor = if (isDark) Color(0xFF00C087) else Color(0xFF2E7D32)
     val redColor = if (isDark) Color(0xFFEB5757) else Color(0xFFC62828)
@@ -90,6 +104,19 @@ fun OrdersScreen(
                                 "Agent (${agentOpenList.size + agentClosedList.size})",
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 12.5.sp,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    )
+                    Tab(
+                        selected = selectedTab == 2,
+                        onClick = { selectedTab = 2 },
+                        text = {
+                            Text(
+                                "🔔 Alerts ($activeAlertsCount)",
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.sp,
                                 maxLines = 1,
                                 softWrap = false
                             )
@@ -194,7 +221,7 @@ fun OrdersScreen(
                         }
                     }
                 }
-            } else {
+            } else if (selectedTab == 1) {
                 // Autonomous Agent Trades & Orders (Booked, Unrealized, Total, Active)
                 val agTotal = agentSummary?.optDouble("total_pnl", 0.0) ?: 0.0
                 val agBooked = agentSummary?.optDouble("realized_pnl", 0.0) ?: 0.0
@@ -310,8 +337,182 @@ fun OrdersScreen(
                         }
                     }
                 }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text("🔔 Price Alerts", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                Text(
+                                    "$activeAlertsCount active • Checked hourly on market hours",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Button(
+                                onClick = { showCreateAlert = true },
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text("+ New Alert", fontSize = 12.sp)
+                            }
+                        }
+                    }
+                    if (alertsList.isEmpty()) {
+                        item {
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                            ) {
+                                Text(
+                                    "No price alerts yet. Tap 🔔 Alert on any stock card (Plan, Watch, Portfolio, Agent) or '+ New Alert' above.",
+                                    modifier = Modifier.padding(16.dp),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    } else {
+                        items(alertsList, key = { it.optInt("id", it.hashCode()) }) { al ->
+                            val aid = al.optInt("id", 0)
+                            val sym = al.optString("symbol", "")
+                            val aName = al.optString("name", sym)
+                            val cond = al.optString("condition", "ABOVE")
+                            val target = al.optDouble("target_value", 0.0)
+                            val ltp = al.optDouble("ltp", 0.0)
+                            val enabled = al.optInt("enabled", 1) == 1
+                            val repeatMode = al.optString("repeat_mode", "ONE_TIME")
+                            val trigCount = al.optInt("triggered_count", 0)
+                            val lastTrig = al.optString("last_triggered_at", "")
+                            val condLabel = when (cond) {
+                                "ABOVE" -> "Above ≥ ₹${fmtIn(target, 2)}"
+                                "BELOW" -> "Below ≤ ₹${fmtIn(target, 2)}"
+                                "PCT_UP" -> "Up ≥ +${String.format("%.1f", target)}%"
+                                else -> "Down ≤ -${String.format("%.1f", target)}%"
+                            }
+                            Card(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { if (sym.isNotBlank()) onNavigateToSymbol(sym) },
+                                shape = RoundedCornerShape(12.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (enabled) 0.55f else 0.25f)
+                                )
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Text(sym, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = MaterialTheme.colorScheme.primary)
+                                                Surface(
+                                                    shape = RoundedCornerShape(4.dp),
+                                                    color = if (repeatMode == "REPEAT_UNTIL_OFF") Color(0xFF38BDF8).copy(alpha = 0.16f) else MaterialTheme.colorScheme.surface
+                                                ) {
+                                                    Text(
+                                                        if (repeatMode == "REPEAT_UNTIL_OFF") "REPEAT" else "1-TIME",
+                                                        fontSize = 9.5.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (repeatMode == "REPEAT_UNTIL_OFF") Color(0xFF38BDF8) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
+                                            Text(aName, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurface)
+                                        }
+                                        Switch(
+                                            checked = enabled,
+                                            onCheckedChange = { newVal ->
+                                                scope.launch(Dispatchers.IO) {
+                                                    Python.getInstance().getModule("app_entry")
+                                                        .callAttr("toggle_price_alert", VcpApp.getDataDir(context).absolutePath, aid, newVal)
+                                                    withContext(Dispatchers.Main) {
+                                                        DriveSyncManager.pushIfEnabledAsync(context, "price_alert")
+                                                        onRefresh()
+                                                    }
+                                                }
+                                            }
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            "$condLabel" + (if (ltp > 0) " • LTP ₹${fmtIn(ltp, 2)}" else ""),
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (cond in listOf("BELOW", "PCT_DOWN")) redColor else greenColor
+                                        )
+                                        if (trigCount > 0) {
+                                            Text("Triggered ${trigCount}x ($lastTrig)", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        TextButton(
+                                            onClick = { if (sym.isNotBlank()) onNavigateToSymbol(sym) },
+                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                                        ) { Text("Go to Card →", fontSize = 11.sp) }
+                                        TextButton(
+                                            onClick = { editingAlert = al },
+                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                                        ) { Text("Edit", fontSize = 11.sp) }
+                                        TextButton(
+                                            onClick = {
+                                                scope.launch(Dispatchers.IO) {
+                                                    Python.getInstance().getModule("app_entry")
+                                                        .callAttr("delete_price_alert", VcpApp.getDataDir(context).absolutePath, aid)
+                                                    withContext(Dispatchers.Main) {
+                                                        DriveSyncManager.pushIfEnabledAsync(context, "price_alert")
+                                                        onRefresh()
+                                                    }
+                                                }
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                                        ) { Text("Delete", color = redColor, fontSize = 11.sp) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
+    }
+
+    if (showCreateAlert) {
+        CreatePriceAlertDialog(
+            initialSymbol = "",
+            initialLtp = 0.0,
+            onDismiss = { showCreateAlert = false },
+            onSaved = {
+                showCreateAlert = false
+                onRefresh()
+            }
+        )
+    }
+    editingAlert?.let { alObj ->
+        CreatePriceAlertDialog(
+            initialSymbol = alObj.optString("symbol", ""),
+            initialLtp = alObj.optDouble("ltp", 0.0),
+            existingAlert = alObj,
+            onDismiss = { editingAlert = null },
+            onSaved = {
+                editingAlert = null
+                onRefresh()
+            }
+        )
     }
 
     // In-App Interactive Chart Dialog

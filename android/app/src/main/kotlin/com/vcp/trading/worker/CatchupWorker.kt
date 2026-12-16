@@ -47,11 +47,11 @@ class CatchupWorker(
                 val prefs = applicationContext.getSharedPreferences("vcp_prefs", Context.MODE_PRIVATE)
                 val lastFullWindow = prefs.getString("last_scan_window_$todayStr", "") ?: ""
 
-                // 1. Check missed 12:00 or 15:05 IST full scan windows
-                val missedNoon = nowTime.isAfter(LocalTime.of(12, 0)) && lastRunDate != todayStr
+                // 1. Check missed 11:00 or 15:05 IST full scan windows
+                val missedNoon = nowTime.isAfter(LocalTime.of(11, 0)) && lastRunDate != todayStr
                 val missedPreClose = nowTime.isAfter(LocalTime.of(15, 5)) && lastFullWindow != "1505" && !lastRunTs.contains("T15:")
                 if (missedNoon || missedPreClose) {
-                    Log.i(TAG, "CatchupWorker running full scan (noon=$missedNoon, preClose=$missedPreClose)")
+                    Log.i(TAG, "CatchupWorker running full scan (morning=$missedNoon, preClose=$missedPreClose)")
                     val resultStr = appEntry.callAttr("run_daily", dataDir.absolutePath).toString()
                     val resJson = JSONObject(resultStr)
                     if (resJson.optBoolean("success", false)) {
@@ -60,6 +60,16 @@ class CatchupWorker(
                             prefs.edit().putString("last_scan_window_$todayStr", "1505").apply()
                         }
                         shouldPushDrive = true
+                    } else {
+                        NotificationHelper.postFromArray(
+                            applicationContext,
+                            org.json.JSONArray().put(
+                                org.json.JSONObject()
+                                    .put("title", "❌ VCP Scan Failed")
+                                    .put("body", resJson.optString("error", "Daily scan failed").take(160))
+                                    .put("tab", 0)
+                            )
+                        )
                     }
                 }
 
@@ -99,19 +109,68 @@ class CatchupWorker(
                     }
                 }
 
-                // 4. Daily Post-Market Autonomous Agent Cycle (after 15:35 IST)
+                // 4. Daily Autonomous Agent Cycle (after 11:00 IST)
                 val lastAgentDate = prefs.getString("last_agent_date", "") ?: ""
-                if (nowTime.isAfter(LocalTime.of(15, 35)) && lastAgentDate != todayStr) {
+                if (nowTime.isAfter(LocalTime.of(11, 0)) && lastAgentDate != todayStr) {
+                    if (lastAgentDate.isNotBlank()) {
+                        val missedDays = runCatching {
+                            java.time.temporal.ChronoUnit.DAYS.between(
+                                java.time.LocalDate.parse(lastAgentDate.take(10)),
+                                java.time.LocalDate.now()
+                            )
+                        }.getOrDefault(0L)
+                        if (missedDays > 1) {
+                            NotificationHelper.postFromArray(
+                                applicationContext,
+                                org.json.JSONArray().put(
+                                    org.json.JSONObject()
+                                        .put("title", "⚠️ Agent Run Missed")
+                                        .put("body", "Last run was $lastAgentDate. Running catch-up now.")
+                                        .put("tab", 2)
+                                )
+                            )
+                        }
+                    }
                     runCatching {
                         val agentResStr = appEntry.callAttr("run_agent_daily", dataDir.absolutePath, geminiKey).toString()
                         val agentJson = JSONObject(agentResStr)
                         if (agentJson.optBoolean("ok", false)) {
                             prefs.edit().putString("last_agent_date", todayStr).apply()
                             NotificationHelper.postFromArray(applicationContext, agentJson.optJSONArray("notifications_to_post"))
+                            val buysCount = agentJson.optJSONArray("buys")?.length() ?: 0
+                            NotificationHelper.postFromArray(
+                                applicationContext,
+                                org.json.JSONArray().put(
+                                    org.json.JSONObject()
+                                        .put("title", "🤖 Agent Run Passed")
+                                        .put("body", "Completed for $todayStr ($buysCount new buy(s)).")
+                                        .put("tab", 2)
+                                )
+                            )
                             shouldPushDrive = true
+                        } else {
+                            val errMsg = agentJson.optString("error", "Unknown error")
+                            NotificationHelper.postFromArray(
+                                applicationContext,
+                                org.json.JSONArray().put(
+                                    org.json.JSONObject()
+                                        .put("title", "❌ Agent Run Failed")
+                                        .put("body", errMsg.take(160))
+                                        .put("tab", 2)
+                                )
+                            )
                         }
                     }.onFailure { err ->
                         Log.w(TAG, "CatchupWorker agent run failed: ${err.message}")
+                        NotificationHelper.postFromArray(
+                            applicationContext,
+                            org.json.JSONArray().put(
+                                org.json.JSONObject()
+                                    .put("title", "❌ Agent Run Failed")
+                                    .put("body", (err.message ?: "Execution error").take(160))
+                                    .put("tab", 2)
+                            )
+                        )
                     }
                 }
 

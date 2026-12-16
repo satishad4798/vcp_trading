@@ -40,7 +40,9 @@ import org.json.JSONObject
 fun NotificationsSheet(
     onDismiss: () -> Unit,
     onNotificationUpdated: () -> Unit,
-    onOpenTab: ((Int) -> Unit)? = null
+    onOpenTab: ((Int) -> Unit)? = null,
+    priceAlertHistory: org.json.JSONArray = org.json.JSONArray(),
+    onNavigateToSymbol: ((String) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val dataDir = remember { VcpApp.getDataDir(context) }
@@ -167,6 +169,7 @@ fun NotificationsSheet(
                         listOf(
                             "UNREAD" to "🔴 Unread",
                             "ALL" to "All",
+                            "ALERTS" to "🔔 Alert History (${priceAlertHistory.length()})",
                             "NEGATIVE" to "🚨 Negative",
                             "REAL_AI" to "🤖 AI Review",
                             "POSITIVE" to "📈 Picks & Up"
@@ -175,6 +178,7 @@ fun NotificationsSheet(
                         val (key, label) = listOf(
                             "UNREAD" to "🔴 Unread",
                             "ALL" to "All",
+                            "ALERTS" to "🔔 Alert History (${priceAlertHistory.length()})",
                             "NEGATIVE" to "🚨 Negative",
                             "REAL_AI" to "🤖 AI Review",
                             "POSITIVE" to "📈 Picks & Up"
@@ -188,7 +192,51 @@ fun NotificationsSheet(
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
-                if (loading) {
+                if (selectedFilter == "ALERTS") {
+                    if (priceAlertHistory.length() == 0) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text("No triggered price alerts yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(priceAlertHistory.length()) { idx ->
+                                val h = priceAlertHistory.getJSONObject(idx)
+                                val sym = h.optString("symbol", "")
+                                Card(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            if (sym.isNotBlank() && onNavigateToSymbol != null) {
+                                                onDismiss()
+                                                onNavigateToSymbol(sym)
+                                            }
+                                        },
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                                ) {
+                                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text("🔔 $sym — ${h.optString("alert_name", "")}", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
+                                            Text(h.optString("triggered_at", ""), fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        Text(h.optString("message", ""), fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurface)
+                                        if (sym.isNotBlank() && onNavigateToSymbol != null) {
+                                            Text("Tap to open $sym card →", fontSize = 10.5.sp, color = Color(0xFF38BDF8))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else if (loading) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(modifier = Modifier.size(36.dp))
                     }
@@ -358,6 +406,7 @@ fun NotificationsSheet(
 
     readingNotif?.let { n ->
         val cat = n.optString("category", "SYSTEM")
+        val notifSym = n.optString("symbol", "").trim()
         val targetTab = when (cat) {
             "SELL", "LOSS_MOVE", "GAIN_MOVE", "NEG_NEWS", "REAL_AI", "STOP_MOVE", "BREAKEVEN", "PARTIAL_SELL", "PRICE_MOVE" -> 1
             "BUY", "TOP_PICKS" -> 0
@@ -367,18 +416,28 @@ fun NotificationsSheet(
             title = n.optString("title", "Notification"),
             body = n.optString("body", ""),
             category = cat,
-            symbol = n.optString("symbol", ""),
+            symbol = notifSym,
             createdAt = n.optString("created_at", ""),
             isDark = isDark,
-            onOpenTargetTab = if (onOpenTab != null && targetTab != null) {
-                {
-                    val t = targetTab
-                    readingNotif = null
-                    onDismiss()
-                    onOpenTab(t)
+            onOpenTargetTab = when {
+                notifSym.isNotBlank() && onNavigateToSymbol != null -> {
+                    {
+                        readingNotif = null
+                        onDismiss()
+                        onNavigateToSymbol(notifSym)
+                    }
                 }
-            } else null,
-            targetTabLabel = if (targetTab == 1) "Go to Real Trades" else "Go to Plan",
+                onOpenTab != null && targetTab != null -> {
+                    {
+                        val t = targetTab
+                        readingNotif = null
+                        onDismiss()
+                        onOpenTab(t)
+                    }
+                }
+                else -> null
+            },
+            targetTabLabel = if (notifSym.isNotBlank() && onNavigateToSymbol != null) "Go to $notifSym Card" else if (targetTab == 1) "Go to Real Trades" else "Go to Plan",
             onDismiss = { readingNotif = null }
         )
     }

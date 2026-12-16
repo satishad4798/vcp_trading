@@ -207,6 +207,39 @@ CREATE TABLE IF NOT EXISTS stock_notes (
     note TEXT,
     updated_at TEXT
 );
+CREATE TABLE IF NOT EXISTS app_error_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at TEXT NOT NULL,
+    source TEXT NOT NULL,
+    message TEXT NOT NULL,
+    details TEXT DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS price_alerts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    symbol TEXT NOT NULL,
+    name TEXT DEFAULT '',
+    condition TEXT NOT NULL,
+    target_value REAL NOT NULL,
+    baseline_price REAL DEFAULT 0.0,
+    repeat_mode TEXT DEFAULT 'ONE_TIME',
+    enabled INTEGER DEFAULT 1,
+    is_triggered_state INTEGER DEFAULT 0,
+    triggered_count INTEGER DEFAULT 0,
+    last_triggered_at TEXT DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS price_alert_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    alert_id INTEGER,
+    symbol TEXT NOT NULL,
+    alert_name TEXT DEFAULT '',
+    condition TEXT NOT NULL,
+    target_value REAL NOT NULL,
+    triggered_price REAL NOT NULL,
+    triggered_at TEXT NOT NULL,
+    message TEXT DEFAULT ''
+);
 """
 
 
@@ -372,3 +405,118 @@ def symbol_status(conn, symbol: str, d: str, pivot: float | None = None) -> dict
         return {"status": "NEW", "since": d, "text": "New setup today"}
     return {"status": "REPEAT", "since": h["first_seen"],
             "text": f"Same setup suggested since {h['first_seen']} (day {h['days_listed']} on the list) - not new"}
+
+
+def log_app_error(conn: sqlite3.Connection, source: str, message: str, details: str = "") -> None:
+    """Persist an application error (capped at last 50 entries) for Settings -> Error Logs."""
+    try:
+        from datetime import datetime
+        now_iso = datetime.now().isoformat(timespec="seconds")
+        conn.execute(
+            "INSERT INTO app_error_logs (created_at, source, message, details) VALUES (?, ?, ?, ?)",
+            (now_iso, str(source)[:40], str(message)[:500], str(details)[:2000]),
+        )
+        conn.execute(
+            "DELETE FROM app_error_logs WHERE id NOT IN (SELECT id FROM app_error_logs ORDER BY id DESC LIMIT 50)"
+        )
+        conn.commit()
+    except Exception:
+        pass
+
+
+def get_error_logs(conn: sqlite3.Connection, limit: int = 50) -> list[dict]:
+    try:
+        rows = conn.execute(
+            "SELECT id, created_at, source, message, details FROM app_error_logs ORDER BY id DESC LIMIT ?",
+            (int(limit),),
+        ).fetchall()
+        return [dict(r) for r in rows]
+    except Exception:
+        return []
+
+
+def clear_error_logs(conn: sqlite3.Connection) -> None:
+    try:
+        conn.execute("DELETE FROM app_error_logs")
+        conn.commit()
+    except Exception:
+        pass
+
+
+def save_price_alert(conn: sqlite3.Connection, payload: dict) -> dict:
+    from datetime import datetime
+    now_iso = datetime.now().isoformat(timespec="seconds")
+    sym = str(payload.get("symbol") or "").upper().strip()
+    if not sym:
+        raise ValueError("symbol is required")
+    cond = str(payload.get("condition") or "ABOVE").upper().strip()
+    if cond not in ("ABOVE", "BELOW", "PCT_UP", "PCT_DOWN"):
+        raise ValueError(f"Unsupported condition: {cond}")
+    target = float(payload.get("target_value") or 0.0)
+    if target <= 0:
+        raise ValueError("target_value must be > 0")
+    baseline = float(payload.get("baseline_price") or 0.0)
+    repeat_mode = str(payload.get("repeat_mode") or "ONE_TIME").upper().strip()
+    if repeat_mode not in ("ONE_TIME", "REPEAT_UNTIL_OFF"):
+        repeat_mode = "ONE_TIME"
+    name = str(payload.get("name") or f"{sym} {cond} {target}").strip()
+    enabled = 1 if payload.get("enabled", True) else 0
+    alert_id = payload.get("id")
+    if alert_id:
+        conn.execute(
+            """UPDATE price_alerts
+               SET symbol=?, name=?, condition=?, target_value=?, baseline_price=?,
+                   repeat_mode=?, enabled=?, is_triggered_state=0, updated_at=?
+               WHERE id=?""",
+            (sym, name, cond, target, baseline, repeat_mode, enabled, now_iso, int(alert_id)),
+        )
+        aid = int(alert_id)
+    else:
+        cur = conn.execute(
+            """INSERT INTO price_alerts
+               (symbol, name, condition, target_value, baseline_price, repeat_mode,
+                enabled, is_triggered_state, triggered_count, last_triggered_at, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, '', ?, ?)""",
+            (sym, name, cond, target, baseline, repeat_mode, enabled, now_iso, now_iso),
+        )
+        aid = cur.lastrowid
+    conn.commit()
+    row = conn.execute("SELECT * FROM price_alerts WHERE id=?", (aid,)).fetchone()
+    return dict(row) if row else {"id": aid}
+
+
+def get_price_alerts(conn: sqlite3.Connection, enabled_only: bool = False) -> list[dict]:
+    try:
+        q = "SELECT * FROM price_alerts"
+        if enabled_only:
+            q += " WHERE enabled=1"
+        q += " ORDER BY enabled DESC, id DESC"
+        return [dict(r) for r in conn.execute(q).fetchall()]
+    except Exception:
+        return []
+
+
+def toggle_price_alert(conn: sqlite3.Connection, alert_id: int, enabled: bool) -> None:
+    from datetime import datetime
+    now_iso = datetime.now().isoformat(timespec="seconds")
+    conn.execute(
+        "UPDATE price_alerts SET enabled=?, is_triggered_state=0, updated_at=? WHERE id=?",
+        (1 if enabled else 0, now_iso, int(alert_id)),
+    )
+    conn.commit()
+
+
+def delete_price_alert(conn: sqlite3.Connection, alert_id: int) -> None:
+    conn.execute("DELETE FROM price_alerts WHERE id=?", (int(alert_id),))
+    conn.commit()
+
+
+def get_price_alert_history(conn: sqlite3.Connection, limit: int = 100) -> list[dict]:
+    try:
+        rows = conn.execute(
+            "SELECT * FROM price_alert_history ORDER BY id DESC LIMIT ?",
+            (int(limit),),
+        ).fetchall()
+        return [dict(r) for r in rows]
+    except Exception:
+        return []

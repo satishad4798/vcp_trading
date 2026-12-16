@@ -404,6 +404,12 @@ class Handler(SimpleHTTPRequestHandler):
         super().end_headers()
 
     def do_GET(self):
+        try:
+            self._handle_get()
+        except Exception as exc:
+            self._json({"ok": False, "error": str(exc)}, 500)
+
+    def _handle_get(self):
         if self.path in ("/", "", "/dashboard.html", "/index.html"):
             if WEB_DASHBOARD_HTML.exists():
                 return self._html(WEB_DASHBOARD_HTML)
@@ -426,6 +432,10 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json({"success": True, "symbol": sym.upper(), "prompt": app_entry.export_deep_ai_prompt(str(ROOT), sym)})
         if self.path.startswith("/api/reports"):
             return self._json(json.loads(app_entry.get_reports(str(ROOT))))
+        if self.path.startswith("/api/error-logs"):
+            return self._json(json.loads(app_entry.get_error_logs(str(ROOT))))
+        if self.path.startswith("/api/alerts"):
+            return self._json(json.loads(app_entry.get_price_alerts(str(ROOT))))
         if self.path.startswith("/api/agent/prompt"):
             return self._json({"ok": True, "prompt": app_entry.export_agent_prompt_text(str(ROOT))})
         if self.path.startswith("/api/status"):
@@ -441,6 +451,12 @@ class Handler(SimpleHTTPRequestHandler):
         return self._json({"error": "not found"}, 404)
 
     def do_POST(self):
+        try:
+            self._handle_post()
+        except Exception as exc:
+            self._json({"ok": False, "error": str(exc)}, 500)
+
+    def _handle_post(self):
         origin = self.headers.get("Origin")
         if self.headers.get("X-VCP") != "1" or (origin and origin not in ALLOWED_ORIGINS):
             return self._json({"error": "forbidden"}, 403)
@@ -448,8 +464,15 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json(build_web_status(force_sync=True))
         if self.path == "/api/reports/generate":
             return self._json(json.loads(app_entry.generate_eod_report(str(ROOT), send_push=False)))
+        if self.path == "/api/error-logs/clear":
+            return self._json(json.loads(app_entry.clear_error_logs(str(ROOT))))
         if self.path == "/api/agent/run":
             return self._json(json.loads(app_entry.run_agent_daily(str(ROOT))))
+        if self.path == "/api/agent/review-lesson":
+            length = int(self.headers.get("Content-Length") or 0)
+            raw_body = self.rfile.read(length).decode("utf-8") if length > 0 else "{}"
+            body = json.loads(raw_body) if raw_body.strip() else {}
+            return self._json(json.loads(app_entry.review_agent_lesson(str(ROOT), int(body.get("id") or 0), bool(body.get("approve", True)))))
         if self.path == "/api/agent/apply":
             length = int(self.headers.get("Content-Length") or 0)
             raw_body = self.rfile.read(length).decode("utf-8") if length > 0 else "{}"
@@ -461,6 +484,18 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json(json.loads(app_entry.apply_agent_prompt_response(str(ROOT), resp_txt)))
         if self.path == "/api/agent/reset":
             return self._json(json.loads(app_entry.reset_agent_book(str(ROOT))))
+        if self.path in ("/api/alerts/save", "/api/alerts/toggle", "/api/alerts/delete"):
+            length = int(self.headers.get("Content-Length") or 0)
+            raw_body = self.rfile.read(length).decode("utf-8") if length > 0 else "{}"
+            try:
+                body = json.loads(raw_body)
+            except Exception:
+                body = {}
+            if self.path == "/api/alerts/save":
+                return self._json(json.loads(app_entry.save_price_alert(str(ROOT), json.dumps(body))))
+            if self.path == "/api/alerts/toggle":
+                return self._json(json.loads(app_entry.toggle_price_alert(str(ROOT), int(body.get("id") or 0), bool(body.get("enabled", True)))))
+            return self._json(json.loads(app_entry.delete_price_alert(str(ROOT), int(body.get("id") or 0))))
         if self.path in ("/api/run-today", "/api/ai-review", "/api/sync-broker"):
             return self._json({
                 "disabled": True,

@@ -5,7 +5,8 @@ Goal: BUY / WAIT / HOLD / SELL calls with entry, stop, size and exit plan. Also 
 to measure and tune the setup. Not investment advice. Real money is never traded by this repo.
 
 ## Spec-Driven Development (Mandatory)
-- **Source of truth:** `specs/` (`specs/01-*.md` to `specs/04-*.md` and `specs/decisions/`).
+- **Source of truth:** `specs/` (`specs/01-*.md` to `specs/06-*.md` and `specs/decisions/`).
+- **Engineering guardrails:** Always follow `.agents/rules/vcp-engineering-guardrails.md` (Compose modal scoping, SQL/bridge verification, no blind quick-patches, mandatory parity + live verification).
 - **Workflow for every change:** **Spec first → Failing Test (Red) → Implement (Green) → Verify & Deploy → Update Living Spec**.
 - **High-level only:** Capture architecture, domain rules, data/API contracts, and `Given / When / Then` acceptance criteria — never minor UI tweaks or internal variable names.
 - **Modify in place:** When a design changes, update the existing `specs/0*.md` directly so it always reads like a clean day-1 specification. Never keep obsolete behavior or append "enhancement/patch" logs (Git tracks history); delete temporary `specs/changes/*` files once merged.
@@ -48,11 +49,11 @@ to measure and tune the setup. Not investment advice. Real money is never traded
 - `.claude/skills/vcp-trading/`: strategy rules, script usage, paper-account mechanics, how to optimise.
 - `.claude/skills/stock-review/`: expert review of the shortlist and holdings (reads charts, book rules, grades, top picks).
 
-## Android App (Standalone, 12:00 IST)
+## Android App (Standalone, 11:00 IST)
 - Folder `android/`: Standalone Kotlin app running the Python engine on-device via **Chaquopy 17**.
 - `scripts/app_entry.py`: The unified programmatic Python bridge (`run_daily`, `get_status`, `export_ai_prompt`, `record_ai_review`).
 - `scripts/yahoo_fetch.py`: Direct parallel Yahoo chart fetcher using mobile app headers; avoids `curl_cffi` / crumb timeouts.
-- Background execution: `AlarmManager.setAlarmClock()` triggers `TradingService` (ForegroundService type `dataSync`) at 12:00 IST; `CatchupWorker` (WorkManager) provides a network/Doze safety net.
+- Background execution: `AlarmManager.setAlarmClock()` triggers `TradingService` (ForegroundService type `dataSync`) at 11:00 IST (default first VCP scan + Agent run); `CatchupWorker` (WorkManager) provides a network/Doze safety net and sends failure notifications if missed/failed.
 - AI Review: Integrates free Google AI Studio Gemini API (`GeminiReviewService`) and clipboard/share sheet intent fallback for Claude app.
 - Sideload APK: `android/app/build/outputs/apk/debug/app-debug.apk`.
 

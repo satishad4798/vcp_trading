@@ -1396,11 +1396,24 @@
         <div class="chip-row" style="margin-bottom:14px;">
           <div class="chip ${filter === 'UNREAD' ? 'active' : ''}" onclick="openNotificationsModal('UNREAD')">🔴 Unread (${unreadCount})</div>
           <div class="chip ${filter === 'ALL' ? 'active' : ''}" onclick="openNotificationsModal('ALL')">All (${list.length})</div>
+          <div class="chip ${filter === 'ALERTS' ? 'active' : ''}" onclick="openNotificationsModal('ALERTS')">🔔 Alert History (${(DATA?.price_alert_history || []).length})</div>
           <div class="chip ${filter === 'NEGATIVE' ? 'active' : ''}" onclick="openNotificationsModal('NEGATIVE')">🚨 Negative</div>
           <div class="chip ${filter === 'REAL_AI' ? 'active' : ''}" onclick="openNotificationsModal('REAL_AI')">🤖 AI Review</div>
           <div class="chip ${filter === 'POSITIVE' ? 'active' : ''}" onclick="openNotificationsModal('POSITIVE')">📈 Picks &amp; Up</div>
         </div>
       `;
+      if (filter === 'ALERTS') {
+        const aHist = DATA?.price_alert_history || [];
+        return headerHtml + (aHist.length ? aHist.map(h => `
+          <div class="row-item" onclick="navigateToWebStock('${esc(h.symbol)}')" style="cursor:pointer;">
+            <div class="row-line">
+              <span class="pill pill-blue">🔔 ${esc(h.symbol)} — ${esc(h.alert_name || '')}</span>
+              <span class="muted">${esc(h.triggered_at || '')}</span>
+            </div>
+            <div style="font-size:13px;font-weight:600;margin-top:4px;">${esc(h.message || '')}</div>
+            <div class="muted" style="font-size:11px;margin-top:3px;">Tap to open ${esc(h.symbol)} card →</div>
+          </div>`).join('') : '<div class="empty">No triggered price alerts yet.</div>');
+      }
 
       const unreadHtml = unreadItems.length ? `
         <div style="margin-bottom:18px;">
@@ -1571,7 +1584,7 @@
       document.getElementById('modal-actions').innerHTML = `
         <button onclick="openNotificationsModal()">← All Logs</button>
         ${sym ? `<button onclick="openDeepAiModal('${esc(sym)}')">✨ Deep AI</button>` : ''}
-        ${targetPage ? `<button class="primary" onclick="closeModal();setPage('${targetPage}')">${targetPage === 'real' ? 'Go to Real Trades' : 'Go to Plan'}</button>` : ''}
+        ${sym ? `<button class="primary" onclick="closeModal();navigateToWebStock('${esc(sym)}')">Go to ${esc(sym)} Card</button>` : (targetPage ? `<button class="primary" onclick="closeModal();setPage('${targetPage}')">${targetPage === 'real' ? 'Go to Real Trades' : 'Go to Plan'}</button>` : '')}
         <button onclick="closeModal()">✕</button>
       `;
 
@@ -1599,6 +1612,7 @@
       document.getElementById('modal-actions').innerHTML = `
         <button onclick="copyDeepPrompt('${esc(cleanSym)}')">📋 Copy Prompt</button>
         <button onclick="openChartModal('${esc(cleanSym)}','',0,0,0,'tv')">📊 Chart</button>
+        <button onclick="openCreateAlertModal('${esc(cleanSym)}', ${Number(sigMatch?.close || 0)})">🔔 Alert</button>
         <button onclick="closeModal()">✕</button>
       `;
 
@@ -1897,7 +1911,11 @@
               Yield: ${sign(s.yield_since_trigger)}${fmtNum(s.yield_since_trigger)}%<br/>
               <span class="muted">(${sign(s.yield_r)}${fmtNum(s.yield_r)}R)</span>
             </div>
-          </div>` : '';
+          </div>` : `
+          <div class="yield-box" style="background:var(--surface-alt);">
+            <div class="muted" style="font-weight:600;">⏱️ Yet to trigger</div>
+            <div class="muted">Since Buy: 0.00%</div>
+          </div>`;
 
         const why = (s.why_bullets || []).map(w => `<li>${esc(w)}</li>`).join('');
         const cau = (s.cautions || []).map(c => `<li>${esc(c)}</li>`).join('');
@@ -1941,6 +1959,7 @@
                 })()}</button>
                 <button onclick="openChartModal('${esc(s.symbol)}','${esc(s.chart_path || '')}',${s.pivot || 0},${s.stop || 0},${s.close || 0},'tv')">📊 Chart</button>
                 <button onclick="openTvExternal('${esc(s.symbol)}')">TV ↗</button>
+                <button onclick="openCreateAlertModal('${esc(s.symbol)}', ${Number(s.close || s.pivot || 0)})" title="Set Price Alert">🔔</button>
               </div>
             </div>
             ${s.order_spec ? `<div style="font-size:12.5px;font-weight:600;color:var(--primary);">${esc(s.order_spec)}</div>` : ''}
@@ -2204,6 +2223,7 @@
                   <span class="sym">${esc(h.symbol)}</span>
                   <button onclick="openChartModal('${esc(h.symbol)}','',0,${h.stop || 0},${h.ltp},'6mo',${h.avg || 0},${h.pnl ?? 'null'},${h.pnl_pct ?? 'null'})">📊</button>
                   <button onclick="openTvExternal('${esc(h.symbol)}')">TV ↗</button>
+                  <button onclick="event.stopPropagation();openCreateAlertModal('${esc(h.symbol)}', ${Number(h.ltp || 0)})" title="Set Price Alert">🔔</button>
                 </div>
                 <span style="font-weight:700;" class="${cls(h.pnl)}">${maskAmt(h.pnl, sign(h.pnl))}</span>
               </div>
@@ -2328,7 +2348,9 @@
       const agSum = ab.summary || {};
       const agOpen = ab.open_positions || [];
       const agClosed = ab.closed_trades || [];
-      const ordTab = (STATE.ordTab === 'agent') ? 'agent' : 'real';
+      const alertsList = DATA.price_alerts || [];
+      const activeAlerts = alertsList.filter(a => Number(a.enabled) === 1).length;
+      const ordTab = (STATE.ordTab === 'agent' || STATE.ordTab === 'alerts') ? STATE.ordTab : 'real';
 
       let bodyHtml = '';
       if (ordTab === 'real') {
@@ -2354,7 +2376,7 @@
                 <div class="muted" style="font-size:11px;margin-top:4px;">${esc(t.exit_date)} • ${esc(t.exit_reason)}</div>
               </div>`).join('')}
           </div>` : `<div class="empty">No closed Real Trades yet.</div>`;
-      } else {
+      } else if (ordTab === 'agent') {
         const agTotal = Number(agSum.total_pnl || 0);
         const agBooked = Number(agSum.realized_pnl || 0);
         const agUnreal = Number(agSum.unrealized_pnl || 0);
@@ -2384,6 +2406,40 @@
               </div>`).join('')}
           </div>`}
         `;
+      } else {
+        bodyHtml = `
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+            <div><strong>🔔 Price Alerts (${activeAlerts} active)</strong><div class="muted" style="font-size:11px;">Checked hourly during market hours (fresh cross for repeat alerts)</div></div>
+            <button class="primary" onclick="openCreateAlertModal('', 0)">+ New Alert</button>
+          </div>
+          ${!alertsList.length ? '<div class="empty">No price alerts configured. Click 🔔 on any stock card or + New Alert above.</div>' : `<div class="grid">
+            ${alertsList.map(al => {
+              const en = Number(al.enabled) === 1;
+              const condLbl = al.condition === 'ABOVE' ? `Above ≥ ₹${fmtNum(al.target_value)}`
+                : al.condition === 'BELOW' ? `Below ≤ ₹${fmtNum(al.target_value)}`
+                : al.condition === 'PCT_UP' ? `Up ≥ +${fmtNum(al.target_value, 1)}%`
+                : `Down ≤ -${fmtNum(al.target_value, 1)}%`;
+              return `<div class="card" style="opacity:${en ? 1 : 0.6};">
+                <div class="card-head">
+                  <div>
+                    <span class="sym" style="cursor:pointer;" onclick="navigateToWebStock('${esc(al.symbol)}')">${esc(al.symbol)}</span>
+                    <span class="pill ${al.repeat_mode === 'REPEAT_UNTIL_OFF' ? 'pill-blue' : ''}">${al.repeat_mode === 'REPEAT_UNTIL_OFF' ? 'REPEAT' : '1-TIME'}</span>
+                  </div>
+                  <label style="display:flex;align-items:center;gap:4px;font-size:11.5px;cursor:pointer;">
+                    <input type="checkbox" ${en ? 'checked' : ''} onchange="toggleWebAlert(${al.id}, this.checked)" /> Active
+                  </label>
+                </div>
+                <div style="font-size:12px;margin-top:4px;">${esc(al.name || al.symbol)}</div>
+                <div style="font-size:12px;font-weight:600;margin-top:3px;color:${['BELOW','PCT_DOWN'].includes(al.condition) ? 'var(--red)' : 'var(--green)'};">${condLbl}${al.ltp ? ` • LTP ₹${fmtNum(al.ltp)}` : ''}</div>
+                ${al.triggered_count ? `<div class="muted" style="font-size:11px;margin-top:2px;">Triggered ${al.triggered_count}x (${esc(al.last_triggered_at || '')})</div>` : ''}
+                <div style="display:flex;gap:8px;margin-top:8px;">
+                  <button onclick="navigateToWebStock('${esc(al.symbol)}')">Go to Card →</button>
+                  <button onclick="deleteWebAlert(${al.id})" style="color:var(--red);">Delete</button>
+                </div>
+              </div>`;
+            }).join('')}
+          </div>`}
+        `;
       }
 
       return `
@@ -2391,10 +2447,76 @@
           <div class="chip-row">
             <div class="chip ${ordTab === 'real' ? 'active' : ''}" onclick="STATE.ordTab='real';render()">Real (${realClosed.length})</div>
             <div class="chip ${ordTab === 'agent' ? 'active' : ''}" onclick="STATE.ordTab='agent';render()">Agent (${agOpen.length + agClosed.length})</div>
+            <div class="chip ${ordTab === 'alerts' ? 'active' : ''}" onclick="STATE.ordTab='alerts';render()">🔔 Alerts (${activeAlerts})</div>
           </div>
         </div>
         ${bodyHtml}
       `;
+    }
+
+    async function apiPost(url, body = {}) {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'X-VCP': '1', 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      return res.json();
+    }
+
+    function navigateToWebStock(sym) {
+      const s = String(sym || '').toUpperCase().trim();
+      if (!s) return;
+      const inReal = (DATA?.real_holdings || []).some(h => String(h.symbol || '').toUpperCase() === s);
+      const ab = DATA?.agent_book || {};
+      const inAgent = (ab.open_positions || []).some(t => String(t.symbol || '').toUpperCase() === s)
+        || (ab.watchlist || []).some(w => String(w.symbol || '').toUpperCase() === s);
+      const sig = (DATA?.signals || DATA?.latest_signals || []).find(x => String(x.symbol || '').toUpperCase() === s);
+      if (inReal) { STATE.page = 'real'; STATE.pfMode = 'real'; }
+      else if (inAgent) { STATE.page = 'shadow'; }
+      else if (sig && ['BUY', 'WAIT-TRIGGER'].includes(String(sig.action || '').toUpperCase())) { STATE.page = 'actionable'; }
+      else { STATE.page = 'watchlist'; }
+      render();
+      setTimeout(() => {
+        const els = Array.from(document.querySelectorAll('.sym, strong'));
+        const target = els.find(el => el.textContent.trim().toUpperCase() === s);
+        if (target) {
+          target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          const card = target.closest('.card, .row-item');
+          if (card) { card.style.outline = '2px solid var(--primary)'; setTimeout(() => { card.style.outline = ''; }, 1800); }
+        }
+      }, 80);
+    }
+
+    async function openCreateAlertModal(sym, ltp) {
+      const s = (sym || window.prompt('Stock Symbol (NSE):', '') || '').toUpperCase().trim();
+      if (!s) return;
+      const cond = (window.prompt(`Condition for ${s} (ABOVE / BELOW / PCT_UP / PCT_DOWN):`, 'ABOVE') || 'ABOVE').toUpperCase().trim();
+      const defVal = cond.startsWith('PCT_') ? '3.0' : (ltp > 0 ? (cond === 'BELOW' ? (ltp * 0.97).toFixed(2) : (ltp * 1.02).toFixed(2)) : '');
+      const valStr = window.prompt(`Target ${cond.startsWith('PCT_') ? '%' : 'Price (₹)'} for ${s}:`, defVal);
+      const targetVal = parseFloat(valStr || '0');
+      if (!targetVal || targetVal <= 0) return;
+      const name = window.prompt('Alert Name / Note:', `${s} ${cond} ${targetVal}`) || `${s} ${cond} ${targetVal}`;
+      const repeat = window.confirm('Repeat on every fresh cross until turned off? (OK = Repeat, Cancel = One-time)') ? 'REPEAT_UNTIL_OFF' : 'ONE_TIME';
+      const r = await apiPost('/api/alerts/save', { symbol: s, name, condition: cond, target_value: targetVal, baseline_price: ltp || 0, repeat_mode: repeat, enabled: true });
+      if (r.ok) { await loadStatus(false); render(); } else { alert(r.error || 'Failed to save alert'); }
+    }
+
+    async function toggleWebAlert(id, enabled) {
+      await apiPost('/api/alerts/toggle', { id, enabled });
+      await loadStatus(false);
+      render();
+    }
+
+    async function deleteWebAlert(id) {
+      if (!window.confirm('Delete this alert?')) return;
+      await apiPost('/api/alerts/delete', { id });
+      await loadStatus(false);
+      render();
+    }
+
+    async function reviewWebLesson(id, approve) {
+      const r = await apiPost('/api/agent/review-lesson', { id, approve });
+      if (r && r.ok) { await loadStatus(false); render(); }
     }
 
     function dismissRealAlertWithMath(key) {
@@ -2592,17 +2714,6 @@
       if (!items.length) {
         ov.innerHTML = `<div class="focus-topbar"><b>Focus Charts</b><button onclick="closeFocusMode()">✕ Esc</button></div><div class="empty">No stocks in ${esc(STATE.chartsSource)}.</div>`;
         ov.classList.add('open');
-
-      if (STATE.focusUseTv === true) {
-        const host = document.getElementById('focus-chart-host');
-        if (host) {
-          host.innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;gap:12px;color:var(--muted);">
-            <div style="font-size:14px;">TradingView's embed widget does not support NSE symbols (<code>NSE:${esc(sym)}</code>).</div>
-            <button class="primary" onclick="openTvExternal('${esc(sym)}')">Open ${esc(sym)} in TradingView ↗</button>
-          </div>`;
-        }
-        return;
-      }
         return;
       }
       if (STATE.focusIndex >= items.length) STATE.focusIndex = 0;
@@ -2722,6 +2833,11 @@
       const watch = ab.watchlist || [];
       const refs = ab.reflections || [];
       const decs = ab.recent_decisions || [];
+      const critNews = ab.critical_news_alerts || [];
+      const actionItems = ab.action_items || [];
+      const pendingLessons = ab.pending_lessons || [];
+      const lastAgentDate = String(sum.last_cycle_date || '').slice(0, 10);
+      const isAgentStale = !lastAgentDate || ((Date.now() - Date.parse(lastAgentDate)) / 86400000 > 1.5);
       const sub = STATE.agentSubTab || 'active';
       const eq = Number(sum.equity || 1000000);
       const cash = Number(sum.cash || 1000000);
@@ -2748,8 +2864,8 @@
               const tsgn = tpnl >= 0 ? '+' : '';
               return `<div class="card">
                 <div style="display:flex;justify-content:space-between;align-items:center;">
-                  <div><strong style="font-size:15px;">${esc(t.symbol)}</strong> <span class="pill pill-green">${t.scaled_in ? 'SCALED' : `STARTER ${Math.round(t.starter_tranche_pct || 5)}%`}</span> <span class="muted" style="font-size:11px;">${t.holding_days || 0}d · v${t.config_version || 1}</span></div>
-                  <strong style="color:${tcol};">${tsgn}₹${fmtNum(tpnl)} (${tsgn}${Number(t.pnl_pct || 0).toFixed(2)}% · ${tsgn}${t.current_r || 0}R)</strong>
+                  <div><strong style="font-size:15px;">${esc(t.symbol)}</strong> <span class="pill pill-green">${t.scaled_in ? 'SCALED' : `STARTER ${Math.round(t.starter_tranche_pct || 5)}%`}</span> <span class="muted" style="font-size:11px;">${t.holding_days || 0}d · v${t.config_version || 1} · ${t.decision_source === 'CLAUDE_OVERRIDE' ? '📋 Claude' : '🤖 Gemini'}</span></div>
+                  <strong style="color:${tcol};">${tsgn}₹${fmtNum(tpnl)} (${tsgn}${Number(t.pnl_pct || 0).toFixed(2)}% · ${tsgn}${t.current_r || 0}R) <button onclick="openCreateAlertModal('${esc(t.symbol)}', ${Number(t.ltp || 0)})" style="margin-left:6px;padding:2px 6px;" title="Set Price Alert">🔔</button></strong>
                 </div>
                 <div style="font-size:12px;margin-top:4px;"><b>Invested ₹${fmtNum(t.invested || (t.qty_open * t.entry_price))}</b> <span class="muted">(Val ₹${fmtNum(t.current_value || (t.qty_open * t.ltp))}) · Qty ${t.qty_open}</span></div>
                 <div class="muted" style="font-size:12px;margin-top:2px;">Entry ₹${fmtNum(t.entry_price)} · LTP ₹${fmtNum(t.ltp)} · SL ₹${fmtNum(t.current_stop)} · Target ₹${fmtNum(t.target_price)}</div>
@@ -2763,7 +2879,7 @@
           : `<div class="grid">${watch.map(w => `<div class="card">
               <div style="display:flex;justify-content:space-between;align-items:center;">
                 <div><strong style="font-size:15px;">${esc(w.symbol)}</strong> <span class="pill ${w.status === 'READY' ? 'pill-amber' : ''}">${esc(w.status)}</span></div>
-                <span class="muted" style="font-size:12px;">Conf ${w.confidence || 50}% · LTP ₹${fmtNum(w.ltp)}</span>
+                <span class="muted" style="font-size:12px;">Conf ${w.confidence || 50}% · LTP ₹${fmtNum(w.ltp)} <button onclick="openCreateAlertModal('${esc(w.symbol)}', ${Number(w.ltp || 0)})" style="margin-left:6px;padding:2px 6px;" title="Set Price Alert">🔔</button></span>
               </div>
               <div class="muted" style="font-size:12px;margin-top:4px;">Trigger ₹${fmtNum(w.trigger_price)} · Planned SL ₹${fmtNum(w.planned_stop)} · Target ₹${fmtNum(w.planned_target)}</div>
               ${w.reasoning ? `<div style="font-size:12px;margin-top:6px;">💡 <b>Thought:</b> ${esc(w.reasoning)}</div>` : ''}
@@ -2802,6 +2918,7 @@
               <div style="font-size:12.5px;margin-top:4px;">Booked: <b style="color:${bCol};">${bSign}₹${fmtNum(bookedPnl)}</b> · Unrealized: <b style="color:${uCol};">${uSign}₹${fmtNum(unrealPnl)}</b> · Active: <b>${openPos.length}</b> · Closed: <b>${(ab.closed_trades || []).length}</b></div>
               <div class="muted" style="font-size:12px;">Invested: ₹${fmtNum(sum.deployed || 0)} · Cash: ₹${fmtNum(cash)} (${(100 - depPct).toFixed(0)}% free) · Win: ${sum.win_rate || 0}% · Avg: ${sum.avg_r || 0}R · Rew: ${Number(sum.avg_reward || 0) >= 0 ? '+' : ''}${Number(sum.avg_reward || 0).toFixed(1)}/10 · Max DD: ${sum.max_drawdown_pct || 0}%</div>
               ${sum.last_cycle_summary ? `<div style="font-size:12px;margin-top:4px;">${sum.last_cycle_date ? `[${esc(sum.last_cycle_date)}] ` : ''}${esc(sum.last_cycle_summary)}</div>` : ''}
+              <div style="font-size:11.5px;margin-top:3px;font-weight:${isAgentStale ? '700' : '500'};color:${isAgentStale ? 'var(--red)' : 'var(--muted)'};">Last Run: ${lastAgentDate ? esc(lastAgentDate) : 'Never'}</div>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
               <button class="primary" onclick="runAgentWeb()">▶ Run Agent</button>
@@ -2821,6 +2938,24 @@
             </div>
           </details>
         </div>
+        ${pendingLessons.length ? `<div class="card" style="margin-bottom:12px;border-color:var(--amber);">
+          <div style="font-weight:700;color:var(--amber);font-size:13px;margin-bottom:6px;">🧠 Pending Lessons (${pendingLessons.length})</div>
+          ${pendingLessons.slice(0, 5).map(pl => `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:4px;font-size:12px;">
+            <span>• <b>[${esc(pl.symbol)}]</b> ${esc(pl.lesson)}</span>
+            <span style="display:flex;gap:6px;flex-shrink:0;">
+              <button onclick="reviewWebLesson(${pl.id}, true)" style="color:var(--green);">✓ Approve</button>
+              <button onclick="reviewWebLesson(${pl.id}, false)" style="color:var(--red);">✕ Reject</button>
+            </span>
+          </div>`).join('')}
+        </div>` : ''}
+        ${critNews.length ? `<div class="card" style="margin-bottom:12px;border-color:var(--red);">
+          <div style="font-weight:700;color:var(--red);font-size:13px;margin-bottom:4px;">🚨 Agent News Alerts (${critNews.length})</div>
+          ${critNews.slice(0, 5).map(n => `<div style="font-size:12px;">• <b>${esc(n.symbol)}</b> [${esc(n.scope)}]: ${esc(n.title)}</div>`).join('')}
+        </div>` : ''}
+        ${actionItems.length ? `<div class="card" style="margin-bottom:12px;border-color:var(--accent);">
+          <div style="font-weight:700;color:var(--accent);font-size:13px;margin-bottom:4px;">📋 Agent Action Items (${actionItems.length})</div>
+          ${actionItems.slice(0, 6).map(a => `<div style="font-size:12px;">• <b>${esc(a.symbol)}</b> → ${esc(a.action)}: ${esc(a.next_step || a.reasoning || '')}</div>`).join('')}
+        </div>` : ''}
         <div class="sub-tabs" style="margin-bottom:12px;">
           <button class="sub-tab-btn ${sub === 'active' ? 'active' : ''}" onclick="STATE.agentSubTab='active';render()">Active (${openPos.length})</button>
           <button class="sub-tab-btn ${sub === 'watch' ? 'active' : ''}" onclick="STATE.agentSubTab='watch';render()">Agent Watch (${watch.length})</button>
@@ -2831,7 +2966,11 @@
     }
     function runAgentWeb() {
       fetch('/api/agent/run', { method: 'POST', headers: { 'X-VCP': '1' } })
-        .then(r => r.json()).then(() => loadStatus(false));
+        .then(r => r.json()).then(d => {
+          loadStatus(false);
+          if (d && !d.ok) alert('Agent Error: ' + (d.error || 'Gemini API failed'));
+          else if (d && d.summary) alert(d.summary);
+        });
     }
     function copyAgentPromptWeb() {
       fetch('/api/agent/prompt').then(r => r.json()).then(d => {

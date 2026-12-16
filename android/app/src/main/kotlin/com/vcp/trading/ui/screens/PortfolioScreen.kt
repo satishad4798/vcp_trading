@@ -61,7 +61,9 @@ fun PortfolioScreen(
     statusJson: JSONObject?,
     onRefresh: () -> Unit,
     mode: String = "shadow",
-    onOpenChartsHub: (String, Boolean) -> Unit = { _, _ -> }
+    onOpenChartsHub: (String, Boolean) -> Unit = { _, _ -> },
+    targetScrollSymbol: String? = null,
+    onTargetScrollHandled: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val dataDir = remember { VcpApp.getDataDir(context) }
@@ -94,10 +96,23 @@ fun PortfolioScreen(
     var editingNoteFor by remember { mutableStateOf<Pair<String, String>?>(null) }
     var actionFilter by remember { mutableStateOf("ALL") }
     var readingArticle by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var alertingStock by remember { mutableStateOf<Pair<String, Double>?>(null) }
 
     // Real Trades Data
     val realPortfolio = statusJson?.optJSONObject("real_portfolio")
     val realHoldings = statusJson?.optJSONArray("real_holdings") ?: JSONArray()
+    LaunchedEffect(targetScrollSymbol, realHoldings.length()) {
+        val tSym = targetScrollSymbol?.trim()
+        if (!tSym.isNullOrBlank()) {
+            val match = (0 until realHoldings.length())
+                .map { realHoldings.getJSONObject(it) }
+                .firstOrNull { it.optString("symbol", "").equals(tSym, ignoreCase = true) }
+            if (match != null) {
+                selectedHolding = match
+            }
+            onTargetScrollHandled()
+        }
+    }
     val realAlerts = statusJson?.optJSONArray("real_alerts") ?: JSONArray()
     val realNews = statusJson?.optJSONArray("real_news") ?: JSONArray()
     val criticalNewsAlerts = statusJson?.optJSONArray("critical_news_alerts") ?: JSONArray()
@@ -827,18 +842,19 @@ fun PortfolioScreen(
                                                     fontSize = 11.5.sp,
                                                     modifier = Modifier.weight(1f).padding(end = 6.dp)
                                                 )
-                                                TextButton(
-                                                    onClick = {
-                                                        val a = (2..9).random()
-                                                        val b = (2..9).random()
-                                                        dismissMathInput = ""
-                                                        dismissMathError = null
-                                                        confirmingDismissAlert = Triple(k, a, b)
-                                                    },
-                                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
-                                                    modifier = Modifier.height(22.dp)
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(36.dp)
+                                                        .clickable {
+                                                            val a = (2..9).random()
+                                                            val b = (2..9).random()
+                                                            dismissMathInput = ""
+                                                            dismissMathError = null
+                                                            confirmingDismissAlert = Triple(k, a, b)
+                                                        },
+                                                    contentAlignment = Alignment.Center
                                                 ) {
-                                                    Text("✕", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                    Text("✕", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                                 }
                                             }
                                         }
@@ -1017,6 +1033,7 @@ fun PortfolioScreen(
                                     }
                                 },
                                 onEditNote = { editingNoteFor = item.optString("symbol", "") to item.optString("user_note", "") },
+                                onCreateAlert = { alertingStock = item.optString("symbol", "") to item.optDouble("ltp", 0.0) },
                                 onClick = { selectedHolding = item }
                             )
                             HorizontalDivider(
@@ -1680,6 +1697,7 @@ fun PortfolioScreen(
                             }
                         }
                     }
+                    }
 
                     Spacer(modifier = Modifier.height(6.dp))
 
@@ -2151,8 +2169,17 @@ fun PortfolioScreen(
             }
         )
     }
-}
-
+    alertingStock?.let { (aSym, aLtp) ->
+        com.vcp.trading.ui.components.CreatePriceAlertDialog(
+            initialSymbol = aSym,
+            initialLtp = aLtp,
+            onDismiss = { alertingStock = null },
+            onSaved = {
+                alertingStock = null
+                onRefresh()
+            }
+        )
+    }
 }
 
 @Composable
@@ -2401,6 +2428,7 @@ fun HoldingItemRow(
     privacyMode: Boolean = false,
     onToggleFavorite: () -> Unit = {},
     onEditNote: () -> Unit = {},
+    onCreateAlert: () -> Unit = {},
     onClick: () -> Unit
 ) {
     val greenColor = if (isDark) Color(0xFF00C087) else Color(0xFF2E7D32)
@@ -2433,9 +2461,9 @@ fun HoldingItemRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 12.dp)
     ) {
+        Column(modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
@@ -2484,9 +2512,11 @@ fun HoldingItemRow(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    "  📝",
+                    "🔔",
                     fontSize = 13.sp,
-                    modifier = Modifier.clickable(onClick = onEditNote)
+                    modifier = Modifier
+                        .clickable(onClick = onCreateAlert)
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
                 )
             }
             Text(
@@ -2525,13 +2555,19 @@ fun HoldingItemRow(
                 )
             }
         }
-        if (userNote.isNotBlank()) {
-            Spacer(modifier = Modifier.height(4.dp))
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Surface(
+            onClick = onEditNote,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(8.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+        ) {
             Text(
-                "📝 Note: $userNote",
-                fontSize = 11.sp,
-                color = Color(0xFFFAB219),
-                modifier = Modifier.clickable(onClick = onEditNote)
+                text = if (userNote.isNotBlank()) "📝 $userNote" else "📝 Add personal note...",
+                fontSize = 11.5.sp,
+                color = if (userNote.isNotBlank()) Color(0xFFFAB219) else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
             )
         }
         if (advice.isNotBlank()) {

@@ -2,8 +2,8 @@
 
 ## 1. Automated Schedules
 
-- **Daily VCP Scan (12:00 IST):** Android `AlarmManager` + `TradingService` executes the daily scan, with `CatchupWorker` (WorkManager) recovering missed runs after Doze or offline periods.
-- **Hourly Real Monitor:** Evaluates open `REAL` trades for stop-loss, `+10%` breakeven, `+20%` trim, custom target `%`, configurable intraday price moves, and breaking news.
+- **Daily VCP Scan (11:00 IST & 15:05 IST defaults):** Android `AlarmManager` + `TradingService` executes the morning & pre-close scans (`DEFAULT_SCAN_1 = 11:00`), with `CatchupWorker` (WorkManager) recovering missed runs and executing the **Autonomous Agent** daily after `11:00 IST` with Pass (`🤖 Agent Run Passed`), Fail (`❌ Agent Run Failed`), and Missed (`⚠️ Agent Run Missed`) notifications.
+- **Hourly Real & Price Alert Monitor (`09:20–15:40 IST`):** Evaluates open `REAL` trades (stop-loss, `+10%` breakeven, `+20%` trim, custom target `%`, intraday moves, breaking news) **and** user-configured Kite-style `price_alerts` (`06-price-alerts.md`) in the same hourly quote batch.
 
 ## 2. Configurable Notification Preferences
 

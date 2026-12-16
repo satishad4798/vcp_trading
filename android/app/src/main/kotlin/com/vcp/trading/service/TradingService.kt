@@ -134,9 +134,40 @@ class TradingService : Service() {
                 val geminiKey = SecurePrefs.get(this).getString("gemini_api_key", "") ?: ""
                 val agentResStr = appEntry.callAttr("run_agent_daily", dataDir.absolutePath, geminiKey).toString()
                 val agentJson = JSONObject(agentResStr)
-                NotificationHelper.postFromArray(this, agentJson.optJSONArray("notifications_to_post"))
+                if (agentJson.optBoolean("ok", false)) {
+                    NotificationHelper.postFromArray(this, agentJson.optJSONArray("notifications_to_post"))
+                    val buysCount = agentJson.optJSONArray("buys")?.length() ?: 0
+                    NotificationHelper.postFromArray(
+                        this,
+                        org.json.JSONArray().put(
+                            JSONObject()
+                                .put("title", "🤖 Agent Run Passed")
+                                .put("body", "Daily agent cycle completed ($buysCount new buy(s)).")
+                                .put("tab", 2)
+                        )
+                    )
+                } else {
+                    NotificationHelper.postFromArray(
+                        this,
+                        org.json.JSONArray().put(
+                            JSONObject()
+                                .put("title", "❌ Agent Run Failed")
+                                .put("body", agentJson.optString("error", "Unknown error").take(160))
+                                .put("tab", 2)
+                        )
+                    )
+                }
             }.onFailure { err ->
                 Log.w(TAG, "Autonomous agent daily step failed: ${err.message}")
+                NotificationHelper.postFromArray(
+                    this,
+                    org.json.JSONArray().put(
+                        JSONObject()
+                            .put("title", "❌ Agent Run Failed")
+                            .put("body", (err.message ?: "Execution error").take(160))
+                            .put("tab", 2)
+                    )
+                )
             }
         }
 
