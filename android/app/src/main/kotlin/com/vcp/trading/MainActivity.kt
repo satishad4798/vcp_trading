@@ -119,7 +119,7 @@ class MainActivity : FragmentActivity() {
         setContent {
             val context = LocalContext.current
             val prefs = remember { context.getSharedPreferences("vcp_prefs", Context.MODE_PRIVATE) }
-            var themeMode by remember { mutableStateOf(prefs.getString("theme_mode", "system") ?: "system") }
+            var themeMode by remember { mutableStateOf(prefs.getString("theme_mode", "dark") ?: "dark") }
 
             val systemInDark = isSystemInDarkTheme()
             val isDark = when (themeMode) {

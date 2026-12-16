@@ -1294,11 +1294,14 @@ fun RankedSignalCard(
         else -> MaterialTheme.colorScheme.primary
     }
 
+    val cardBorderColor = if (isDark) Color(0xFF3E4C63) else Color(0xFFCBD5E1)
+
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .clickable { curOnOpenHub() },
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.25.dp, cardBorderColor),
         colors = CardDefaults.cardColors(
             containerColor = if (isDark) Color(0xFF1B1E21) else Color(0xFFF8F9FA)
         )

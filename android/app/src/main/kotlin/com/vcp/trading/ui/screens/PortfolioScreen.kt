@@ -1036,10 +1036,6 @@ fun PortfolioScreen(
                                 onCreateAlert = { alertingStock = item.optString("symbol", "") to item.optDouble("ltp", 0.0) },
                                 onClick = { selectedHolding = item }
                             )
-                            HorizontalDivider(
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-                                thickness = 0.5.dp
-                            )
                         }
                     }
                 }
@@ -2233,7 +2229,11 @@ fun ShadowHoldingItemRow(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 5.dp),
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(12.dp),
+        border = androidx.compose.foundation.BorderStroke(
+            1.25.dp,
+            if (isDark) Color(0xFF3E4C63) else Color(0xFFCBD5E1)
+        ),
         colors = CardDefaults.cardColors(
             containerColor = if (isDark) Color(0xFF1B1E21) else Color(0xFFF8F9FA)
         )
@@ -2458,11 +2458,23 @@ fun HoldingItemRow(
     val pnlColor = if (isProfit) greenColor else redColor
     val prefix = if (isProfit) "+" else ""
 
-    Column(
+    val holdingBorderColor = if (isDark) Color(0xFF3E4C63) else Color(0xFFCBD5E1)
+
+    Card(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .padding(horizontal = 12.dp, vertical = 5.dp),
+        shape = RoundedCornerShape(12.dp),
+        border = androidx.compose.foundation.BorderStroke(1.25.dp, holdingBorderColor),
+        colors = CardDefaults.cardColors(
+            containerColor = if (isDark) Color(0xFF1B1E21) else Color(0xFFF8F9FA)
+        )
     ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp)
+        ) {
         Column(modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -2743,6 +2755,7 @@ fun HoldingItemRow(
                 }
             }
         }
+    }
     }
 }
 

@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.sp
 import android.widget.Toast
 import com.vcp.trading.bridge.VcpBridge
 import com.vcp.trading.ui.fmtIn
+import com.vcp.trading.ui.theme.LocalIsDarkTheme
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -29,6 +30,8 @@ fun AgentScreen(
     onTargetScrollHandled: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val isDark = LocalIsDarkTheme.current
+    val cardBorderColor = if (isDark) Color(0xFF3E4C63) else Color(0xFFCBD5E1)
     val agentBook = statusJson?.optJSONObject("agent_book")
     val summary = agentBook?.optJSONObject("summary")
     val cfg = agentBook?.optJSONObject("config")
@@ -447,6 +450,7 @@ fun AgentScreen(
                         Card(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
                             shape = RoundedCornerShape(12.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.25.dp, cardBorderColor),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
                         ) {
                             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -521,6 +525,7 @@ fun AgentScreen(
                         Card(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
                             shape = RoundedCornerShape(12.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.25.dp, cardBorderColor),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
                         ) {
                             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {

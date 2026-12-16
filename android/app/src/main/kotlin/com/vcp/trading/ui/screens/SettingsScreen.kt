@@ -42,7 +42,7 @@ import kotlinx.coroutines.withContext
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
-    currentThemeMode: String = "system",
+    currentThemeMode: String = "dark",
     onThemeModeChanged: (String) -> Unit = {},
     onShowDemo: () -> Unit = {},
     activeTourTarget: String? = null,
