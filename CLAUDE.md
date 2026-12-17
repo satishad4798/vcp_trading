@@ -7,6 +7,7 @@ to measure and tune the setup. Not investment advice. Real money is never traded
 ## Spec-Driven Development (Mandatory)
 - **Source of truth:** `specs/` (`specs/01-*.md` to `specs/06-*.md` and `specs/decisions/`).
 - **Engineering guardrails:** Always follow `.agents/rules/vcp-engineering-guardrails.md` (Compose modal scoping, SQL/bridge verification, no blind quick-patches, mandatory parity + live verification).
+- **Pre-edit explanation (Plain English):** Before editing any file, when listing the files to touch, always explain what behavior/function is being added or changed in plain English (without relying on raw file/code jargon alone).
 - **Workflow for every change:** **Spec first → Failing Test (Red) → Implement (Green) → Verify & Deploy → Update Living Spec**.
 - **High-level only:** Capture architecture, domain rules, data/API contracts, and `Given / When / Then` acceptance criteria — never minor UI tweaks or internal variable names.
 - **Modify in place:** When a design changes, update the existing `specs/0*.md` directly so it always reads like a clean day-1 specification. Never keep obsolete behavior or append "enhancement/patch" logs (Git tracks history); delete temporary `specs/changes/*` files once merged.

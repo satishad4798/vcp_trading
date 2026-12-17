@@ -12,6 +12,10 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
+    <queries>
+        <package android:name="com.zerodha.kite3" />
+    </queries>
+
     <application
         android:name=".VcpApp"
         android:allowBackup="false"

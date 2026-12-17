@@ -3,6 +3,8 @@ package com.vcp.trading.ui.screens
 import com.vcp.trading.ui.fmtCurrencyOrMasked
 import com.vcp.trading.ui.fmtIn
 import com.vcp.trading.ui.highlightAiText
+import com.vcp.trading.ui.isKiteChartEnabled
+import com.vcp.trading.ui.openKiteChart
 import com.vcp.trading.ui.splitAiBullets
 
 import android.content.Intent
@@ -334,6 +336,7 @@ fun PortfolioScreen(
                                 .fillMaxWidth()
                                 .padding(horizontal = 14.dp, vertical = 8.dp),
                             shape = RoundedCornerShape(12.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.25.dp, if (isDark) Color(0xFF3E4C63) else Color(0xFFCBD5E1)),
                             colors = CardDefaults.cardColors(
                                 containerColor = if (isDark) Color(0xFF1E2225) else Color(0xFFF1F3F5)
                             )
@@ -522,6 +525,7 @@ fun PortfolioScreen(
                                 .fillMaxWidth()
                                 .padding(horizontal = 14.dp, vertical = 8.dp),
                             shape = RoundedCornerShape(12.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.25.dp, if (isDark) Color(0xFF3E4C63) else Color(0xFFCBD5E1)),
                             colors = CardDefaults.cardColors(
                                 containerColor = if (isDark) Color(0xFF1E2225) else Color(0xFFF1F3F5)
                             )
@@ -732,6 +736,7 @@ fun PortfolioScreen(
                                     .fillMaxWidth()
                                     .padding(horizontal = 14.dp, vertical = 4.dp),
                                 shape = RoundedCornerShape(10.dp),
+                                border = androidx.compose.foundation.BorderStroke(1.25.dp, if (isDark) Color(0xFF3E4C63) else Color(0xFFCBD5E1)),
                                 colors = CardDefaults.cardColors(
                                     containerColor = if (isDark) Color(0xFF141E2B) else Color(0xFFEAF2FD)
                                 )
@@ -780,31 +785,41 @@ fun PortfolioScreen(
                         }
                     }
 
-                    // Sticky Critical News Alerts strictly for HOLDING scope
+                    // Merged Holdings News & Critical Alerts (CRIT items first, deduplicated by title_hash)
                     val visibleCritNews = (0 until criticalNewsAlerts.length())
                         .map { criticalNewsAlerts.getJSONObject(it) }
                         .filter {
                             it.optString("scope", "HOLDING").uppercase() == "HOLDING" &&
                                 it.optString("title_hash", "") !in dismissedCriticalHashes
                         }
-                    if (visibleCritNews.isNotEmpty()) {
+                        .map { JSONObject(it.toString()).put("_is_crit", true) }
+                    val critHashes = visibleCritNews.mapNotNull { it.optString("title_hash", "").takeIf { h -> h.isNotBlank() } }.toSet()
+                    val realNewsList = (0 until realNews.length())
+                        .map { realNews.getJSONObject(it) }
+                        .filter {
+                            val th = it.optString("title_hash", "")
+                            th !in dismissedCriticalHashes && th !in critHashes
+                        }
+                    val mergedHoldingsNews = visibleCritNews + realNewsList
+                    if (mergedHoldingsNews.isNotEmpty()) {
                         item {
                             GroupedNewsCard(
-                                titlePrefix = "🚨 Critical News Alerts (±5%)",
-                                items = visibleCritNews,
-                                containerColor = MaterialTheme.colorScheme.surface,
-                                titleColor = redColor,
+                                titlePrefix = if (visibleCritNews.isNotEmpty()) "🚨 Holdings News & Critical Alerts" else "📰 Breaking News on Holdings",
+                                items = mergedHoldingsNews,
+                                containerColor = if (isDark) Color(0xFF17202A) else Color(0xFFEAF2F8),
+                                titleColor = if (visibleCritNews.isNotEmpty()) redColor else MaterialTheme.colorScheme.primary,
                                 greenColor = greenColor,
                                 redColor = redColor,
-                                showScopeBadge = true,
-                                neutralTag = "• CRIT",
-                                neutralColor = Color(0xFFFAB219),
+                                showScopeBadge = false,
+                                neutralTag = "• NEWS",
+                                neutralColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                 onDismissItem = dismissNews,
                                 onOpenLink = { link ->
                                     if (link.startsWith("http")) {
                                         readingArticle = "Stock News" to link
                                     }
-                                }
+                                },
+                                horizontalPadding = 12.dp
                             )
                         }
                     }
@@ -823,6 +838,7 @@ fun PortfolioScreen(
                                     .fillMaxWidth()
                                     .padding(horizontal = 14.dp, vertical = 4.dp),
                                 shape = RoundedCornerShape(10.dp),
+                                border = androidx.compose.foundation.BorderStroke(1.25.dp, if (isDark) Color(0xFF3E4C63) else Color(0xFFCBD5E1)),
                                 colors = CardDefaults.cardColors(
                                     containerColor = if (isDark) Color(0xFF282012) else Color(0xFFFFF8E1)
                                 )
@@ -882,31 +898,6 @@ fun PortfolioScreen(
                                     }
                                 }
                             }
-                        }
-                    }
-
-                    // Today's Holding News Feed (grouped by stock, expandable & bounded scroll)
-                    val realNewsList = (0 until realNews.length()).map { realNews.getJSONObject(it) }
-                        .filter { it.optString("title_hash", "") !in dismissedCriticalHashes }
-                    if (realNewsList.isNotEmpty()) {
-                        item {
-                            GroupedNewsCard(
-                                titlePrefix = "📰 Breaking News on Holdings",
-                                items = realNewsList,
-                                containerColor = if (isDark) Color(0xFF17202A) else Color(0xFFEAF2F8),
-                                titleColor = MaterialTheme.colorScheme.primary,
-                                greenColor = if (isDark) Color(0xFF00C087) else Color(0xFF2E7D32),
-                                redColor = if (isDark) Color(0xFFEB5757) else Color(0xFFC62828),
-                                showScopeBadge = false,
-                                neutralTag = "• NEWS",
-                                neutralColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                onDismissItem = dismissNews,
-                                onOpenLink = { link ->
-                                    if (link.startsWith("http")) {
-                                        readingArticle = "Stock News" to link
-                                    }
-                                }
-                            )
                         }
                     }
 
@@ -1068,7 +1059,11 @@ fun PortfolioScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     item {
-                        Card(modifier = Modifier.fillMaxWidth()) {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.25.dp, if (isDark) Color(0xFF3E4C63) else Color(0xFFCBD5E1))
+                        ) {
                             Column(modifier = Modifier.padding(16.dp)) {
                                 Text("💼 Real Trades Performance (Post-Close)", fontWeight = FontWeight.Bold, fontSize = 15.5.sp)
                                 Spacer(modifier = Modifier.height(10.dp))
@@ -1093,7 +1088,11 @@ fun PortfolioScreen(
 
                     if (closedRealArr.length() > 0) {
                         item {
-                            Card(modifier = Modifier.fillMaxWidth()) {
+                            Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.25.dp, if (isDark) Color(0xFF3E4C63) else Color(0xFFCBD5E1))
+                        ) {
                                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Text("📜 Closed Real Trades (${closedRealArr.length()})", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                                     for (i in 0 until closedRealArr.length()) {
@@ -1144,7 +1143,11 @@ fun PortfolioScreen(
                     }
 
                     item {
-                        Card(modifier = Modifier.fillMaxWidth()) {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.25.dp, if (isDark) Color(0xFF3E4C63) else Color(0xFFCBD5E1))
+                        ) {
                             Column(modifier = Modifier.padding(16.dp)) {
                                 val sRealized = sStats?.optDouble("realized_pnl", 0.0) ?: 0.0
                                 val sOpenUnrealized = sStats?.optDouble("open_unrealized_pnl", shadowPnl) ?: shadowPnl
@@ -1173,7 +1176,11 @@ fun PortfolioScreen(
 
                     if (byVcpArr.length() > 0 || byRegArr.length() > 0) {
                         item {
-                            Card(modifier = Modifier.fillMaxWidth()) {
+                            Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.25.dp, if (isDark) Color(0xFF3E4C63) else Color(0xFFCBD5E1))
+                        ) {
                                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text("🎯 Edge by VCP Score & Regime", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                                     for (i in 0 until byVcpArr.length()) {
@@ -1199,7 +1206,11 @@ fun PortfolioScreen(
                     }
 
                     item {
-                        Card(modifier = Modifier.fillMaxWidth()) {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.25.dp, if (isDark) Color(0xFF3E4C63) else Color(0xFFCBD5E1))
+                        ) {
                             Column(modifier = Modifier.padding(16.dp)) {
                                 Text("Portfolio Liquidity & Benchmark", fontWeight = FontWeight.Bold, fontSize = 15.5.sp)
                                 Spacer(modifier = Modifier.height(10.dp))
@@ -2312,6 +2323,25 @@ fun ShadowHoldingItemRow(
                         modifier = Modifier.size(15.dp)
                     )
                 }
+                val shCtx = LocalContext.current
+                val shScope = rememberCoroutineScope()
+                if (isKiteChartEnabled(shCtx)) {
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Surface(
+                        onClick = { openKiteChart(shCtx, shScope, symbol) },
+                        shape = RoundedCornerShape(6.dp),
+                        color = Color.Transparent,
+                        border = androidx.compose.foundation.BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Text(
+                            "📈 Kite",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
             }
             Text(
                 "$prefix₹${fmtIn(pnlAmount, 0)} ($prefix${String.format("%.2f", pnlPct)}% · $prefix${String.format("%.2f", currentR)}R)",
@@ -2530,6 +2560,25 @@ fun HoldingItemRow(
                         .clickable(onClick = onCreateAlert)
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                 )
+                val hCtx = LocalContext.current
+                val hScope = rememberCoroutineScope()
+                if (isKiteChartEnabled(hCtx)) {
+                    Spacer(modifier = Modifier.width(2.dp))
+                    Surface(
+                        onClick = { openKiteChart(hCtx, hScope, symbol) },
+                        shape = RoundedCornerShape(6.dp),
+                        color = Color.Transparent,
+                        border = androidx.compose.foundation.BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Text(
+                            "📈 Kite",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
             }
             Text(
                 fmtCurrencyOrMasked(pnl, 2, prefix, privacyMode),
@@ -2901,6 +2950,7 @@ fun GroupedNewsCard(
     neutralColor: Color,
     onDismissItem: ((String) -> Unit)?,
     onOpenLink: (String) -> Unit,
+    horizontalPadding: androidx.compose.ui.unit.Dp = 12.dp,
 ) {
     val grouped = remember(items) {
         val map = LinkedHashMap<String, MutableList<JSONObject>>()
@@ -2911,12 +2961,16 @@ fun GroupedNewsCard(
         map.entries.map { it.key to it.value.toList() }
     }
     var showPopup by remember { mutableStateOf(false) }
+    val newsCardBorder = if (LocalIsDarkTheme.current) Color(0xFF3E4C63) else Color(0xFFCBD5E1)
     val newsList: @Composable (Modifier) -> Unit = { listModifier ->
         Column(
             modifier = listModifier.fillMaxWidth().verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            grouped.forEach { (sym, stockItems) ->
+            grouped.forEachIndexed { gIdx, (sym, stockItems) ->
+                if (gIdx > 0) {
+                    HorizontalDivider(color = newsCardBorder.copy(alpha = 0.65f), thickness = 0.75.dp)
+                }
                 val scopeTag = stockItems.firstOrNull()?.optString("scope", "HOLDING") ?: "HOLDING"
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(
@@ -2947,9 +3001,17 @@ fun GroupedNewsCard(
                         }
                     }
 
-                    stockItems.forEach { item ->
+                    stockItems.forEachIndexed { itemIdx, item ->
+                        if (itemIdx > 0) {
+                            HorizontalDivider(
+                                color = newsCardBorder.copy(alpha = 0.45f),
+                                thickness = 0.5.dp,
+                                modifier = Modifier.padding(vertical = 2.dp)
+                            )
+                        }
                         val th = item.optString("title_hash", "")
                         val sent = item.optString("sentiment", "NEUTRAL").uppercase()
+                        val isCritItem = item.optBoolean("_is_crit", false) || item.optInt("is_critical", 0) == 1
                         val link = item.optString("link", "").trim()
                         val src = item.optString("source", "").ifBlank { item.optString("pub_date", "") }
                         val headline = item.optString("title", "").substringBeforeLast(" - ").trim()
@@ -2965,19 +3027,37 @@ fun GroupedNewsCard(
                                 verticalAlignment = Alignment.Top,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Surface(
-                                    color = tagColor.copy(alpha = 0.16f),
-                                    shape = RoundedCornerShape(4.dp)
-                                ) {
-                                    Text(
-                                        tagLabel,
-                                        color = tagColor,
-                                        fontSize = 9.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                                    )
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Surface(
+                                        color = tagColor.copy(alpha = 0.16f),
+                                        shape = RoundedCornerShape(4.dp)
+                                    ) {
+                                        Text(
+                                            tagLabel,
+                                            color = tagColor,
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                    if (isCritItem) {
+                                        Surface(
+                                            color = Color(0xFFFAB219).copy(alpha = 0.18f),
+                                            shape = RoundedCornerShape(4.dp)
+                                        ) {
+                                            Text(
+                                                "CRIT",
+                                                color = Color(0xFFFAB219),
+                                                fontSize = 8.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    }
                                 }
                                 Column(
                                     modifier = Modifier
@@ -3000,10 +3080,11 @@ fun GroupedNewsCard(
                                     }
                                 }
                                 if (onDismissItem != null && th.isNotBlank()) {
-                                    TextButton(
-                                        onClick = { onDismissItem(th) },
-                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
-                                        modifier = Modifier.height(22.dp)
+                                    Box(
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .clickable { onDismissItem(th) },
+                                        contentAlignment = Alignment.Center
                                     ) {
                                         Text("✕", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
@@ -3044,8 +3125,9 @@ fun GroupedNewsCard(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 4.dp),
-        shape = RoundedCornerShape(10.dp),
+            .padding(horizontal = horizontalPadding, vertical = 4.dp),
+        shape = RoundedCornerShape(12.dp),
+        border = androidx.compose.foundation.BorderStroke(1.25.dp, newsCardBorder),
         colors = CardDefaults.cardColors(containerColor = containerColor)
     ) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

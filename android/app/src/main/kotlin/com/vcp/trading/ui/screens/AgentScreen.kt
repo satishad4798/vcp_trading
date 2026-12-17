@@ -17,6 +17,8 @@ import androidx.compose.ui.unit.sp
 import android.widget.Toast
 import com.vcp.trading.bridge.VcpBridge
 import com.vcp.trading.ui.fmtIn
+import com.vcp.trading.ui.isKiteChartEnabled
+import com.vcp.trading.ui.openKiteChart
 import com.vcp.trading.ui.theme.LocalIsDarkTheme
 import org.json.JSONArray
 import org.json.JSONObject
@@ -30,6 +32,7 @@ fun AgentScreen(
     onTargetScrollHandled: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val isDark = LocalIsDarkTheme.current
     val cardBorderColor = if (isDark) Color(0xFF3E4C63) else Color(0xFFCBD5E1)
     val agentBook = statusJson?.optJSONObject("agent_book")
@@ -52,6 +55,8 @@ fun AgentScreen(
     var isRunning by remember { mutableStateOf(false) }
     var showPasteDialog by remember { mutableStateOf(false) }
     var pasteText by remember { mutableStateOf("") }
+    var isApplyingPaste by remember { mutableStateOf(false) }
+    var pasteStatus by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     var showResetConfirm by remember { mutableStateOf(false) }
     var alertingStock by remember { mutableStateOf<Pair<String, Double>?>(null) }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
@@ -121,6 +126,7 @@ fun AgentScreen(
             Card(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
                 shape = RoundedCornerShape(14.dp),
+                border = androidx.compose.foundation.BorderStroke(1.25.dp, cardBorderColor),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -215,12 +221,28 @@ fun AgentScreen(
                             Text("📋 Prompt", fontSize = 11.5.sp, maxLines = 1)
                         }
                         OutlinedButton(
+                            enabled = !isApplyingPaste,
                             onClick = { showPasteDialog = true },
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                             modifier = Modifier.weight(1f).height(34.dp)
                         ) {
-                            Text("📥 Paste", fontSize = 11.5.sp, maxLines = 1)
+                            Text(if (isApplyingPaste) "Applying..." else "📥 Paste", fontSize = 11.5.sp, maxLines = 1)
                         }
+                    }
+                    if (isApplyingPaste) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(3.dp))
+                        Text(
+                            "⏳ Applying pasted prompt response…",
+                            fontSize = 11.sp,
+                            color = cyan
+                        )
+                    } else if (pasteStatus != null) {
+                        val (isErr, statusTxt) = pasteStatus!!
+                        Text(
+                            statusTxt,
+                            fontSize = 11.sp,
+                            color = if (isErr) red else green
+                        )
                     }
                 }
             }
@@ -245,6 +267,7 @@ fun AgentScreen(
                     .padding(horizontal = 14.dp)
                     .clickable { brainExpanded = !brainExpanded },
                 shape = RoundedCornerShape(12.dp),
+                border = androidx.compose.foundation.BorderStroke(1.25.dp, cardBorderColor),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
             ) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -330,6 +353,7 @@ fun AgentScreen(
                 Card(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
                     shape = RoundedCornerShape(12.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.25.dp, cardBorderColor),
                     colors = CardDefaults.cardColors(containerColor = amber.copy(alpha = 0.09f))
                 ) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -372,11 +396,15 @@ fun AgentScreen(
                 Card(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
                     shape = RoundedCornerShape(12.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.25.dp, cardBorderColor),
                     colors = CardDefaults.cardColors(containerColor = red.copy(alpha = 0.08f))
                 ) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("🚨 Agent News Alerts (${critNews.length()})", fontWeight = FontWeight.Bold, fontSize = 12.5.sp, color = red)
                         for (i in 0 until minOf(5, critNews.length())) {
+                            if (i > 0) {
+                                HorizontalDivider(color = cardBorderColor.copy(alpha = 0.45f), thickness = 0.5.dp, modifier = Modifier.padding(vertical = 2.dp))
+                            }
                             val n = critNews.getJSONObject(i)
                             Text(
                                 "• ${n.optString("symbol")} [${n.optString("scope")}]: ${n.optString("title")}",
@@ -393,6 +421,7 @@ fun AgentScreen(
                 Card(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
                     shape = RoundedCornerShape(12.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.25.dp, cardBorderColor),
                     colors = CardDefaults.cardColors(containerColor = cyan.copy(alpha = 0.08f))
                 ) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -416,9 +445,10 @@ fun AgentScreen(
                 selectedTabIndex = subTab,
                 modifier = Modifier.padding(horizontal = 14.dp)
             ) {
-                Tab(selected = subTab == 0, onClick = { subTab = 0 }, text = { Text("Active (${openPos.length()})", fontSize = 12.sp) })
-                Tab(selected = subTab == 1, onClick = { subTab = 1 }, text = { Text("Agent Watch (${watchlist.length()})", fontSize = 12.sp) })
-                Tab(selected = subTab == 2, onClick = { subTab = 2 }, text = { Text("Loop Log (${reflections.length()})", fontSize = 12.sp) })
+                Tab(selected = subTab == 0, onClick = { subTab = 0 }, text = { Text("Active (${openPos.length()})", fontSize = 11.sp, maxLines = 1) })
+                Tab(selected = subTab == 1, onClick = { subTab = 1 }, text = { Text("Watch (${watchlist.length()})", fontSize = 11.sp, maxLines = 1) })
+                Tab(selected = subTab == 2, onClick = { subTab = 2 }, text = { Text("Run Report", fontSize = 11.sp, maxLines = 1) })
+                Tab(selected = subTab == 3, onClick = { subTab = 3 }, text = { Text("Loop Log (${reflections.length()})", fontSize = 11.sp, maxLines = 1) })
             }
         }
 
@@ -429,6 +459,8 @@ fun AgentScreen(
                     item {
                         Card(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.25.dp, cardBorderColor),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f))
                         ) {
                             Text(
@@ -478,6 +510,22 @@ fun AgentScreen(
                                                 .clickable { alertingStock = t.optString("symbol", "") to t.optDouble("ltp", 0.0) }
                                                 .padding(horizontal = 4.dp, vertical = 2.dp)
                                         )
+                                        if (isKiteChartEnabled(context)) {
+                                            Surface(
+                                                onClick = { openKiteChart(context, scope, t.optString("symbol", "")) },
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = Color.Transparent,
+                                                border = androidx.compose.foundation.BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant)
+                                            ) {
+                                                Text(
+                                                    "📈 Kite",
+                                                    fontSize = 9.5.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                                 val qtyOpen = t.optInt("qty_open")
@@ -545,6 +593,22 @@ fun AgentScreen(
                                                 .clickable { alertingStock = w.optString("symbol", "") to w.optDouble("ltp", 0.0) }
                                                 .padding(horizontal = 4.dp, vertical = 2.dp)
                                         )
+                                        if (isKiteChartEnabled(context)) {
+                                            Surface(
+                                                onClick = { openKiteChart(context, scope, w.optString("symbol", "")) },
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = Color.Transparent,
+                                                border = androidx.compose.foundation.BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant)
+                                            ) {
+                                                Text(
+                                                    "📈 Kite",
+                                                    fontSize = 9.5.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                                 Text(
@@ -562,10 +626,67 @@ fun AgentScreen(
                 }
             }
             2 -> {
-                if (reflections.length() == 0 && decisions.length() == 0 && closedTrades.length() == 0) {
+                val readyCnt = (0 until watchlist.length()).count { watchlist.getJSONObject(it).optString("status") == "READY" }
+                val watchingCnt = watchlist.length() - readyCnt
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.25.dp, cardBorderColor),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text("📊 Latest Run Report", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                                Text(if (lastDate.isNotBlank()) lastDate else "Not run yet", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Text(
+                                if (lastSummary.isNotBlank()) lastSummary else "No run summary recorded yet. Tap ▶ Run Agent or 📥 Paste.",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                "Active: ${openPos.length()} • Ready: $readyCnt • Watching: $watchingCnt • Cash: ₹${fmtIn(cash)}",
+                                fontSize = 11.sp,
+                                color = cyan
+                            )
+                        }
+                    }
+                }
+                if (decisions.length() == 0) {
                     item {
                         Text(
-                            "No closed-trade reflections or agent decision logs yet.",
+                            "No per-symbol trade actions in recent run (0 buys / 0 exits).",
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else {
+                    items(minOf(20, decisions.length())) { idx ->
+                        val d = decisions.getJSONObject(idx)
+                        Card(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, cardBorderColor),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.22f))
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("[${d.optString("cycle_date")}] ${d.optString("symbol")} — ${d.optString("action")}", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                    Text("v${d.optInt("config_version", 1)}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Text(d.optString("reasoning", ""), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            }
+            3 -> {
+                if (reflections.length() == 0) {
+                    item {
+                        Text(
+                            "No closed-trade forensic reflections yet. Lessons appear here after an Agent trade closes.",
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                             fontSize = 12.5.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -583,6 +704,7 @@ fun AgentScreen(
                         Card(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
                             shape = RoundedCornerShape(12.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, cardBorderColor),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
                         ) {
                             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -602,22 +724,6 @@ fun AgentScreen(
                                     Text("🔎 $foren", fontSize = 11.sp, color = cyan)
                                 }
                                 Text("🔄 Lesson: ${r.optString("lesson")}", fontSize = 11.5.sp)
-                            }
-                        }
-                    }
-                    items(minOf(10, decisions.length())) { idx ->
-                        val d = decisions.getJSONObject(idx)
-                        Card(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
-                            shape = RoundedCornerShape(10.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.22f))
-                        ) {
-                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("[${d.optString("cycle_date")}] ${d.optString("symbol")} — ${d.optString("action")}", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-                                    Text("v${d.optInt("config_version", 1)}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                Text(d.optString("reasoning", ""), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }
@@ -646,7 +752,12 @@ fun AgentScreen(
                     val raw = pasteText
                     showPasteDialog = false
                     pasteText = ""
-                    bridge.applyAgentResponse(raw) { _, msg ->
+                    isApplyingPaste = true
+                    pasteStatus = null
+                    bridge.applyAgentResponse(raw) { ok, msg ->
+                        isApplyingPaste = false
+                        val stamp = java.time.LocalTime.now().toString().take(5)
+                        pasteStatus = (!ok) to "${if (ok) "✓" else "❌"} [$stamp] $msg"
                         Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                     }
                 }) { Text("Apply Decisions") }

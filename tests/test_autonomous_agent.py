@@ -420,6 +420,68 @@ class AutonomousAgentTest(unittest.TestCase):
         self.assertLessEqual(len(cfg_after["learned_rules"]), 8)
         self.assertTrue(any(r in cfg_after["learned_rules"] for r in ("Scale leaders above 1.5x breakout volume.", "Reject extended entries.")))
 
+    def test_apply_agent_response_with_watchlist_populates_agent_book(self):
+        import app_entry
+        conn = _seed_signals(
+            self.db_path,
+            "2026-12-17",
+            "STRONG",
+            [
+                {"symbol": "MARINE", "action": "WATCH", "close": 470.5, "pivot": 477.25, "stop": 454.0, "stop_pct": 4.87, "vcp_score": 5, "rs": 85.0, "vol_ratio": 0.54, "contractions": "[15, 8, 4]"},
+                {"symbol": "AEGISLOG", "action": "WATCH", "close": 1393.0, "pivot": 1409.9, "stop": 1340.6, "stop_pct": 4.92, "vcp_score": 4, "rs": 80.0, "vol_ratio": 0.52, "contractions": "[15, 8, 4]"},
+            ],
+        )
+        conn.close()
+
+        payload = {
+            "cycle_summary": "Stalking 2 READY setups.",
+            "manage_open": [],
+            "buy_orders": [],
+            "watchlist_updates": [
+                {"symbol": "MARINE", "action": "READY", "trigger_price": 477.25, "planned_stop": 454.0, "planned_target": 535.4, "next_step": "Buy 5%", "reasoning": "Grade-A"},
+                {"symbol": "AEGISLOG", "action": "READY", "trigger_price": 1409.9, "planned_stop": 1340.6, "planned_target": 1583.15, "next_step": "Buy 5%", "reasoning": "Grade-A"},
+            ],
+        }
+        res = json.loads(app_entry.apply_agent_prompt_response(str(self.data_dir), json.dumps(payload)))
+        self.assertTrue(res.get("ok"))
+
+        st = json.loads(app_entry.get_status(str(self.data_dir)))
+        ab = st.get("agent_book")
+        self.assertIsNotNone(ab)
+        watch_syms = {w["symbol"] for w in ab["watchlist"]}
+        self.assertEqual(watch_syms, {"MARINE", "AEGISLOG"})
+
+    def test_call_gemini_json_failover_on_timeout_and_503(self):
+        import io
+        import urllib.error
+        from autonomous_agent.reflection_engine import call_gemini_json
+
+        calls = []
+
+        class _FakeResp:
+            def __init__(self, txt: str):
+                self._txt = txt
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def read(self):
+                return json.dumps({"candidates": [{"content": {"parts": [{"text": self._txt}]}}]}).encode("utf-8")
+
+        def _fake_urlopen(req, timeout=45):
+            calls.append(req.full_url)
+            if len(calls) == 1:
+                raise TimeoutError("The read operation timed out")
+            if len(calls) == 2:
+                raise urllib.error.HTTPError(req.full_url, 503, "Unavailable", {}, io.BytesIO(b'{"error":{"code":503}}'))
+            return _FakeResp('{"ok": true, "buy_orders": []}')
+
+        with patch("autonomous_agent.reflection_engine.urllib.request.urlopen", side_effect=_fake_urlopen), \
+             patch("autonomous_agent.reflection_engine.time.sleep"):
+            out = call_gemini_json("test-key", "decide prompt")
+        self.assertEqual(out, {"ok": True, "buy_orders": []})
+        self.assertEqual(len(calls), 3)
+
 
 if __name__ == "__main__":
     unittest.main()

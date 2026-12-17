@@ -1038,7 +1038,7 @@ def get_agent_book_status(conn: sqlite3.Connection, prices: dict[str, float]) ->
     sector_cooldowns = [dict(r) for r in conn.execute("SELECT * FROM agent_sector_cooldowns WHERE cooldown_until >= ? ORDER BY cooldown_until DESC", (today_iso,)).fetchall()]
     decisions = [dict(r) for r in conn.execute("SELECT * FROM agent_decisions ORDER BY id DESC LIMIT 30").fetchall()]
     agent_syms = sorted({str(t["symbol"]).upper() for t in open_rows} | {str(w["symbol"]).upper() for w in watchlist_rows})
-    agent_ctx = enrich_symbols_context(conn, agent_syms, today_iso) if agent_syms else {}
+    agent_ctx = enrich_symbols_context(conn, agent_syms, reference_date=today_iso) if agent_syms else {}
     critical_news_alerts: list[dict] = []
     for sym_u, ctx in agent_ctx.items():
         if ctx.get("critical_negative_news") or (ctx.get("news_alerts") or []):

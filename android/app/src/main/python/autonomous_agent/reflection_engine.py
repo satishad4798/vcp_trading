@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+import time
 import urllib.request
 from datetime import datetime
 from pathlib import Path
@@ -26,7 +27,7 @@ def get_last_gemini_error() -> str:
     return _LAST_GEMINI_ERROR
 
 
-def call_gemini_json(api_key: str, prompt: str, model: str = "gemini-2.5-flash") -> dict | None:
+def call_gemini_json(api_key: str, prompt: str, model: str = "gemini-3.5-flash-lite") -> dict | None:
     """Invoke Gemini generateContent and parse JSON object response safely."""
     global _LAST_GEMINI_ERROR
     _LAST_GEMINI_ERROR = ""
@@ -34,9 +35,18 @@ def call_gemini_json(api_key: str, prompt: str, model: str = "gemini-2.5-flash")
     if not key:
         _LAST_GEMINI_ERROR = "Empty Gemini API key"
         return None
-    models_to_try = [model]
-    if "gemini-3.8-flash" not in models_to_try:
-        models_to_try.append("gemini-3.8-flash")
+    models_to_try = []
+    for candidate in (
+        model,
+        "gemini-3.5-flash-lite",
+        "gemini-flash-lite-latest",
+        "gemini-3.5-flash",
+        "gemini-flash-latest",
+        "gemini-2.5-flash",
+        "gemini-3.8-flash",
+    ):
+        if candidate and candidate not in models_to_try:
+            models_to_try.append(candidate)
     for m_name in models_to_try:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{m_name}:generateContent?key={key}"
         gen_cfg: dict = {"temperature": 0.2, "responseMimeType": "application/json"}
@@ -48,7 +58,7 @@ def call_gemini_json(api_key: str, prompt: str, model: str = "gemini-2.5-flash")
         }).encode("utf-8")
         req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
         try:
-            with urllib.request.urlopen(req, timeout=60) as resp:
+            with urllib.request.urlopen(req, timeout=45) as resp:
                 body = json.loads(resp.read().decode("utf-8"))
             text = body["candidates"][0]["content"]["parts"][0]["text"]
             text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text.strip())
@@ -61,9 +71,15 @@ def call_gemini_json(api_key: str, prompt: str, model: str = "gemini-2.5-flash")
             except Exception:
                 pass
             _LAST_GEMINI_ERROR = f"HTTP {exc.code} ({m_name}): {err_body or exc.reason}"
-            if exc.code in (404, 429):
+            if exc.code in (429, 503):
+                time.sleep(1.0)
+                continue
+            if exc.code in (404, 500, 502, 504):
                 continue
             return None
+        except (TimeoutError, urllib.error.URLError, OSError) as exc:
+            _LAST_GEMINI_ERROR = f"{m_name}: {str(exc)[:160]}"
+            continue
         except Exception as exc:
             _LAST_GEMINI_ERROR = str(exc)[:180]
             return None

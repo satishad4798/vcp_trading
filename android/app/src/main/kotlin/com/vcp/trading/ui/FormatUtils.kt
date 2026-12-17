@@ -13,6 +13,10 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import java.util.Locale
 import kotlin.math.abs
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 fun fmtIn(value: Double, decimals: Int = 2): String {
     val safe = if (value.isNaN() || value.isInfinite()) 0.0 else value
@@ -177,6 +181,50 @@ fun ChartOrientationEffect(forceLandscape: Boolean) {
         }
         onDispose {
             activity?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+    }
+}
+
+fun isKiteChartEnabled(context: Context): Boolean =
+    context.getSharedPreferences("vcp_prefs", Context.MODE_PRIVATE)
+        .getBoolean("adv_show_kite_chart", false)
+
+fun openKiteChart(context: Context, scope: CoroutineScope, symbol: String) {
+    val cleanSym = symbol.trim().uppercase()
+    if (cleanSym.isNotBlank()) {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+        cm?.setPrimaryClip(android.content.ClipData.newPlainText("VCP Symbol", cleanSym))
+        android.widget.Toast.makeText(context, "Copied $cleanSym — paste in Kite", android.widget.Toast.LENGTH_SHORT).show()
+    }
+    val launchedKiteApp = runCatching {
+        context.packageManager.getPackageInfo("com.zerodha.kite3", 0)
+        val kiteIntent = Intent(Intent.ACTION_VIEW, Uri.parse("kite://home")).apply {
+            setPackage("com.zerodha.kite3")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(kiteIntent)
+        true
+    }.getOrDefault(false)
+
+    if (launchedKiteApp || cleanSym.isBlank()) return
+
+    scope.launch(Dispatchers.IO) {
+        val tok = runCatching {
+            val tokensObj = com.chaquo.python.Python.getInstance()
+                .getModule("dashboard_server")
+                .callAttr("get_kite_nse_tokens")
+            tokensObj.callAttr("get", cleanSym)?.toString()?.takeIf { it != "None" && it.isNotBlank() }
+        }.getOrNull()
+        val encSym = Uri.encode(cleanSym)
+        val webUrl = if (!tok.isNullOrBlank()) {
+            "https://kite.zerodha.com/chart/ext/tvc/NSE/$encSym/${Uri.encode(tok)}"
+        } else {
+            "https://kite.zerodha.com/markets/nse/$encSym"
+        }
+        withContext(Dispatchers.Main) {
+            runCatching {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(webUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
         }
     }
 }

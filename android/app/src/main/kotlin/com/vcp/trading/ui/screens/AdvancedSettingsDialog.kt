@@ -107,6 +107,7 @@ fun AdvancedSettingsDialog(
     var isSyncingNow by remember { mutableStateOf(false) }
 
     var showResetAgentConfirm by remember { mutableStateOf(false) }
+    var showKiteChart by remember { mutableStateOf(prefs.getBoolean("adv_show_kite_chart", false)) }
     var errorLogsText by remember { mutableStateOf("") }
     var showErrorLogs by remember { mutableStateOf(false) }
 
@@ -186,6 +187,36 @@ fun AdvancedSettingsDialog(
                             ) {
                                 Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open Filter", modifier = Modifier.size(16.dp))
                             }
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("📈 Show Kite Chart Link", fontWeight = FontWeight.Medium, fontSize = 13.5.sp)
+                                Text(
+                                    "Adds a Kite chart button on stock cards across Plan, Watch, Portfolio & Agent",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = showKiteChart,
+                                onCheckedChange = { enabled ->
+                                    showKiteChart = enabled
+                                    prefs.edit().putBoolean("adv_show_kite_chart", enabled).apply()
+                                    if (enabled) {
+                                        scope.launch(Dispatchers.IO) {
+                                            runCatching {
+                                                Python.getInstance().getModule("dashboard_server")
+                                                    .callAttr("get_kite_nse_tokens")
+                                            }
+                                        }
+                                    }
+                                }
+                            )
                         }
                     }
                 }

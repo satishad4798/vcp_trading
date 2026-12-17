@@ -2,6 +2,8 @@ package com.vcp.trading.ui.screens
 
 import com.vcp.trading.ui.fmtIn
 import com.vcp.trading.ui.highlightAiText
+import com.vcp.trading.ui.isKiteChartEnabled
+import com.vcp.trading.ui.openKiteChart
 import com.vcp.trading.ui.splitAiBullets
 
 import android.content.Intent
@@ -538,6 +540,7 @@ fun TradePlanScreen(
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.25.dp, if (isDark) Color(0xFF3E4C63) else Color(0xFFCBD5E1)),
                                 colors = CardDefaults.cardColors(
                                     containerColor = if (isDark) Color(0xFF141E2B) else Color(0xFFEAF2FD)
                                 )
@@ -571,6 +574,7 @@ fun TradePlanScreen(
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.25.dp, if (isDark) Color(0xFF3E4C63) else Color(0xFFCBD5E1)),
                                 colors = CardDefaults.cardColors(
                                     containerColor = if (isDark) Color(0xFF282012) else Color(0xFFFFF8E1)
                                 )
@@ -622,7 +626,8 @@ fun TradePlanScreen(
                                 },
                                 onOpenLink = { link ->
                                     if (link.startsWith("http")) readingArticle = "Critical News" to link
-                                }
+                                },
+                                horizontalPadding = 0.dp
                             )
                         }
                     }
@@ -1501,6 +1506,27 @@ fun RankedSignalCard(
                         fontSize = 11.sp,
                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
                     )
+                }
+
+                val cardCtx = LocalContext.current
+                val cardScope = rememberCoroutineScope()
+                if (isKiteChartEnabled(cardCtx)) {
+                    Surface(
+                        onClick = { openKiteChart(cardCtx, cardScope, curSymbol) },
+                        shape = RoundedCornerShape(8.dp),
+                        color = Color.Transparent,
+                        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Text(
+                            "📈 Kite",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                        )
+                    }
                 }
             }
 

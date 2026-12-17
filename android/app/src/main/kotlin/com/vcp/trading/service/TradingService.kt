@@ -135,6 +135,8 @@ class TradingService : Service() {
                 val agentResStr = appEntry.callAttr("run_agent_daily", dataDir.absolutePath, geminiKey).toString()
                 val agentJson = JSONObject(agentResStr)
                 if (agentJson.optBoolean("ok", false)) {
+                    val todayStr = java.time.ZonedDateTime.now(AlarmScheduler.IST_ZONE).toLocalDate().toString()
+                    getSharedPreferences("vcp_prefs", MODE_PRIVATE).edit().putString("last_agent_date", todayStr).apply()
                     NotificationHelper.postFromArray(this, agentJson.optJSONArray("notifications_to_post"))
                     val buysCount = agentJson.optJSONArray("buys")?.length() ?: 0
                     NotificationHelper.postFromArray(

@@ -3,6 +3,7 @@
 These rules apply to **every** feature, bugfix, and refactor in this repository. They exist to prevent iterative "quick fixes" from silently breaking UI modals, Kotlin↔Python bridges, SQLite schemas, or Android↔Mac parity.
 
 ## 1. No Blind Quick-Patches (Read Scope Before Editing)
+- **Explain changes in plain English first**: Before editing any file, when listing the files to touch, always describe **what** behavior/function is being added or changed in plain English (without relying on raw internal file/code jargon alone).
 - **Always read the enclosing block**: Before editing any function, SQL query, or Compose `@Composable`, read its full enclosing scope (`StartLine..EndLine`) and verify brace/indentation balance.
 - **Never mask a missing brace at EOF**: If a brace mismatch appears after an edit, locate the exact unclosed block—never add a compensatory `}` at the bottom of a file.
 - **Never delete or rename a Python entrypoint blindly**: Before changing any function signature in `scripts/app_entry.py`, `scripts/paper_db.py`, or `scripts/autonomous_agent/`, grep all Kotlin `callAttr(...)` callers, `scripts/dashboard_server.py`, and `tests/`.

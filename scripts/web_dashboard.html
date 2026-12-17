@@ -406,6 +406,7 @@
       <button id="news-btn" onclick="openNewsPage()" title="Stock News (7d)">📰 News</button>
       <button id="notif-btn" onclick="openNotificationsModal()" title="Notification Logs">🔔 <span id="notif-badge" class="pill pill-red" style="display:none;margin-left:4px;">0</span></button>
       <button class="primary" id="sync-btn" onclick="forceSync()">↻ Sync Drive</button>
+      <button id="kite-chart-btn" onclick="toggleKiteChartSetting()" title="Show/Hide Kite Chart links on stock cards">📈 Kite: Off</button>
       <button onclick="toggleTheme()">🌓 Theme</button>
     </div>
   </header>
@@ -460,8 +461,21 @@
       chartsLayout: 'wall1',      // wall1 | wall4
       chartsRange: '6mo',         // 6mo | 1d | 5d | 1y | max
       focusOpen: false,
-      focusIndex: 0
+      focusIndex: 0,
+      showKiteChart: localStorage.getItem('vcp_show_kite_chart') === '1'
     };
+
+    function syncKiteChartBtn() {
+      const btn = document.getElementById('kite-chart-btn');
+      if (btn) btn.textContent = STATE.showKiteChart ? '📈 Kite: On' : '📈 Kite: Off';
+    }
+    function toggleKiteChartSetting() {
+      STATE.showKiteChart = !STATE.showKiteChart;
+      localStorage.setItem('vcp_show_kite_chart', STATE.showKiteChart ? '1' : '0');
+      syncKiteChartBtn();
+      render();
+    }
+    syncKiteChartBtn();
 
     const fmtNum = (n, d = 2) => Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: d, maximumFractionDigits: d });
     const fmtInt = (n) => Math.round(Number(n || 0)).toLocaleString('en-IN');
@@ -1839,6 +1853,7 @@
                 <button onclick="openDeepAiModal('${esc(s.symbol)}')">✨ Deep AI</button>
                 <button onclick="openChartModal('${esc(s.symbol)}','',${s.pivot || 0},${s.stop || 0},${s.close || 0},'tv')">📊 Live Chart</button>
                 <button onclick="openTvExternal('${esc(s.symbol)}')">TV ↗</button>
+                ${STATE.showKiteChart ? `<button onclick="openKiteChart('${esc(s.symbol)}')">📈 Kite</button>` : ''}
               </div>
             </div>
             <div class="stats-3">
@@ -1960,6 +1975,7 @@
                 <button onclick="openChartModal('${esc(s.symbol)}','${esc(s.chart_path || '')}',${s.pivot || 0},${s.stop || 0},${s.close || 0},'tv')">📊 Chart</button>
                 <button onclick="openTvExternal('${esc(s.symbol)}')">TV ↗</button>
                 <button onclick="openCreateAlertModal('${esc(s.symbol)}', ${Number(s.close || s.pivot || 0)})" title="Set Price Alert">🔔</button>
+                ${STATE.showKiteChart ? `<button onclick="openKiteChart('${esc(s.symbol)}')">📈 Kite</button>` : ''}
               </div>
             </div>
             ${s.order_spec ? `<div style="font-size:12.5px;font-weight:600;color:var(--primary);">${esc(s.order_spec)}</div>` : ''}
@@ -2087,6 +2103,7 @@
                   <span class="sym">${esc(item.symbol)}</span>
                   <button onclick="event.stopPropagation();openChartModal('${esc(item.symbol)}','${esc(item.chart_path || '')}',${item.pivot},${item.stop},${item.current_price},'6mo')">📊</button>
                   <button onclick="event.stopPropagation();openTvExternal('${esc(item.symbol)}')">TV ↗</button>
+                  ${STATE.showKiteChart ? `<button onclick="event.stopPropagation();openKiteChart('${esc(item.symbol)}')">📈 Kite</button>` : ''}
                 </div>
                 <span style="font-weight:700;" class="${cls(item.pnl_amount)}">
                   ${sign(item.pnl_amount)}₹${fmtInt(item.pnl_amount)} (${sign(item.current_pnl_pct)}${fmtNum(item.current_pnl_pct)}% · ${sign(item.current_r)}${fmtNum(item.current_r)}R)
@@ -2224,6 +2241,7 @@
                   <button onclick="openChartModal('${esc(h.symbol)}','',0,${h.stop || 0},${h.ltp},'6mo',${h.avg || 0},${h.pnl ?? 'null'},${h.pnl_pct ?? 'null'})">📊</button>
                   <button onclick="openTvExternal('${esc(h.symbol)}')">TV ↗</button>
                   <button onclick="event.stopPropagation();openCreateAlertModal('${esc(h.symbol)}', ${Number(h.ltp || 0)})" title="Set Price Alert">🔔</button>
+                  ${STATE.showKiteChart ? `<button onclick="event.stopPropagation();openKiteChart('${esc(h.symbol)}')">📈 Kite</button>` : ''}
                 </div>
                 <span style="font-weight:700;" class="${cls(h.pnl)}">${maskAmt(h.pnl, sign(h.pnl))}</span>
               </div>
@@ -2885,9 +2903,25 @@
               ${w.reasoning ? `<div style="font-size:12px;margin-top:6px;">💡 <b>Thought:</b> ${esc(w.reasoning)}</div>` : ''}
               ${w.next_step ? `<div style="font-size:12px;margin-top:4px;color:var(--accent);">🎯 <b>Plan:</b> ${esc(w.next_step)}</div>` : ''}
             </div>`).join('')}</div>`;
+      } else if (sub === 'report') {
+        const readyCnt = watch.filter(w => w.status === 'READY').length;
+        const watchingCnt = watch.length - readyCnt;
+        bodyHtml = `<div class="card" style="margin-bottom:12px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong>📊 Latest Run Report</strong>
+            <span class="muted" style="font-size:12px;">${esc(sum.last_cycle_date || 'Not run yet')}</span>
+          </div>
+          <div style="font-size:12.5px;margin-top:6px;">${esc(sum.last_cycle_summary || 'No run summary recorded yet.')}</div>
+          <div style="font-size:11.5px;color:var(--accent);margin-top:6px;">Active: ${openPos.length} · Ready: ${readyCnt} · Watching: ${watchingCnt} · Cash: ₹${fmtNum(sum.cash || 0, 0)}</div>
+        </div>` + (decs.length
+          ? `<div class="grid">${decs.slice(0, 20).map(d => `<div class="card">
+              <div style="display:flex;justify-content:space-between;"><b>[${esc(d.cycle_date)}] ${esc(d.symbol)} — ${esc(d.action)}</b><span class="muted">v${d.config_version || 1}</span></div>
+              <div class="muted" style="font-size:12px;margin-top:4px;">${esc(d.reasoning || '')}</div>
+            </div>`).join('')}</div>`
+          : `<div class="card"><div class="muted">No per-symbol trade actions in recent run (0 buys / 0 exits).</div></div>`);
       } else {
-        bodyHtml = (!refs.length && !decs.length)
-          ? `<div class="card"><div class="muted">No closed-trade reflections or agent decision logs yet.</div></div>`
+        bodyHtml = !refs.length
+          ? `<div class="card"><div class="muted">No closed-trade reflections yet.</div></div>`
           : `<div class="grid">
               ${refs.map(r => {
                 const rew = Number(r.reward_score || 0);
@@ -2902,10 +2936,6 @@
                 <div style="font-size:12px;margin-top:5px;">🔄 <b>Lesson:</b> ${esc(r.lesson)}</div>
               </div>`;
               }).join('')}
-              ${decs.slice(0, 10).map(d => `<div class="card">
-                <div style="display:flex;justify-content:space-between;"><b>[${esc(d.cycle_date)}] ${esc(d.symbol)} — ${esc(d.action)}</b><span class="muted">v${d.config_version || 1}</span></div>
-                <div class="muted" style="font-size:12px;margin-top:4px;">${esc(d.reasoning || '')}</div>
-              </div>`).join('')}
             </div>`;
       }
 
@@ -2958,7 +2988,8 @@
         </div>` : ''}
         <div class="sub-tabs" style="margin-bottom:12px;">
           <button class="sub-tab-btn ${sub === 'active' ? 'active' : ''}" onclick="STATE.agentSubTab='active';render()">Active (${openPos.length})</button>
-          <button class="sub-tab-btn ${sub === 'watch' ? 'active' : ''}" onclick="STATE.agentSubTab='watch';render()">Agent Watch (${watch.length})</button>
+          <button class="sub-tab-btn ${sub === 'watch' ? 'active' : ''}" onclick="STATE.agentSubTab='watch';render()">Watch (${watch.length})</button>
+          <button class="sub-tab-btn ${sub === 'report' ? 'active' : ''}" onclick="STATE.agentSubTab='report';render()">Run Report</button>
           <button class="sub-tab-btn ${sub === 'loop' ? 'active' : ''}" onclick="STATE.agentSubTab='loop';render()">Loop Log (${refs.length})</button>
         </div>
         ${bodyHtml}
