@@ -2600,19 +2600,24 @@ fun HoldingItemRow(
             Text(
                 "${if (privacyMode) "Invested ₹•••••" else "Invested ${fmtIn(invested)}"}  •  SL ₹${fmtIn(stop, 1)}$gttTag",
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f).padding(end = 8.dp)
             )
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     "LTP ${fmtIn(ltp)}",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false
                 )
                 Text(
                     "($dayPrefix${String.format("%.2f", dayPnlPct)}%)",
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
-                    color = dayColor
+                    color = dayColor,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
         }

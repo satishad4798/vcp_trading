@@ -952,6 +952,39 @@ class GttTrailingAndDismissalSpecTest(unittest.TestCase):
         chk = json.loads(app_entry.analyze_single_stock(self.d, ""))
         self.assertFalse(chk["success"])
 
+    def test_sync_kite_holdings_updates_avg_price_on_chunked_manual_or_kite_buys(self):
+        # First chunk logged manually at 163.75 for 10 shares
+        app_entry.add_real_trade(self.d, "BLSE", "2026-12-10", 163.75, 10, 150.0)
+        # Second chunk bought in Kite -> Kite reports 63 shares @ 166.73 combined avg
+        res = json.loads(app_entry.sync_kite_holdings(
+            self.d,
+            json.dumps([{"tradingsymbol": "BLSE", "quantity": 53, "t1_quantity": 10, "average_price": 166.73, "last_price": 178.35}]),
+            "[]",
+        ))
+        self.assertTrue(res["success"])
+        self.assertIn("BLSE", res["updated"])
+        c = self._conn()
+        row = c.execute("SELECT qty_open, entry_price FROM trades WHERE symbol='BLSE' AND status='OPEN'").fetchone()
+        c.close()
+        self.assertEqual(row["qty_open"], 63)
+        self.assertAlmostEqual(row["entry_price"], 166.73, places=2)
+
+        # Duplicate symbol rows in Kite holdings payload also combine via weighted average
+        res2 = json.loads(app_entry.sync_kite_holdings(
+            self.d,
+            json.dumps([
+                {"tradingsymbol": "BLSE", "quantity": 10, "average_price": 160.0, "last_price": 178.35},
+                {"tradingsymbol": "BLSE", "quantity": 10, "average_price": 180.0, "last_price": 178.35},
+            ]),
+            "[]",
+        ))
+        self.assertTrue(res2["success"])
+        c = self._conn()
+        row2 = c.execute("SELECT qty_open, entry_price FROM trades WHERE symbol='BLSE' AND status='OPEN'").fetchone()
+        c.close()
+        self.assertEqual(row2["qty_open"], 20)
+        self.assertAlmostEqual(row2["entry_price"], 170.0, places=2)
+
 
 if __name__ == "__main__":
     unittest.main()

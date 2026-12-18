@@ -2073,7 +2073,13 @@ def sync_kite_holdings(data_dir: str, holdings_json: str, gtts_json: str = "null
         ltp = float(h.get("last_price") or avg)
         if avg <= 0:
             continue
-        kite_map[sym] = {"qty": qty, "avg": round(avg, 2), "ltp": round(ltp, 2)}
+        if sym in kite_map:
+            prev = kite_map[sym]
+            tot_qty = prev["qty"] + qty
+            w_avg = (prev["qty"] * prev["avg"] + qty * avg) / max(1, tot_qty)
+            kite_map[sym] = {"qty": tot_qty, "avg": round(w_avg, 2), "ltp": round(ltp, 2)}
+        else:
+            kite_map[sym] = {"qty": qty, "avg": round(avg, 2), "ltp": round(ltp, 2)}
 
     open_rows = conn.execute(
         "SELECT * FROM trades WHERE account='REAL' AND status='OPEN'"
@@ -2105,7 +2111,7 @@ def sync_kite_holdings(data_dir: str, holdings_json: str, gtts_json: str = "null
                 _set_gtt_setup(setup, ginfo)
 
             new_qty = kd["qty"]
-            new_avg = kd["avg"] if tr["entry_type"] == "KITE_SYNC" else float(tr["entry_price"])
+            new_avg = kd["avg"] if kd["avg"] > 0 else float(tr["entry_price"])
             new_stop = float(tr["current_stop"] or 0.0)
             if ginfo and ginfo["stop"] > 0 and ginfo["stop"] < kd["ltp"]:
                 new_stop = ginfo["stop"]
