@@ -199,9 +199,11 @@ def _headline_matches_symbol(symbol: str, title: str, company_name: str = "") ->
         return bool(re.search(rf"\b{re.escape(sym_clean)}\b", headline))
     if sym_clean in headline_alnum:
         return True
-    if len(sym_clean) >= 9:
-        prefix = sym_clean[:6]
-        return bool(re.search(rf"\b{re.escape(prefix)}", headline))
+    # Only allow a strict >=8-char prefix fallback when company name is unknown, avoiding
+    # false positives like ENGINERSIN[:6]="engine" matching "Ajax Engineering".
+    if not cn_words and len(sym_clean) >= 10:
+        prefix = sym_clean[:8]
+        return bool(re.search(rf"\b{re.escape(prefix)}\b", headline))
     return False
 
 
@@ -332,7 +334,10 @@ def _get_or_update_company_names(conn, symbols: list[str], quotes: dict | None =
             if cname:
                 names[sym.upper()] = cname
                 conn.execute(
-                    "INSERT OR REPLACE INTO symbol_meta(symbol, company_name, updated_at) VALUES(?,?,?)",
+                    """INSERT INTO symbol_meta(symbol, company_name, updated_at) VALUES(?,?,?)
+                       ON CONFLICT(symbol) DO UPDATE SET
+                         company_name=excluded.company_name,
+                         updated_at=excluded.updated_at""",
                     (sym.upper(), cname, now_str),
                 )
     missing = [s.upper() for s in symbols if s.upper() not in names]
@@ -352,7 +357,10 @@ def _get_or_update_company_names(conn, symbols: list[str], quotes: dict | None =
                 if cname:
                     names[sym.upper()] = cname
                     conn.execute(
-                        "INSERT OR REPLACE INTO symbol_meta(symbol, company_name, updated_at) VALUES(?,?,?)",
+                        """INSERT INTO symbol_meta(symbol, company_name, updated_at) VALUES(?,?,?)
+                           ON CONFLICT(symbol) DO UPDATE SET
+                             company_name=excluded.company_name,
+                             updated_at=excluded.updated_at""",
                         (sym.upper(), cname, now_str),
                     )
         except Exception:
@@ -785,6 +793,7 @@ def load_notification_prefs(root: Path) -> dict:
         "notify_ai_hold": False,
         "intraday_move_step_pct": 2,
         "include_news": True,
+        "show_news_banners": True,
     }
     cfg = root / "config" / "notification_prefs.json"
     if cfg.exists():
@@ -795,19 +804,25 @@ def load_notification_prefs(root: Path) -> dict:
                 step = int(raw.get("intraday_move_step_pct", 2))
                 defaults["intraday_move_step_pct"] = max(0, min(10, step))
                 defaults["include_news"] = bool(raw.get("include_news", True))
+                defaults["show_news_banners"] = bool(raw.get("show_news_banners", True))
         except Exception:
             pass
     return defaults
 
 
 def save_notification_prefs(
-    root: Path, notify_ai_hold: bool, intraday_move_step_pct: int, include_news: bool
+    root: Path,
+    notify_ai_hold: bool = False,
+    intraday_move_step_pct: int = 2,
+    include_news: bool = True,
+    show_news_banners: bool = True,
 ) -> dict:
     """Persist notification preferences to config/notification_prefs.json."""
     prefs = {
         "notify_ai_hold": bool(notify_ai_hold),
         "intraday_move_step_pct": max(0, min(10, int(intraday_move_step_pct))),
         "include_news": bool(include_news),
+        "show_news_banners": bool(show_news_banners),
     }
     cfg = root / "config" / "notification_prefs.json"
     cfg.parent.mkdir(parents=True, exist_ok=True)
@@ -956,8 +971,13 @@ def run_hourly_real_monitor(
     move_step = int(prefs.get("intraday_move_step_pct", 2))
     effective_news = bool(include_news) and bool(prefs.get("include_news", True))
     active_alerts = db.get_price_alerts(conn, enabled_only=True) if not night_mode else []
+    active_post_exits = db.get_post_exit_tracking(conn, active_only=True) if not night_mode else []
     real_syms = sorted({r["symbol"] for r in real_rows})
-    syms = sorted(set(real_syms) | {str(a["symbol"]).upper() for a in active_alerts})
+    syms = sorted(
+        set(real_syms)
+        | {str(a["symbol"]).upper() for a in active_alerts}
+        | {str(pe["symbol"]).upper() for pe in active_post_exits}
+    )
     quotes = {} if (night_mode or not syms) else yahoo_fetch.fetch_live_quotes(syms)
 
     notifications_to_post: list[dict] = []
@@ -1143,6 +1163,17 @@ def run_hourly_real_monitor(
                     "UPDATE price_alerts SET is_triggered_state=0, updated_at=? WHERE id=?",
                     (now_ts, al["id"]),
                 )
+
+    # 2c. Silent Post-Exit 30-day Tracking updates (no push notifications)
+    if not night_mode and active_post_exits:
+        for pe in active_post_exits:
+            sym = str(pe["symbol"]).upper()
+            q = quotes.get(sym)
+            if not q:
+                continue
+            ltp = float(q.get("ltp") or 0.0)
+            if ltp > 0:
+                db.update_post_exit_price(conn, int(pe["id"]), ltp, today, now_ts)
 
     # 3. 3-Source News Watchdog (Priority: NSE Official Filings -> Direct Stock RSS -> Google News)
     if effective_news:

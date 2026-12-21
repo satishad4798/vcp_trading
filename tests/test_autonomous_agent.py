@@ -309,32 +309,73 @@ class AutonomousAgentTest(unittest.TestCase):
         prompt = export_agent_prompt(str(self.data_dir))
         self.assertNotIn("OLD_EARNINGS_DATA_9D_AGO", prompt)
 
-    def test_actionable_priority_compact_json_and_batch_pre_enrichment(self):
+    def test_unified_sparse_prompt_guards_and_no_offline_pre_enrich(self):
         rows = [
             {"symbol": "ACTBUY", "action": "BUY", "close": 505.0, "pivot": 500.0, "stop": 480.0, "stop_pct": 4.0, "vcp_score": 4, "rs": 84.0, "vol_ratio": 1.6},
             {"symbol": "WATCH5", "action": "WATCH", "close": 495.0, "pivot": 500.0, "stop": 475.0, "stop_pct": 4.0, "vcp_score": 5, "rs": 84.0, "vol_ratio": 1.6},
+            {"symbol": "OPENPOS", "action": "BUY", "close": 210.0, "pivot": 200.0, "stop": 190.0, "stop_pct": 5.0, "vcp_score": 5, "rs": 88.0, "vol_ratio": 2.0},
+            {"symbol": "AVOIDME", "action": "AVOID", "close": 300.0, "pivot": 300.0, "stop": 285.0, "stop_pct": 5.0, "vcp_score": 5, "rs": 88.0, "vol_ratio": 2.0},
         ]
         conn = _seed_signals(self.db_path, "2026-12-10", "STRONG", rows)
-        conn.close()
-
-        from autonomous_agent.agent_engine import _pre_enrich_top_candidates, _filter_and_rank_candidates, _latest_market_context
         from autonomous_agent.agent_db import ensure_agent_schema
-        from autonomous_agent.config_manager import get_active_config
-
-        conn = paper_db.connect(str(self.db_path))
         ensure_agent_schema(conn)
-        _, ms, smap, _ = _latest_market_context(conn)
-        cands = _filter_and_rank_candidates(smap, get_active_config(conn), max_candidates=12, conn=conn, market_state=ms, cycle_date="2026-12-10")
-        self.assertEqual(cands[0]["symbol"], "ACTBUY")
-
-        pre_payload = {"reviews": [{"symbol": "ACTBUY", "grade": "A", "verdict": "BUY_NOW", "earnings_financials": "Q2 PAT +32% YoY", "news_catalysts": "Order win"}]}
-        with patch("autonomous_agent.agent_engine.call_gemini_json", return_value=pre_payload):
-            updated = _pre_enrich_top_candidates(conn, cands, "test-key", "2026-12-10")
-        self.assertEqual(updated, 1)
-        row = conn.execute("SELECT grade, earnings_financials FROM deep_ai_reviews WHERE symbol='ACTBUY'").fetchone()
-        self.assertEqual(row["grade"], "A")
-        self.assertIn("Q2 PAT +32% YoY", row["earnings_financials"])
+        conn.execute(
+            """INSERT INTO agent_trades
+               (symbol, status, entry_date, entry_price, qty_initial, qty_open, initial_stop, current_stop, target_price, market_state, holding_days)
+               VALUES ('OPENPOS', 'OPEN', '2026-12-08', 200.0, 100, 100, 190.0, 192.0, 225.0, 'STRONG', 2)"""
+        )
+        conn.execute(
+            """INSERT INTO agent_watchlist
+               (symbol, status, trigger_price, planned_stop, planned_target, confidence, next_step, reasoning, setup_json, added_date, updated_at)
+               VALUES ('WATCH5', 'READY', 500.0, 475.0, 562.5, 70, 'Watch', 'Tight base', '{"stale":1}', '2026-12-08', '2026-12-09'),
+                      ('BROKENWL', 'WATCHING', 400.0, 380.0, 450.0, 62, 'Watch', 'Fell out', '{"stale":1}', '2026-12-05', '2026-12-09')"""
+        )
+        conn.commit()
         conn.close()
+
+        prompt = export_agent_prompt(str(self.data_dir))
+        # No double-escaped setup_json duplication or broken truncation
+        self.assertNotIn("setup_json", prompt)
+        self.assertNotIn('{"stale":1}', prompt)
+        # cycle_summary appears AFTER watchlist_updates in output schema
+        self.assertGreater(prompt.index('"cycle_summary"'), prompt.index('"watchlist_updates"'))
+        self.assertIn('"outside_top12":true', prompt)
+        self.assertIn('"BROKENWL"', prompt)
+        self.assertIn('"on_watchlist":true', prompt)
+        self.assertIn('"days_on_watchlist":2', prompt)
+        self.assertIn('"target_price":225.0', prompt)
+        self.assertIn('"pnl_pct":5.0', prompt)
+        # Open position & AVOID name excluded from candidates array
+        cand_line = next(line for line in prompt.splitlines() if "Unified Candidates" in line)
+        self.assertNotIn('"symbol":"OPENPOS"', cand_line)
+        self.assertNotIn('"symbol":"AVOIDME"', cand_line)
+        self.assertLess(cand_line.index('"ACTBUY"'), cand_line.index('"WATCH5"'))
+
+        # Verify API split keeps rules in system_instruction & telemetry in user payload
+        from autonomous_agent.agent_engine import _split_prompt_for_api
+        sys_txt, usr_txt = _split_prompt_for_api(prompt)
+        self.assertIsNotNone(sys_txt)
+        self.assertIn("## Decision Rules", sys_txt)
+        self.assertIn("## Live Portfolio State", usr_txt)
+
+        # Verify hard Python buy gates reject ext < 0 and confidence < 75 even if LLM proposes them
+        bad_plan = {
+            "manage_open": [],
+            "buy_orders": [
+                {"symbol": "WATCH5", "entry_price": 495.0, "stop_price": 475.0, "confidence": 85},
+                {"symbol": "ACTBUY", "entry_price": 505.0, "stop_price": 480.0, "confidence": 65},
+            ],
+            "watchlist_updates": [],
+            "cycle_summary": "Bad buys must be blocked.",
+        }
+        res_bad = json.loads(run_agent_cycle(str(self.data_dir), run_date="2026-12-10", override_plan=bad_plan))
+        self.assertEqual(res_bad["buys"], [])
+
+        # Confirm run_agent_cycle makes exactly 1 Gemini call (no hidden pre-enrichment call)
+        with patch("autonomous_agent.agent_engine.call_gemini_json", return_value={"manage_open": [], "buy_orders": [], "watchlist_updates": [], "cycle_summary": "ok"}) as mock_gem:
+            run_agent_cycle(str(self.data_dir), run_date="2026-12-10", gemini_api_key="test-key")
+        self.assertEqual(mock_gem.call_count, 1)
+        self.assertIn("system_instruction", mock_gem.call_args.kwargs)
 
     def test_configurable_capital_and_per_stock_limit_for_new_trades(self):
         rows = [
@@ -478,9 +519,52 @@ class AutonomousAgentTest(unittest.TestCase):
 
         with patch("autonomous_agent.reflection_engine.urllib.request.urlopen", side_effect=_fake_urlopen), \
              patch("autonomous_agent.reflection_engine.time.sleep"):
-            out = call_gemini_json("test-key", "decide prompt")
+            out = call_gemini_json("test-key", "decide prompt", system_instruction="rules")
         self.assertEqual(out, {"ok": True, "buy_orders": []})
         self.assertEqual(len(calls), 3)
+        self.assertFalse(any("gemini-2.5-flash" in u for u in calls))
+
+    def test_call_gemini_json_omits_max_tokens_skips_thoughts_and_failovers_on_bad_json(self):
+        from autonomous_agent.reflection_engine import call_gemini_json
+
+        seen_payloads = []
+
+        class _FakeResp:
+            def __init__(self, payload_obj: dict):
+                self._payload = payload_obj
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def read(self):
+                return json.dumps(self._payload).encode("utf-8")
+
+        def _fake_urlopen(req, timeout=30):
+            seen_payloads.append(json.loads(req.data.decode("utf-8")))
+            if len(seen_payloads) == 1:
+                # Truncated JSON -> should fail over to next model
+                return _FakeResp({
+                    "candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": '{"buy_orders": [{"sym'}]}}],
+                })
+            # Valid JSON preceded by a thought block -> should skip thought & parse JSON
+            return _FakeResp({
+                "candidates": [{
+                    "finishReason": "STOP",
+                    "content": {
+                        "parts": [
+                            {"thought": True, "text": "Let me analyze the setups..."},
+                            {"text": '{"manage_open": [], "buy_orders": [], "watchlist_updates": [], "cycle_summary": "ok"}'},
+                        ]
+                    },
+                }]
+            })
+
+        with patch("autonomous_agent.reflection_engine.urllib.request.urlopen", side_effect=_fake_urlopen):
+            out = call_gemini_json("test-key", "decide prompt", system_instruction="rules")
+        self.assertEqual(len(seen_payloads), 2)
+        self.assertNotIn("maxOutputTokens", seen_payloads[0]["generationConfig"])
+        self.assertNotIn("maxOutputTokens", seen_payloads[1]["generationConfig"])
+        self.assertEqual(out["cycle_summary"], "ok")
 
 
 if __name__ == "__main__":

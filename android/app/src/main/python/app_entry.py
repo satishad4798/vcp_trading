@@ -1537,6 +1537,41 @@ def get_status(data_dir: str) -> str:
         sym_u = str(al.get("symbol") or "").upper()
         al["ltp"] = float(prices.get(sym_u) or al.get("baseline_price") or 0.0)
     price_alert_history_list = db.get_price_alert_history(conn, limit=100)
+    today_dt = datetime.now(IST).date()
+    post_exit_list = []
+    for pe in db.get_post_exit_tracking(conn, active_only=False):
+        ex_px = float(pe.get("exit_price") or 0.0)
+        qty_ex = int(pe.get("exit_qty") or 0)
+        cur_px = float(pe.get("last_price") or ex_px)
+        hi_px = float(pe.get("high_after_exit") or cur_px)
+        lo_px = float(pe.get("low_after_exit") or cur_px)
+        chg_pct = round(((cur_px - ex_px) / ex_px * 100.0), 2) if ex_px > 0 else 0.0
+        hi_pct = round(((hi_px - ex_px) / ex_px * 100.0), 2) if ex_px > 0 else 0.0
+        lo_pct = round(((lo_px - ex_px) / ex_px * 100.0), 2) if ex_px > 0 else 0.0
+        delta_inr = round((cur_px - ex_px) * qty_ex, 2)
+        try:
+            ex_dt = datetime.strptime(str(pe.get("exit_date") or "")[:10], "%Y-%m-%d").date()
+            elapsed = max(0, (today_dt - ex_dt).days)
+        except Exception:
+            elapsed = 0
+        days_elapsed = min(30, elapsed)
+        days_left = max(0, 30 - elapsed)
+        if chg_pct <= -3.0:
+            verdict = "GOOD EXIT"
+        elif chg_pct >= 5.0:
+            verdict = "SOLD EARLY"
+        else:
+            verdict = "FLAT"
+        post_exit_list.append({
+            **pe,
+            "days_elapsed": days_elapsed,
+            "days_left": days_left,
+            "change_pct": chg_pct,
+            "delta_inr": delta_inr,
+            "high_pct": hi_pct,
+            "low_pct": lo_pct,
+            "verdict": verdict,
+        })
     conn.close()
 
     n50_close, n50_chg = _get_nifty50_quote()
@@ -1549,6 +1584,7 @@ def get_status(data_dir: str) -> str:
         "notifications": notifications_list,
         "price_alerts": price_alerts_list,
         "price_alert_history": price_alert_history_list,
+        "notification_prefs": real_monitor.load_notification_prefs(root),
         "strategy_analytics": strategy_analytics,
         "portfolio": {
             "total_invested": mock_summary["total_invested"],
@@ -1573,6 +1609,7 @@ def get_status(data_dir: str) -> str:
         "swap_suggestions": swap_suggestions,
         "holdings": mock_holdings,
         "real_holdings": real_holdings,
+        "post_exit_tracking": post_exit_list,
         "real_ai_reviews": list(real_ai_map.values()),
         "deep_ai_reviews": deep_ai_map,
         "open_orders": open_orders,
@@ -1686,11 +1723,19 @@ def fetch_symbol_key_news(data_dir: str, symbol: str) -> str:
 
 
 def set_notification_prefs(
-    data_dir: str, notify_ai_hold: bool, intraday_move_step_pct: int, include_news: bool
+    data_dir: str,
+    notify_ai_hold: bool = False,
+    intraday_move_step_pct: int = 2,
+    include_news: bool = True,
+    show_news_banners: bool = True,
 ) -> str:
     root = setup_env(data_dir)
     prefs = real_monitor.save_notification_prefs(
-        root, notify_ai_hold, intraday_move_step_pct, include_news
+        root,
+        notify_ai_hold,
+        intraday_move_step_pct,
+        include_news,
+        show_news_banners,
     )
     return json.dumps(prefs)
 
@@ -1866,6 +1911,18 @@ def close_real_trade(data_dir: str, trade_id: int, exit_date: str, exit_price: f
         (today, exit_price, reason, pnl_final, r_mult, today, trade_id)
     )
     db.log_event(conn, today, t["symbol"], "EXIT", exit_price, t["qty_open"], note=f"REAL trade exit ({reason}): pnl ₹{pnl_final:,.2f}", trade_id=trade_id)
+    if str(t["account"] if "account" in t.keys() else "REAL").upper() == "REAL":
+        db.enroll_post_exit_tracking(
+            conn,
+            trade_id=int(trade_id),
+            symbol=t["symbol"],
+            exit_date=today,
+            exit_price=float(exit_price),
+            exit_qty=int(t["qty_open"] or t["qty_initial"] or 0),
+            exit_reason=reason,
+            entry_price=float(t["entry_price"] or 0.0),
+            realized_pnl=float(pnl_final),
+        )
 
     conn.execute(
         "INSERT INTO notifications(created_at, date_group, title, body, category, symbol, is_read) VALUES(?,?,?,?,?,?,0)",
@@ -2045,9 +2102,15 @@ def _mark_trailing_review(review: dict):
         review["stop_plan"] = "Trailing GTT active in Kite"
 
 
-def sync_kite_holdings(data_dir: str, holdings_json: str, gtts_json: str = "null") -> str:
-    """Sync live Zerodha Kite CNC holdings & active SELL GTT stops into Real Trades (account='REAL').
-    gtts_json "null" means the GTT fetch failed: last known GTT state is kept."""
+def sync_kite_holdings(
+    data_dir: str,
+    holdings_json: str,
+    gtts_json: str = "null",
+    trades_json: str = "null",
+) -> str:
+    """Sync live Zerodha Kite CNC holdings, active SELL GTT stops, and same-day executed SELL fills into Real Trades (account='REAL').
+    gtts_json "null" means the GTT fetch failed: last known GTT state is kept.
+    trades_json "null" means same-day /trades fetch failed or unavailable: falls back to LTP estimate on close."""
     root = setup_env(data_dir)
     conn = db.connect(root / "data" / "paper" / "paper.db")
     today = datetime.now(IST).strftime("%Y-%m-%d")
@@ -2060,6 +2123,49 @@ def sync_kite_holdings(data_dir: str, holdings_json: str, gtts_json: str = "null
         return json.dumps({"success": False, "error": f"Invalid holdings JSON: {e}"})
 
     raw_gtts = _load_gtts(gtts_json)
+
+    # Aggregate same-day executed CNC SELL fills (weighted average handles chunked sells)
+    sell_fills: dict[str, dict] = {}
+    if trades_json and str(trades_json).strip().lower() != "null":
+        try:
+            raw_trades = json.loads(trades_json)
+            if isinstance(raw_trades, dict):
+                raw_trades = raw_trades.get("data", [])
+            if isinstance(raw_trades, list):
+                for trd in raw_trades:
+                    if not isinstance(trd, dict):
+                        continue
+                    if str(trd.get("transaction_type") or "").strip().upper() != "SELL":
+                        continue
+                    prod = str(trd.get("product") or "CNC").strip().upper()
+                    if prod and prod != "CNC":
+                        continue
+                    sym_t = str(trd.get("tradingsymbol") or "").strip().upper()
+                    qty_t = int(trd.get("quantity") or 0)
+                    px_t = float(trd.get("average_price") or trd.get("price") or 0.0)
+                    if not sym_t or qty_t <= 0 or px_t <= 0:
+                        continue
+                    ts_raw = str(trd.get("fill_timestamp") or trd.get("order_timestamp") or "")[:10]
+                    fill_date = ts_raw if len(ts_raw) == 10 and ts_raw[4] == "-" else today
+                    prev = sell_fills.get(sym_t)
+                    if prev:
+                        tot_q = prev["qty"] + qty_t
+                        tot_v = prev["value"] + qty_t * px_t
+                        sell_fills[sym_t] = {
+                            "qty": tot_q,
+                            "value": tot_v,
+                            "avg_price": round(tot_v / tot_q, 2),
+                            "exit_date": max(prev["exit_date"], fill_date),
+                        }
+                    else:
+                        sell_fills[sym_t] = {
+                            "qty": qty_t,
+                            "value": qty_t * px_t,
+                            "avg_price": round(px_t, 2),
+                            "exit_date": fill_date,
+                        }
+        except Exception:
+            sell_fills = {}
 
     kite_map: dict[str, dict] = {}
     for h in raw_holdings or []:
@@ -2138,24 +2244,45 @@ def sync_kite_holdings(data_dir: str, holdings_json: str, gtts_json: str = "null
             added.append(sym)
 
     for sym, tr in open_by_sym.items():
-        if sym not in kite_map and kite_map:
+        if sym not in kite_map and (kite_map or sym in sell_fills):
             setup_d = {}
             try:
                 setup_d = json.loads(tr["setup_json"] or "{}")
             except Exception:
                 pass
-            exit_p = float(setup_d.get("last_ltp") or tr["max_price"] or tr["entry_price"] or 0.0)
+            fill = sell_fills.get(sym)
+            if fill and fill["avg_price"] > 0:
+                exit_p = float(fill["avg_price"])
+                exit_dt = str(fill.get("exit_date") or today)
+                setup_d["exit_price_source"] = "KITE_TRADE"
+                price_label = f"Kite trade fill @ ₹{exit_p:.2f}"
+            else:
+                exit_p = float(setup_d.get("last_ltp") or tr["max_price"] or tr["entry_price"] or 0.0)
+                exit_dt = today
+                setup_d["exit_price_source"] = "ESTIMATED_LTP"
+                price_label = f"est. @ ₹{exit_p:.2f}"
             entry_p = float(tr["entry_price"] or exit_p or 0.0)
             init_stop = float(tr["initial_stop"] or 0.0)
             risk_per_sh = (entry_p - init_stop) if (entry_p > init_stop > 0) else (entry_p * 0.08)
             rpnl = round((exit_p - entry_p) * int(tr["qty_open"] or 0), 2)
             rmult = round((exit_p - entry_p) / max(0.01, risk_per_sh), 2) if risk_per_sh > 0 else 0.0
             conn.execute(
-                "UPDATE trades SET status='CLOSED', exit_date=?, avg_exit_price=?, exit_reason='KITE_SOLD', qty_open=0, realized_pnl=?, r_multiple=?, last_update=? WHERE id=?",
-                (today, exit_p, rpnl, rmult, today, tr["id"]),
+                "UPDATE trades SET status='CLOSED', exit_date=?, avg_exit_price=?, exit_reason='KITE_SOLD', qty_open=0, realized_pnl=?, r_multiple=?, setup_json=?, last_update=? WHERE id=?",
+                (exit_dt, exit_p, rpnl, rmult, json.dumps(setup_d), today, tr["id"]),
             )
-            db.log_event(conn, today, sym, "EXIT", exit_p, tr["qty_open"],
-                         note=f"Closed by Kite Holdings sync (est. @ ₹{exit_p:.2f}, P&L ₹{rpnl:+,.0f})", trade_id=tr["id"])
+            db.log_event(conn, exit_dt, sym, "EXIT", exit_p, tr["qty_open"],
+                         note=f"Closed by Kite Holdings sync ({price_label}, P&L ₹{rpnl:+,.0f})", trade_id=tr["id"])
+            db.enroll_post_exit_tracking(
+                conn,
+                trade_id=int(tr["id"]),
+                symbol=sym,
+                exit_date=exit_dt,
+                exit_price=float(exit_p),
+                exit_qty=int(tr["qty_open"] or tr["qty_initial"] or 0),
+                exit_reason="KITE_SOLD",
+                entry_price=float(entry_p),
+                realized_pnl=float(rpnl),
+            )
             closed.append(sym)
 
     if added or closed:
@@ -3223,6 +3350,15 @@ def get_price_alerts(data_dir: str) -> str:
     history = db.get_price_alert_history(conn)
     conn.close()
     return json.dumps({"ok": True, "alerts": alerts, "history": history})
+
+
+def delete_post_exit_tracking(data_dir: str, track_id: int) -> str:
+    """Delete a post-exit 30-day tracker entry without removing the closed trade."""
+    root = setup_env(data_dir)
+    conn = db.connect(root / "data" / "paper" / "paper.db")
+    db.delete_post_exit_tracking(conn, int(track_id))
+    conn.close()
+    return json.dumps({"ok": True})
 
 
 if __name__ == "__main__":

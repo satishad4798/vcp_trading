@@ -370,6 +370,7 @@ object KiteConnectService {
             val holdingsArr = holdingsResp.optJSONArray("data") ?: JSONArray()
 
             val gttsJson = fetchGttsJson(apiKey, accessToken)
+            val tradesJson = fetchTradesJson(apiKey, accessToken)
 
             val dataDir = VcpApp.getDataDir(context)
             val py = Python.getInstance()
@@ -378,7 +379,8 @@ object KiteConnectService {
                 "sync_kite_holdings",
                 dataDir.absolutePath,
                 holdingsArr.toString(),
-                gttsJson
+                gttsJson,
+                tradesJson
             ).toString()
             val syncJson = JSONObject(syncStr)
             if (!syncJson.optBoolean("success", false)) {
@@ -442,6 +444,14 @@ object KiteConnectService {
         requestKite("GET", "/gtt/triggers", apiKey, accessToken).optJSONArray("data")?.toString() ?: "null"
     } catch (e: Exception) {
         Log.w(TAG, "GTT fetch failed: ${e.message}")
+        "null"
+    }
+
+    /** Same-day executed trades list as JSON, or "null" when unavailable (Python falls back to LTP estimate). */
+    private fun fetchTradesJson(apiKey: String, accessToken: String): String = try {
+        requestKite("GET", "/trades", apiKey, accessToken).optJSONArray("data")?.toString() ?: "null"
+    } catch (e: Exception) {
+        Log.w(TAG, "Trades fetch failed: ${e.message}")
         "null"
     }
 

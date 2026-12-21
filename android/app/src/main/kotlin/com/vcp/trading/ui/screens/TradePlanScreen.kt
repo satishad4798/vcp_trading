@@ -599,7 +599,8 @@ fun TradePlanScreen(
                         }
                     }
 
-                    if (tabCritNews.isNotEmpty()) {
+                    val showNewsBanners = statusJson?.optJSONObject("notification_prefs")?.optBoolean("show_news_banners", true) ?: true
+                    if (showNewsBanners && tabCritNews.isNotEmpty()) {
                         item {
                             GroupedNewsCard(
                                 titlePrefix = if (mode == "watchlist") "🚨 Watchlist Critical Alerts (±5%)" else "🚨 Plan Critical Alerts (±5%)",

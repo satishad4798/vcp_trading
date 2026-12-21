@@ -509,6 +509,8 @@ class SecurityHardeningSpecTest(unittest.TestCase):
             }),
             ("news_sentiment", {"headlines_json": '[{"title_hash":"h1","symbol":"MARINE","title":"Order"}]'}),
             ("agent/decide", {
+                "cycle_date": "2026-12-10", "starting_equity": "10,00,000", "max_alloc_inr": "1,00,000",
+                "market_context": "State: `STRONG`",
                 "config_version": 1, "market_state": "STRONG", "equity": "10,00,000", "cash": "9,50,000",
                 "open_count": 1, "max_positions": 10, "stop_pct": 5.0, "risk_per_trade_pct": 1.5,
                 "max_alloc_pct": 10.0, "max_atr_pct": 4.5, "min_vcp": 3, "min_rs": 70.0,
@@ -516,7 +518,7 @@ class SecurityHardeningSpecTest(unittest.TestCase):
                 "scale_in_trigger_r": 1.0, "partial_profit_r": 2.0,
                 "learned_rules": "- Firm 5% SL", "edge_scoreboard": "- STRONG|BUY|HIGH_VOL",
                 "sector_cooldowns": "- None", "recent_reflections": "- None",
-                "open_positions_json": "[]", "agent_watchlist_json": "[]", "candidates_json": "[]",
+                "open_positions_json": "[]", "candidates_json": "[]",
             }),
             ("agent/reflect", {
                 "symbol": "MARINE", "market_state": "STRONG", "entry_date": "2026-12-01", "entry_price": 460.0,
@@ -553,11 +555,18 @@ class NotificationPrefsSpecTest(unittest.TestCase):
         self.assertFalse(prefs["notify_ai_hold"])
         self.assertEqual(prefs["intraday_move_step_pct"], 2)
         self.assertTrue(prefs["include_news"])
+        self.assertTrue(prefs["show_news_banners"])
 
         updated = json.loads(
-            app_entry.set_notification_prefs(str(self.data_dir), True, 3, False)
+            app_entry.set_notification_prefs(str(self.data_dir), False, 3, False, False)
         )
-        self.assertTrue(updated["notify_ai_hold"])
+        self.assertFalse(updated["notify_ai_hold"])
+        self.assertEqual(updated["intraday_move_step_pct"], 3)
+        self.assertFalse(updated["include_news"])
+        self.assertFalse(updated["show_news_banners"])
+
+        st = json.loads(app_entry.get_status(str(self.data_dir)))
+        self.assertFalse(st["notification_prefs"]["show_news_banners"])
         self.assertEqual(updated["intraday_move_step_pct"], 3)
         self.assertFalse(updated["include_news"])
 
@@ -984,6 +993,138 @@ class GttTrailingAndDismissalSpecTest(unittest.TestCase):
         c.close()
         self.assertEqual(row2["qty_open"], 20)
         self.assertAlmostEqual(row2["entry_price"], 170.0, places=2)
+
+    def test_kite_sync_trade_plan_and_news_matching_guards(self):
+        import trade_plan
+        import real_monitor
+        from autonomous_agent.context_enricher import enrich_symbols_context, _truncate_sentence
+        from autonomous_agent.sector_map import resolve_symbol_sector
+
+        c = self._conn()
+        # 1. trade_plan.plan() must not KeyError on KITE_SYNC entries
+        c.execute(
+            "INSERT OR REPLACE INTO runs (run_date, market_state, status) VALUES ('2026-12-18', 'STRONG', 'OK')"
+        )
+        tid = c.execute(
+            """INSERT INTO trades (symbol, entry_type, entry_date, entry_price, qty_initial, qty_open, initial_stop, current_stop, pivot, status, account)
+               VALUES ('BLSE', 'KITE_SYNC', '2026-12-18', 166.73, 10, 10, 155.0, 155.0, 166.73, 'OPEN', 'REAL')"""
+        ).lastrowid
+        c.execute(
+            """INSERT INTO trade_events (run_date, trade_id, symbol, event, price, qty, note)
+               VALUES ('2026-12-18', ?, 'BLSE', 'ENTRY', 166.73, 10, 'Synced from Kite')""",
+            (tid,),
+        )
+        # 2. symbol_meta.sector preserved when real_monitor refreshes company_name
+        c.execute(
+            "INSERT OR REPLACE INTO symbol_meta (symbol, company_name, sector, updated_at) VALUES ('ENGINERSIN', 'Engineers India', 'INFRA', '2026-12-18')"
+        )
+        c.commit()
+
+        pl = trade_plan.plan(c, "2026-12-18", 1000000.0)
+        self.assertTrue(any(it["symbol"] == "BLSE" and "Kite" in it["why"][0] for it in pl["items"]))
+
+        real_monitor._get_or_update_company_names(c, ["ENGINERSIN"], quotes={"ENGINERSIN": {"long_name": "Engineers India Limited"}})
+        sec_row = c.execute("SELECT sector FROM symbol_meta WHERE symbol='ENGINERSIN'").fetchone()
+        self.assertEqual(sec_row["sector"], "INFRA")
+
+        # 3. ENGINERSIN must NOT match unrelated Ajax Engineering headline
+        self.assertFalse(real_monitor._headline_matches_symbol("ENGINERSIN", "Ajax Engineering shares jump 6.5% - CNBC-TV18", "Engineers India"))
+        self.assertTrue(real_monitor._headline_matches_symbol("ENGINERSIN", "Engineers India bags Rs 500 Cr order", "Engineers India"))
+
+        # 4. context_enricher reads symbol_meta (not stock_meta) and truncates cleanly at sentence boundary
+        c.execute(
+            """INSERT INTO seen_news (title_hash, symbol, title, pub_date, first_seen, sentiment, is_critical, is_high_impact, dismissed)
+               VALUES ('h_eng_bad', 'ENGINERSIN', 'Ajax Engineering shares jump 6.5%', '2026-12-18', '2026-12-18T10:00:00', 'POSITIVE', 1, 1, 0)"""
+        )
+        c.commit()
+        ctx = enrich_symbols_context(c, ["ENGINERSIN"], reference_date="2026-12-18")
+        self.assertEqual(ctx["ENGINERSIN"]["news_alerts"], [])
+        trimmed = _truncate_sentence("Strong revenue growth in defense electronics. Order book rose 40% YoY with steady margins and cash conversion.", 50)
+        self.assertEqual(trimmed, "Strong revenue growth in defense electronics.")
+
+        # 5. Expanded sector map resolves key NSE leaders instead of BROAD
+        for sym, expected in [("AZAD", "DEFENCE"), ("ASTRAMICRO", "DEFENCE"), ("CYIENTDLM", "DEFENCE"), ("AEGISLOG", "ENERGY"), ("WHEELS", "AUTO"), ("MBAPL", "CHEMICALS")]:
+            got, _ = resolve_symbol_sector(c, sym)
+            self.assertEqual(got, expected, f"{sym} mapped to {got}")
+        c.close()
+
+    def test_sync_kite_holdings_uses_exact_sell_trade_fills_for_profit(self):
+        c = self._conn()
+        c.execute(
+            """INSERT INTO trades (symbol, entry_type, entry_date, entry_price, qty_initial, qty_open, initial_stop, current_stop, pivot, setup_json, status, account)
+               VALUES ('MANIPALHOS', 'KITE_SYNC', '2026-12-10', 100.0, 10, 10, 90.0, 90.0, 100.0, '{"last_ltp":105.0}', 'OPEN', 'REAL')"""
+        )
+        c.commit()
+        c.close()
+
+        # Sold in 2 CNC chunks (4 @ 110 + 6 @ 120 = weighted avg 116.0); MIS trade must be ignored
+        trades_json = json.dumps([
+            {"tradingsymbol": "MANIPALHOS", "transaction_type": "SELL", "product": "CNC", "quantity": 4, "average_price": 110.0, "fill_timestamp": "2026-12-22 10:15:00"},
+            {"tradingsymbol": "MANIPALHOS", "transaction_type": "SELL", "product": "CNC", "quantity": 6, "average_price": 120.0, "fill_timestamp": "2026-12-22 11:05:00"},
+            {"tradingsymbol": "MANIPALHOS", "transaction_type": "SELL", "product": "MIS", "quantity": 50, "average_price": 200.0, "fill_timestamp": "2026-12-22 12:00:00"},
+        ])
+        # Even with empty holdings (last position sold), exact SELL fill closes it accurately
+        res = json.loads(app_entry.sync_kite_holdings(self.d, "[]", "null", trades_json))
+        self.assertTrue(res["success"])
+        self.assertEqual(res["closed"], ["MANIPALHOS"])
+
+        c = self._conn()
+        tr = c.execute("SELECT status, avg_exit_price, realized_pnl, r_multiple, exit_date, setup_json FROM trades WHERE symbol='MANIPALHOS'").fetchone()
+        c.close()
+        self.assertEqual(tr["status"], "CLOSED")
+        self.assertAlmostEqual(tr["avg_exit_price"], 116.0, places=2)
+        self.assertAlmostEqual(tr["realized_pnl"], 160.0, places=2)
+        self.assertAlmostEqual(tr["r_multiple"], 1.6, places=2)
+        self.assertEqual(tr["exit_date"], "2026-12-22")
+        self.assertEqual(json.loads(tr["setup_json"])["exit_price_source"], "KITE_TRADE")
+
+    def test_post_exit_tracking_enrolls_updates_freezes_and_deletes(self):
+        c = self._conn()
+        # Enroll via Kite full close
+        c.execute(
+            """INSERT INTO trades (symbol, entry_type, entry_date, entry_price, qty_initial, qty_open, initial_stop, current_stop, pivot, setup_json, status, account)
+               VALUES ('EXITED', 'KITE_SYNC', '2026-12-01', 100.0, 10, 10, 92.0, 92.0, 100.0, '{"last_ltp":110.0}', 'OPEN', 'REAL')"""
+        )
+        c.commit()
+        c.close()
+
+        trades_json = json.dumps([
+            {"tradingsymbol": "EXITED", "transaction_type": "SELL", "product": "CNC", "quantity": 10, "average_price": 110.0, "fill_timestamp": "2026-12-10 10:00:00"}
+        ])
+        res = json.loads(app_entry.sync_kite_holdings(self.d, "[]", "null", trades_json))
+        self.assertTrue(res["success"])
+
+        c = self._conn()
+        rows = db.get_post_exit_tracking(c, active_only=True)
+        self.assertEqual(len(rows), 1)
+        tid = rows[0]["id"]
+        self.assertEqual(rows[0]["symbol"], "EXITED")
+        self.assertEqual(rows[0]["track_until"], "2027-01-09")
+
+        # Price moves up to 121 (+10% -> SOLD EARLY), then down to 104.5 (-5% -> GOOD EXIT) on Day 30 -> DONE
+        db.update_post_exit_price(c, tid, 121.0, "2026-12-15", "2026-12-15T11:00:00")
+        db.update_post_exit_price(c, tid, 104.5, "2027-01-09", "2027-01-09T11:00:00")
+        c.commit()
+        r_done = db.get_post_exit_tracking(c, active_only=False)[0]
+        self.assertEqual(r_done["status"], "DONE")
+        self.assertAlmostEqual(r_done["high_after_exit"], 121.0, places=2)
+        self.assertAlmostEqual(r_done["low_after_exit"], 104.5, places=2)
+        c.close()
+
+        st = json.loads(app_entry.get_status(self.d))
+        pe = st["post_exit_tracking"][0]
+        self.assertEqual(pe["verdict"], "GOOD EXIT")
+        self.assertAlmostEqual(pe["change_pct"], -5.0, places=2)
+        self.assertAlmostEqual(pe["delta_inr"], -55.0, places=2)
+
+        # Delete removes tracker without removing closed trade history
+        del_res = json.loads(app_entry.delete_post_exit_tracking(self.d, tid))
+        self.assertTrue(del_res["ok"])
+        c = self._conn()
+        self.assertEqual(db.get_post_exit_tracking(c, active_only=False), [])
+        closed_cnt = c.execute("SELECT COUNT(*) FROM trades WHERE symbol='EXITED' AND status='CLOSED'").fetchone()[0]
+        c.close()
+        self.assertEqual(closed_cnt, 1)
 
 
 if __name__ == "__main__":

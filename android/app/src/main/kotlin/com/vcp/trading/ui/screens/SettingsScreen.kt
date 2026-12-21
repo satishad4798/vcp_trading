@@ -71,9 +71,9 @@ fun SettingsScreen(
 
     val dataDir = remember { VcpApp.getDataDir(context) }
 
-    var notifyAiHold by remember { mutableStateOf(false) }
     var moveStepPct by remember { mutableIntStateOf(2) }
     var includeNewsAlerts by remember { mutableStateOf(true) }
+    var showNewsBanners by remember { mutableStateOf(true) }
 
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
@@ -82,22 +82,24 @@ fun SettingsScreen(
                     .callAttr("get_notification_prefs", dataDir.absolutePath).toString()
                 val obj = JSONObject(res)
                 withContext(Dispatchers.Main) {
-                    notifyAiHold = obj.optBoolean("notify_ai_hold", false)
                     moveStepPct = obj.optInt("intraday_move_step_pct", 2)
                     includeNewsAlerts = obj.optBoolean("include_news", true)
+                    showNewsBanners = obj.optBoolean("show_news_banners", true)
                 }
             } catch (_: Exception) {}
         }
     }
 
-    fun saveNotifPrefs(hold: Boolean, step: Int, news: Boolean) {
-        notifyAiHold = hold
+    fun saveNotifPrefs(step: Int, news: Boolean, banners: Boolean) {
         moveStepPct = step
         includeNewsAlerts = news
+        showNewsBanners = banners
         scope.launch(Dispatchers.IO) {
             try {
                 Python.getInstance().getModule("app_entry")
-                    .callAttr("set_notification_prefs", dataDir.absolutePath, hold, step, news)
+                    .callAttr("set_notification_prefs", dataDir.absolutePath, false, step, news, banners)
+                com.vcp.trading.sync.DriveSyncManager.pushIfEnabledAsync(context, "notif_prefs")
+                withContext(Dispatchers.Main) { bridge?.notifyRefresh() }
             } catch (_: Exception) {}
         }
     }
@@ -209,26 +211,11 @@ fun SettingsScreen(
                         listOf(0 to "Off", 1 to "±1%", 2 to "±2%", 3 to "±3%").forEach { (step, label) ->
                             FilterChip(
                                 selected = moveStepPct == step,
-                                onClick = { saveNotifPrefs(notifyAiHold, step, includeNewsAlerts) },
+                                onClick = { saveNotifPrefs(step, includeNewsAlerts, showNewsBanners) },
                                 label = { Text(label, fontSize = 12.sp) },
                                 modifier = Modifier.weight(1f)
                             )
                         }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("AI \"HOLD\" Notifications", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
-                            Text("Off = notify only on EXIT / SELL / TRIM", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Switch(
-                            checked = notifyAiHold,
-                            onCheckedChange = { saveNotifPrefs(it, moveStepPct, includeNewsAlerts) }
-                        )
                     }
 
                     Row(
@@ -242,7 +229,22 @@ fun SettingsScreen(
                         }
                         Switch(
                             checked = includeNewsAlerts,
-                            onCheckedChange = { saveNotifPrefs(notifyAiHold, moveStepPct, it) }
+                            onCheckedChange = { saveNotifPrefs(moveStepPct, it, showNewsBanners) }
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Show News Banners", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                            Text("Display news cards on Holdings, Plan & Watch", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(
+                            checked = showNewsBanners,
+                            onCheckedChange = { saveNotifPrefs(moveStepPct, includeNewsAlerts, it) }
                         )
                     }
 

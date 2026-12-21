@@ -18,6 +18,8 @@ def make_setup_bucket(market_state: str, setup: dict | None = None) -> str:
     act = str(setup.get("action") or "").upper()
     if act == "BUY":
         act_tag = "BUY"
+    elif act.startswith("BUY") and "WEAK" in act:
+        act_tag = "BUY_WEAK"
     elif act == "WAIT-TRIGGER":
         act_tag = "WAIT_TRIG"
     else:

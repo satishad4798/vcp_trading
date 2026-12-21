@@ -240,6 +240,26 @@ CREATE TABLE IF NOT EXISTS price_alert_history (
     triggered_at TEXT NOT NULL,
     message TEXT DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS post_exit_tracking (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    trade_id INTEGER UNIQUE,
+    symbol TEXT NOT NULL,
+    exit_date TEXT NOT NULL,
+    exit_price REAL NOT NULL,
+    exit_qty INTEGER NOT NULL,
+    exit_reason TEXT DEFAULT 'CLOSED',
+    entry_price REAL DEFAULT 0.0,
+    realized_pnl REAL DEFAULT 0.0,
+    track_until TEXT NOT NULL,
+    last_price REAL NOT NULL,
+    high_after_exit REAL NOT NULL,
+    low_after_exit REAL NOT NULL,
+    high_date TEXT DEFAULT '',
+    low_date TEXT DEFAULT '',
+    last_checked_at TEXT DEFAULT '',
+    status TEXT DEFAULT 'ACTIVE',
+    created_at TEXT NOT NULL
+);
 """
 
 
@@ -520,3 +540,91 @@ def get_price_alert_history(conn: sqlite3.Connection, limit: int = 100) -> list[
         return [dict(r) for r in rows]
     except Exception:
         return []
+
+
+def enroll_post_exit_tracking(
+    conn: sqlite3.Connection,
+    trade_id: int,
+    symbol: str,
+    exit_date: str,
+    exit_price: float,
+    exit_qty: int,
+    exit_reason: str = "CLOSED",
+    entry_price: float = 0.0,
+    realized_pnl: float = 0.0,
+    days: int = 30,
+) -> None:
+    from datetime import datetime, timedelta
+    sym = str(symbol or "").upper().strip()
+    px = float(exit_price or 0.0)
+    qty = int(exit_qty or 0)
+    if not sym or px <= 0 or qty <= 0:
+        return
+    try:
+        ex_dt = datetime.strptime(str(exit_date)[:10], "%Y-%m-%d").date()
+    except Exception:
+        ex_dt = datetime.now().date()
+    ex_str = ex_dt.strftime("%Y-%m-%d")
+    until_str = (ex_dt + timedelta(days=int(days))).strftime("%Y-%m-%d")
+    now_iso = datetime.now().isoformat(timespec="seconds")
+    conn.execute(
+        """INSERT OR IGNORE INTO post_exit_tracking
+           (trade_id, symbol, exit_date, exit_price, exit_qty, exit_reason, entry_price, realized_pnl,
+            track_until, last_price, high_after_exit, low_after_exit, high_date, low_date,
+            last_checked_at, status, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?)""",
+        (
+            int(trade_id), sym, ex_str, round(px, 2), qty, str(exit_reason or "CLOSED"),
+            round(float(entry_price or 0.0), 2), round(float(realized_pnl or 0.0), 2),
+            until_str, round(px, 2), round(px, 2), round(px, 2), ex_str, ex_str, now_iso, now_iso,
+        ),
+    )
+
+
+def get_post_exit_tracking(conn: sqlite3.Connection, active_only: bool = False) -> list[dict]:
+    try:
+        q = "SELECT * FROM post_exit_tracking"
+        if active_only:
+            q += " WHERE status='ACTIVE'"
+        q += " ORDER BY CASE WHEN status='ACTIVE' THEN 0 ELSE 1 END, exit_date DESC, id DESC"
+        return [dict(r) for r in conn.execute(q).fetchall()]
+    except Exception:
+        return []
+
+
+def update_post_exit_price(
+    conn: sqlite3.Connection,
+    track_id: int,
+    ltp: float,
+    today_iso: str,
+    now_ts: str,
+) -> None:
+    px = float(ltp or 0.0)
+    if px <= 0:
+        return
+    row = conn.execute("SELECT * FROM post_exit_tracking WHERE id=?", (int(track_id),)).fetchone()
+    if not row or row["status"] != "ACTIVE":
+        return
+    high_px = float(row["high_after_exit"] or px)
+    low_px = float(row["low_after_exit"] or px)
+    high_dt = str(row["high_date"] or today_iso)
+    low_dt = str(row["low_date"] or today_iso)
+    if px >= high_px:
+        high_px = px
+        high_dt = today_iso
+    if low_px <= 0 or px <= low_px:
+        low_px = px
+        low_dt = today_iso
+    new_status = "DONE" if str(today_iso)[:10] >= str(row["track_until"] or "")[:10] else "ACTIVE"
+    conn.execute(
+        """UPDATE post_exit_tracking
+           SET last_price=?, high_after_exit=?, low_after_exit=?, high_date=?, low_date=?,
+               last_checked_at=?, status=?
+           WHERE id=?""",
+        (round(px, 2), round(high_px, 2), round(low_px, 2), high_dt, low_dt, now_ts, new_status, int(track_id)),
+    )
+
+
+def delete_post_exit_tracking(conn: sqlite3.Connection, track_id: int) -> None:
+    conn.execute("DELETE FROM post_exit_tracking WHERE id=?", (int(track_id),))
+    conn.commit()

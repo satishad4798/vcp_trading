@@ -59,8 +59,13 @@ COMMON_SYMBOL_SECTORS: dict[str, str] = {
     "TATAPOWER": "ENERGY", "BPCL": "ENERGY", "IOC": "ENERGY", "GAIL": "ENERGY",
     "HAL": "DEFENCE", "BEL": "DEFENCE", "MAZDOCK": "DEFENCE", "COCHINSHIP": "DEFENCE",
     "GRSE": "DEFENCE", "BDL": "DEFENCE", "SOLARINDS": "DEFENCE", "DATAPATTNS": "DEFENCE",
+    "AZAD": "DEFENCE", "ASTRAMICRO": "DEFENCE", "CYIENTDLM": "DEFENCE", "PARAS": "DEFENCE",
     "LT": "INFRA", "SIEMENS": "INFRA", "ABB": "INFRA", "CGPOWER": "INFRA",
-    "CUMMINSIND": "INFRA", "MARINE": "INFRA", "THERMAX": "INFRA",
+    "CUMMINSIND": "INFRA", "MARINE": "INFRA", "THERMAX": "INFRA", "ENGINERSIN": "INFRA",
+    "AEGISLOG": "ENERGY", "WHEELS": "AUTO", "ASKAUTOLTD": "AUTO", "GABRIEL": "AUTO",
+    "MBAPL": "CHEMICALS", "FCL": "CHEMICALS", "TATVA": "CHEMICALS", "DEEPAKNTR": "CHEMICALS",
+    "RADICO": "FMCG", "UNITDSPR": "FMCG", "SKYGOLD": "CONSUMER", "ARVIND": "CONSUMER",
+    "SUNFLAG": "METAL",
     "ITC": "FMCG", "HINDUNILVR": "FMCG", "NESTLEIND": "FMCG", "BRITANNIA": "FMCG",
     "TITAN": "CONSUMER", "TRENT": "CONSUMER", "DIXON": "CONSUMER", "ASIANPAINT": "CONSUMER",
     "DLF": "REALTY", "GODREJPROP": "REALTY", "OBEROIRLTY": "REALTY", "PRESTIGE": "REALTY",
@@ -72,13 +77,13 @@ _NAME_HINTS: tuple[tuple[tuple[str, ...], str], ...] = (
     (("bank",), "BANK"),
     (("finance", "finserv", "capital", "housing fin", "credit"), "FINANCE"),
     (("pharma", "laborator", "biotech", "med", "healthcare", "hospital"), "PHARMA"),
-    (("auto", "motor", "tyre", "tractor"), "AUTO"),
-    (("steel", "metal", "alumin", "copper", "mining"), "METAL"),
-    (("power", "energy", "petro", "oil", "gas", "solar"), "ENERGY"),
-    (("defence", "defense", "aerospace", "ship", "dynamics"), "DEFENCE"),
+    (("auto", "motor", "tyre", "tractor", "wheel"), "AUTO"),
+    (("steel", "metal", "alumin", "copper", "mining", "iron"), "METAL"),
+    (("power", "energy", "petro", "oil", "gas", "solar", "logistics", "terminal"), "ENERGY"),
+    (("defence", "defense", "aerospace", "ship", "dynamics", "microwave", "radar"), "DEFENCE"),
     (("realty", "estate", "infra", "construct", "engineering", "electric"), "INFRA"),
-    (("chem", "fertil"), "CHEMICALS"),
-    (("fmcg", "food", "beverag", "consumer"), "FMCG"),
+    (("chem", "fertil", "agro", "fineotex"), "CHEMICALS"),
+    (("fmcg", "food", "beverag", "consumer", "spirit", "distill", "jewel", "gold", "textile"), "FMCG"),
 )
 
 
@@ -104,7 +109,7 @@ def resolve_symbol_sector(conn: sqlite3.Connection, symbol: str) -> tuple[str, s
         if row:
             company_name = (row["company_name"] if hasattr(row, "keys") else row[0]) or ""
             sec = ((row["sector"] if hasattr(row, "keys") else row[1]) or "").strip().upper()
-            if sec:
+            if sec and sec != "BROAD":
                 return sec, SECTOR_TO_INDEX.get(sec, "^NSEI")
     except sqlite3.OperationalError:
         pass
@@ -119,7 +124,7 @@ def resolve_symbol_sector(conn: sqlite3.Connection, symbol: str) -> tuple[str, s
         conn.execute(
             """INSERT INTO symbol_meta (symbol, company_name, sector, updated_at)
                VALUES (?, ?, ?, ?)
-               ON CONFLICT(symbol) DO UPDATE SET sector=CASE WHEN COALESCE(sector,'')='' THEN excluded.sector ELSE sector END,
+               ON CONFLICT(symbol) DO UPDATE SET sector=CASE WHEN COALESCE(sector,'')='' OR UPPER(sector)='BROAD' THEN excluded.sector ELSE sector END,
                updated_at=excluded.updated_at""",
             (sym, company_name, sec, datetime.now().isoformat(timespec="seconds")),
         )

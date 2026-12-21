@@ -27,7 +27,13 @@ def get_last_gemini_error() -> str:
     return _LAST_GEMINI_ERROR
 
 
-def call_gemini_json(api_key: str, prompt: str, model: str = "gemini-3.5-flash-lite") -> dict | None:
+def call_gemini_json(
+    api_key: str,
+    prompt: str,
+    model: str = "gemini-flash-lite-latest",
+    system_instruction: str | None = None,
+    max_output_tokens: int | None = None,
+) -> dict | None:
     """Invoke Gemini generateContent and parse JSON object response safely."""
     global _LAST_GEMINI_ERROR
     _LAST_GEMINI_ERROR = ""
@@ -38,32 +44,60 @@ def call_gemini_json(api_key: str, prompt: str, model: str = "gemini-3.5-flash-l
     models_to_try = []
     for candidate in (
         model,
-        "gemini-3.5-flash-lite",
         "gemini-flash-lite-latest",
+        "gemini-3.5-flash-lite",
+        "gemini-3.7-flash",
+        "gemini-3.6-flash",
         "gemini-3.5-flash",
         "gemini-flash-latest",
-        "gemini-2.5-flash",
         "gemini-3.8-flash",
     ):
         if candidate and candidate not in models_to_try:
             models_to_try.append(candidate)
     for m_name in models_to_try:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{m_name}:generateContent?key={key}"
-        gen_cfg: dict = {"temperature": 0.2, "responseMimeType": "application/json"}
-        if "2.5" in m_name:
-            gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
-        payload = json.dumps({
+        gen_cfg: dict = {
+            "temperature": 0.2,
+            "responseMimeType": "application/json",
+        }
+        if max_output_tokens is not None:
+            gen_cfg["maxOutputTokens"] = int(max_output_tokens)
+        req_body: dict = {
             "contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": gen_cfg,
-        }).encode("utf-8")
+        }
+        if system_instruction:
+            req_body["systemInstruction"] = {"parts": [{"text": system_instruction}]}
+        payload = json.dumps(req_body).encode("utf-8")
+        timeout_s = 20 if "lite" in m_name else 30
         req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
         try:
-            with urllib.request.urlopen(req, timeout=45) as resp:
+            with urllib.request.urlopen(req, timeout=timeout_s) as resp:
                 body = json.loads(resp.read().decode("utf-8"))
-            text = body["candidates"][0]["content"]["parts"][0]["text"]
-            text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text.strip())
+            cand = (body.get("candidates") or [None])[0]
+            if not isinstance(cand, dict):
+                _LAST_GEMINI_ERROR = f"{m_name}: empty candidates response"
+                continue
+            finish_reason = str(cand.get("finishReason") or "")
+            parts = (cand.get("content") or {}).get("parts") or []
+            text_chunks = [
+                str(p.get("text") or "")
+                for p in parts
+                if isinstance(p, dict) and not p.get("thought") and p.get("text")
+            ]
+            text = "\n".join(text_chunks).strip()
+            if finish_reason == "MAX_TOKENS":
+                _LAST_GEMINI_ERROR = f"{m_name}: output truncated (MAX_TOKENS)"
+                continue
+            if not text:
+                _LAST_GEMINI_ERROR = f"{m_name}: empty text response ({finish_reason or 'NO_REASON'})"
+                continue
+            text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text)
             m = re.search(r"\{.*\}", text, re.S)
             return json.loads(m.group(0) if m else text)
+        except json.JSONDecodeError as exc:
+            _LAST_GEMINI_ERROR = f"{m_name}: invalid JSON ({exc})"
+            continue
         except urllib.error.HTTPError as exc:
             err_body = ""
             try:
@@ -72,7 +106,7 @@ def call_gemini_json(api_key: str, prompt: str, model: str = "gemini-3.5-flash-l
                 pass
             _LAST_GEMINI_ERROR = f"HTTP {exc.code} ({m_name}): {err_body or exc.reason}"
             if exc.code in (429, 503):
-                time.sleep(1.0)
+                time.sleep(0.8)
                 continue
             if exc.code in (404, 500, 502, 504):
                 continue
@@ -81,8 +115,8 @@ def call_gemini_json(api_key: str, prompt: str, model: str = "gemini-3.5-flash-l
             _LAST_GEMINI_ERROR = f"{m_name}: {str(exc)[:160]}"
             continue
         except Exception as exc:
-            _LAST_GEMINI_ERROR = str(exc)[:180]
-            return None
+            _LAST_GEMINI_ERROR = f"{m_name}: {str(exc)[:180]}"
+            continue
     return None
 
 

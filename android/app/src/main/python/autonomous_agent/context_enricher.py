@@ -47,6 +47,22 @@ def _headline_is_valid(sym: str, title: str, company_name: str = "") -> bool:
         return sym.lower() in (title or "").lower()
 
 
+def _truncate_sentence(text: str, max_len: int) -> str:
+    """Trim text cleanly at a sentence boundary (or word boundary) without mid-word clipping."""
+    s = " ".join(str(text or "").split()).strip()
+    if len(s) <= max_len:
+        return s
+    head = s[:max_len]
+    for sep in (". ", "; ", "! ", "? "):
+        idx = head.rfind(sep)
+        if idx >= int(max_len * 0.45):
+            return head[: idx + 1].strip()
+    ws = head.rfind(" ")
+    if ws >= int(max_len * 0.5):
+        return head[:ws].rstrip(" ,;:-") + "…"
+    return head.rstrip(" ,;:-") + "…"
+
+
 def enrich_symbols_context(
     conn: sqlite3.Connection,
     symbols: list[str],
@@ -83,15 +99,14 @@ def enrich_symbols_context(
 
     # Best-effort company name lookup so `_headline_matches_symbol` avoids false-positive RSS spillover
     company_names: dict[str, str] = {}
-    for tbl in ("stock_meta", "signals"):
-        try:
-            for r in conn.execute(f"SELECT symbol, company_name FROM {tbl} WHERE UPPER(symbol) IN ({placeholders})", query_syms).fetchall():
-                sym = _clean_symbol(r["symbol"] if hasattr(r, "keys") else r[0])
-                cn = (r["company_name"] if hasattr(r, "keys") else r[1]) or ""
-                if sym and cn and sym not in company_names:
-                    company_names[sym] = cn
-        except sqlite3.OperationalError:
-            pass
+    try:
+        for r in conn.execute(f"SELECT symbol, company_name FROM symbol_meta WHERE UPPER(symbol) IN ({placeholders})", query_syms).fetchall():
+            sym = _clean_symbol(r["symbol"] if hasattr(r, "keys") else r[0])
+            cn = (r["company_name"] if hasattr(r, "keys") else r[1]) or ""
+            if sym and cn and sym not in company_names:
+                company_names[sym] = cn
+    except sqlite3.OperationalError:
+        pass
 
     # 1. Read seen_news (non-dismissed, symbol-verified, within freshness window)
     try:
@@ -140,7 +155,7 @@ def enrich_symbols_context(
                         "sentiment": sentiment or "NEUTRAL",
                         "is_critical": is_critical,
                         "is_high_impact": is_high_impact,
-                        "summary": summary[:240],
+                        "summary": _truncate_sentence(summary, 200),
                         "pub_date": pub_date,
                         "age_days": age_days,
                     }
@@ -178,8 +193,8 @@ def enrich_symbols_context(
             if not stale:
                 entry["ai_grade"] = (row["grade"] if hasattr(row, "keys") else row[2]) or ""
                 entry["ai_verdict"] = (row["verdict"] if hasattr(row, "keys") else row[3]) or ""
-                entry["earnings_catalyst"] = ((row["earnings_financials"] if hasattr(row, "keys") else row[4]) or "")[:320]
-                entry["news_catalysts"] = ((row["news_catalysts"] if hasattr(row, "keys") else row[5]) or "")[:240]
+                entry["earnings_catalyst"] = _truncate_sentence(row["earnings_financials"] if hasattr(row, "keys") else row[4], 260)
+                entry["news_catalysts"] = _truncate_sentence(row["news_catalysts"] if hasattr(row, "keys") else row[5], 200)
     except sqlite3.OperationalError:
         pass
 
@@ -216,7 +231,7 @@ def enrich_symbols_context(
             if not entry["ai_verdict"] and not entry["report_is_stale"]:
                 entry["ai_verdict"] = (row["verdict"] if hasattr(row, "keys") else row[3]) or ""
             if not entry["earnings_catalyst"] and not entry["report_is_stale"]:
-                entry["earnings_catalyst"] = ((row["catalyst"] if hasattr(row, "keys") else row[4]) or "")[:320]
+                entry["earnings_catalyst"] = _truncate_sentence(row["catalyst"] if hasattr(row, "keys") else row[4], 260)
     except sqlite3.OperationalError:
         pass
 

@@ -116,10 +116,17 @@ def plan(conn, d: str, capital: float) -> dict:
             s = {**setup, **sig.get(sym, {})}
             pos, cau = setup_reasons(s)
             risk_ps = t["entry_price"] - t["initial_stop"]
-            trig = {"BUY": f"Broke out above the pivot {_f(t['pivot'])} with strong volume - the VCP buy signal.",
-                    "BUY_WEAKVOL": f"Broke above the pivot {_f(t['pivot'])} but on weak volume - so only a HALF position.",
-                    "BUY_STOP": f"Buy-stop at the pivot was triggered on strong volume ({setup.get('fill_vol_ratio', '?')}x "
-                                "projected) - breakout confirmed."}[t["entry_type"]]
+            trig = {
+                "BUY": f"Broke out above the pivot {_f(t['pivot'])} with strong volume - the VCP buy signal.",
+                "BUY_WEAKVOL": f"Broke above the pivot {_f(t['pivot'])} but on weak volume - so only a HALF position.",
+                "BUY_STOP": f"Buy-stop at the pivot was triggered on strong volume ({setup.get('fill_vol_ratio', '?')}x "
+                            "projected) - breakout confirmed.",
+                "KITE_SYNC": f"Synced live holding from Kite at average {_f(t['entry_price'])}.",
+                "MANUAL": f"Manually logged holding at {_f(t['entry_price'])}.",
+            }.get(
+                t["entry_type"],
+                f"Entry ({t['entry_type'] or 'UNKNOWN'}) recorded at {_f(t['entry_price'])}.",
+            )
             items.append({
                 "action": "BUY" if t["entry_type"] != "BUY_WEAKVOL" else "BUY (half)", "symbol": sym,
                 "order": (f"Buy {t['qty_initial']} @ ~{_f(t['entry_price'])} · stop {_f(t['initial_stop'])} "

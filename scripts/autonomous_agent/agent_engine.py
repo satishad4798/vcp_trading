@@ -1,6 +1,7 @@
 """Core Autonomous Swing Trading Agent Engine (Isolated from Real/Manual Trading)."""
 from __future__ import annotations
 
+import html as html_lib
 import json
 import math
 import sqlite3
@@ -18,6 +19,96 @@ from .config_manager import get_active_config, reset_to_baseline  # noqa: E402
 from .context_enricher import enrich_symbols_context  # noqa: E402
 from .reflection_engine import call_gemini_json, reflect_on_closed_trade  # noqa: E402
 from .reward_engine import evaluate_missed_watch_outcomes, get_candidate_reward_adjustment  # noqa: E402
+from .sector_map import resolve_symbol_sector  # noqa: E402
+
+
+def _fmt_inr(value: float) -> str:
+    """Format amount with single-line Indian grouping (e.g. 1000000 -> 10,00,000)."""
+    n = int(round(abs(float(value or 0.0))))
+    sign = "-" if float(value or 0.0) < 0 else ""
+    s = str(n)
+    if len(s) <= 3:
+        return f"{sign}{s}"
+    last3 = s[-3:]
+    rest = s[:-3]
+    parts = []
+    while len(rest) > 2:
+        parts.insert(0, rest[-2:])
+        rest = rest[:-2]
+    if rest:
+        parts.insert(0, rest)
+    return f"{sign}{','.join(parts)},{last3}"
+
+
+def _market_context_text(conn: sqlite3.Connection, market_state: str, cycle_date: str) -> str:
+    """Return compact market breadth + recent MACRO alerts string."""
+    parts = [f"State: `{market_state}`"]
+    try:
+        run = conn.execute(
+            "SELECT run_date, bench_close, universe, vol_fraction FROM runs WHERE run_date<=? ORDER BY run_date DESC LIMIT 1",
+            (cycle_date or "9999-12-31",),
+        ).fetchone()
+        if run:
+            if run["bench_close"]:
+                parts.append(f"Nifty: `{float(run['bench_close']):,.1f}`")
+            if run["universe"]:
+                parts.append(f"Universe: `{int(run['universe'])}`")
+            if run["vol_fraction"] is not None and float(run["vol_fraction"]) > 0:
+                parts.append(f"VolFrac: `{float(run['vol_fraction']):.2f}`")
+    except sqlite3.OperationalError:
+        pass
+    line = " | ".join(parts)
+    macro_lines: list[str] = []
+    try:
+        rows = conn.execute(
+            """SELECT title, sentiment, is_critical, COALESCE(first_seen, pub_date, '') AS dt
+               FROM seen_news
+               WHERE UPPER(symbol)='MACRO' AND COALESCE(dismissed, 0)=0
+               ORDER BY dt DESC LIMIT 3"""
+        ).fetchall()
+        for r in rows:
+            dt_s = str(r["dt"] or "")[:10]
+            if dt_s and cycle_date and len(cycle_date) >= 10:
+                try:
+                    age = (datetime.strptime(cycle_date[:10], "%Y-%m-%d").date() - datetime.strptime(dt_s, "%Y-%m-%d").date()).days
+                    if age > 4 or age < -1:
+                        continue
+                except Exception:
+                    pass
+            title = html_lib.unescape(" ".join(str(r["title"] or "").split()))[:110]
+            tag = "CRIT " if r["is_critical"] else ""
+            sent = str(r["sentiment"] or "").upper()
+            if title:
+                macro_lines.append(f"  - [{tag}{sent or 'MACRO'}] {title}")
+    except sqlite3.OperationalError:
+        pass
+    if macro_lines:
+        return line + "\n  - Macro Headlines:\n" + "\n".join(macro_lines)
+    return line
+
+
+def _slim_news_alerts(alerts: list[dict] | None) -> list[dict]:
+    out = []
+    for n in (alerts or [])[:2]:
+        item: dict = {"title": str(n.get("title") or "")[:140]}
+        sent = str(n.get("sentiment") or "").upper()
+        if sent and sent != "NEUTRAL":
+            item["sentiment"] = sent
+        if n.get("is_critical"):
+            item["critical"] = True
+        if n.get("age_days") is not None:
+            item["age_d"] = int(n["age_days"])
+        out.append(item)
+    return out
+
+
+def _days_between(start_iso: str | None, end_iso: str | None) -> int | None:
+    try:
+        d0 = datetime.strptime(str(start_iso or "")[:10], "%Y-%m-%d").date()
+        d1 = datetime.strptime(str(end_iso or "")[:10], "%Y-%m-%d").date()
+        return max(0, (d1 - d0).days)
+    except Exception:
+        return None
 
 
 def _get_conn(data_dir: str) -> sqlite3.Connection:
@@ -36,7 +127,7 @@ def _latest_market_context(conn: sqlite3.Connection) -> tuple[str, str, dict[str
     market_state = run["market_state"] if run else "UNKNOWN"
     sig_rows = conn.execute(
         """SELECT symbol, action, close, pivot, entry, stop, stop_pct, rs, contractions,
-                  n_contractions, vol_dryup, vol_ratio, base_days, bo_days, vcp_score, note
+                  n_contractions, last_contraction, vol_dryup, vol_ratio, base_days, bo_days, vcp_score, note
            FROM signals WHERE run_date=? ORDER BY vcp_score DESC, rs DESC""",
         (run_date,),
     ).fetchall()
@@ -65,7 +156,7 @@ def _latest_market_context(conn: sqlite3.Connection) -> tuple[str, str, dict[str
         if len(recent_dates) > 1:
             hist_rows = conn.execute(
                 """SELECT symbol, action, close, pivot, entry, stop, stop_pct, rs, contractions,
-                          n_contractions, vol_dryup, vol_ratio, base_days, bo_days, vcp_score, note
+                          n_contractions, last_contraction, vol_dryup, vol_ratio, base_days, bo_days, vcp_score, note
                    FROM signals
                    WHERE run_date < ? AND run_date >= ? AND action IN ('BUY', 'WAIT-TRIGGER')
                    ORDER BY run_date DESC""",
@@ -109,6 +200,7 @@ def _filter_and_rank_candidates(
     conn: sqlite3.Connection | None = None,
     market_state: str = "UNKNOWN",
     cycle_date: str = "",
+    exclude_symbols: set[str] | None = None,
 ) -> list[dict]:
     """Programmatically remove noise from a 60-70 stock Watchlist, apply Edge Rewards & Sector Cooldowns, and forward top-K."""
     min_vcp = int(cfg.get("min_vcp", 3))
@@ -116,14 +208,22 @@ def _filter_and_rank_candidates(
     max_atr = float(cfg.get("max_atr_pct", 4.5))
     max_ext = float(cfg.get("max_extension_pct", 5.0))
     max_alloc_cap = min(10.0, float(cfg.get("max_alloc_pct", 10.0)))
+    excluded = {str(s).upper() for s in (exclude_symbols or set())}
 
     scored: list[tuple[float, dict]] = []
     for c in signals_map.values():
+        sym_u = str(c.get("symbol") or "").upper()
+        if sym_u in excluded:
+            continue
         close = float(c.get("close") or 0.0)
         pivot = float(c.get("pivot") or 0.0)
         if close <= 0 or pivot <= 0:
             continue
         if c.get("critical_negative_news"):
+            continue
+        if str(c.get("action") or "").upper() == "AVOID":
+            continue
+        if str(c.get("ai_verdict") or "").upper() == "AVOID" or str(c.get("ai_grade") or "").upper() == "C":
             continue
         vcp = int(c.get("vcp_score") or 0)
         rs = float(c.get("rs") or 0.0)
@@ -378,137 +478,217 @@ def _heuristic_decide(
     }
 
 
-def _compact_candidates_json(candidates: list[dict]) -> str:
+def _compact_candidates_json(
+    candidates: list[dict],
+    watchlist_by_sym: dict[str, dict] | None = None,
+    cycle_date: str = "",
+    target_r: float = 2.5,
+    signals_map: dict[str, dict] | None = None,
+    open_syms: set[str] | None = None,
+) -> str:
+    """Serialize unified sparse candidate JSON (merging watchlist metadata + fallen-out watchlist items)."""
+    wl_map = watchlist_by_sym or {}
+    sig_map = signals_map or {}
+    opened = {str(s).upper() for s in (open_syms or set())}
+    included: set[str] = set()
     slim = []
     for c in candidates:
-        slim.append({
-            "symbol": c.get("symbol"),
+        sym = str(c.get("symbol") or "").upper()
+        if not sym or sym in opened:
+            continue
+        included.add(sym)
+        pivot = float(c.get("pivot") or 0.0)
+        stop = float(c.get("stop") or 0.0)
+        atr_pct = float(c.get("atr_pct") or 0.0)
+        stop_pct = round(((pivot - stop) / pivot * 100.0), 2) if (pivot > 0 and 0 < stop < pivot) else None
+        stop_atr_mult = round(stop_pct / atr_pct, 2) if (stop_pct is not None and atr_pct > 0) else None
+        target_2_5r = round(pivot + (pivot - stop) * target_r, 2) if (pivot > 0 and 0 < stop < pivot) else None
+        item: dict = {
+            "symbol": sym,
             "action": c.get("action"),
-            "close": c.get("close"),
-            "pivot": c.get("pivot"),
-            "stop": c.get("stop"),
-            "atr_pct": c.get("atr_pct"),
+            "close": round(float(c.get("close") or 0.0), 2),
+            "pivot": round(pivot, 2),
             "ext_pct": c.get("ext_pct"),
+            "stop": round(stop, 2),
+            "atr_pct": atr_pct,
             "vcp_score": c.get("vcp_score"),
             "rs": c.get("rs"),
             "vol_ratio": c.get("vol_ratio"),
-            "sector": c.get("sector"),
-            "starter_alloc_pct": c.get("starter_alloc_pct"),
-            "critical_negative_news": c.get("critical_negative_news"),
-            "earnings_catalyst": c.get("earnings_catalyst"),
-            "ai_grade": c.get("ai_grade"),
-            "news_alerts": (c.get("news_alerts") or [])[:2],
-        })
-    return json.dumps(slim, default=str)
+            "sector": c.get("sector") or "BROAD",
+        }
+        if stop_pct is not None:
+            item["stop_pct"] = stop_pct
+        if stop_atr_mult is not None:
+            item["stop_atr_mult"] = stop_atr_mult
+        if target_2_5r is not None:
+            item["target_r_px"] = target_2_5r
+        if c.get("n_contractions") is not None:
+            item["n_contractions"] = int(c["n_contractions"])
+        if c.get("vol_dryup") is not None:
+            item["vol_dryup"] = round(float(c["vol_dryup"]), 2)
+        if c.get("base_days") is not None:
+            item["base_days"] = int(c["base_days"])
+        if c.get("setup_bucket"):
+            item["setup_bucket"] = c["setup_bucket"]
+        starter_pct = c.get("starter_alloc_pct")
+        if starter_pct is not None and abs(float(starter_pct) - 5.0) >= 0.05:
+            item["alloc_pct"] = round(float(starter_pct), 2)
+        if c.get("edge_note"):
+            item["edge_note"] = str(c["edge_note"])[:120]
+        if c.get("ai_grade"):
+            item["ai_grade"] = c["ai_grade"]
+        if c.get("ai_verdict"):
+            item["ai_verdict"] = c["ai_verdict"]
+        if c.get("report_age_days") is not None:
+            item["report_age_days"] = int(c["report_age_days"])
+        if c.get("report_is_stale"):
+            item["report_is_stale"] = True
+        if c.get("earnings_catalyst"):
+            item["earnings_catalyst"] = c["earnings_catalyst"]
+        if c.get("critical_negative_news"):
+            item["critical_negative_news"] = True
+        alerts = _slim_news_alerts(c.get("news_alerts"))
+        if alerts:
+            item["news_alerts"] = alerts
+        w = wl_map.get(sym)
+        if w:
+            item["on_watchlist"] = True
+            item["wl_status"] = w.get("status")
+            days_wl = _days_between(w.get("added_date"), cycle_date)
+            if days_wl is not None:
+                item["days_on_watchlist"] = days_wl
+            if w.get("confidence") is not None:
+                item["prev_confidence"] = int(w["confidence"])
+            if w.get("reasoning"):
+                item["prev_reasoning"] = str(w["reasoning"])[:120]
+        slim.append(item)
+
+    # Surface previously watched items that fell outside Top-12 so the Agent can explicitly DROP them
+    for sym, w in wl_map.items():
+        if sym in included or sym in opened:
+            continue
+        cur = sig_map.get(sym) or {}
+        out_item: dict = {
+            "symbol": sym,
+            "on_watchlist": True,
+            "outside_top12": True,
+            "wl_status": w.get("status"),
+        }
+        days_wl = _days_between(w.get("added_date"), cycle_date)
+        if days_wl is not None:
+            out_item["days_on_watchlist"] = days_wl
+        if w.get("confidence") is not None:
+            out_item["prev_confidence"] = int(w["confidence"])
+        if cur:
+            if cur.get("action"):
+                out_item["action"] = cur["action"]
+            if cur.get("close"):
+                out_item["close"] = round(float(cur["close"]), 2)
+            if cur.get("pivot"):
+                out_item["pivot"] = round(float(cur["pivot"]), 2)
+            if cur.get("ext_pct") is not None:
+                out_item["ext_pct"] = cur["ext_pct"]
+            if cur.get("atr_pct") is not None:
+                out_item["atr_pct"] = cur["atr_pct"]
+            if cur.get("rs") is not None:
+                out_item["rs"] = cur["rs"]
+            if cur.get("ai_grade"):
+                out_item["ai_grade"] = cur["ai_grade"]
+            if cur.get("ai_verdict"):
+                out_item["ai_verdict"] = cur["ai_verdict"]
+            if cur.get("critical_negative_news"):
+                out_item["critical_negative_news"] = True
+            alerts = _slim_news_alerts(cur.get("news_alerts"))
+            if alerts:
+                out_item["news_alerts"] = alerts
+        elif w.get("trigger_price"):
+            out_item["pivot"] = round(float(w["trigger_price"]), 2)
+        slim.append(out_item)
+    return json.dumps(slim, separators=(",", ":"), default=str)
 
 
 def _compact_open_json(open_after_sl: list[dict]) -> str:
+    """Serialize compact sparse JSON for active Agent positions with full decision telemetry."""
     slim = []
     for t in open_after_sl:
-        slim.append({
+        item: dict = {
             "symbol": t.get("symbol"),
-            "entry_price": t.get("entry_price"),
-            "current_stop": t.get("current_stop"),
-            "qty_open": t.get("qty_open"),
-            "holding_days": t.get("holding_days"),
-            "current_r": t.get("current_r"),
-            "mfe_pct": t.get("mfe_pct"),
-            "mae_pct": t.get("mae_pct"),
-            "scaled_in": t.get("scaled_in"),
-            "critical_negative_news": t.get("critical_negative_news"),
-            "news_alerts": (t.get("news_alerts") or [])[:2],
-        })
-    return json.dumps(slim, default=str)
-
-
-def _pre_enrich_top_candidates(
-    conn: sqlite3.Connection,
-    candidates: list[dict],
-    gemini_api_key: str,
-    cycle_date: str,
-) -> int:
-    if not (gemini_api_key or "").strip() or not candidates:
-        return 0
-    needs_refresh = [
-        c for c in candidates
-        if (not c.get("earnings_catalyst"))
-        or bool(c.get("report_is_stale"))
-        or abs(float(c.get("ext_pct") or 0.0)) >= 3.0
-    ]
-    if not needs_refresh:
-        return 0
-
-    brief_list = [
-        {
-            "symbol": c.get("symbol"),
-            "action": c.get("action"),
-            "close": c.get("close"),
-            "pivot": c.get("pivot"),
-            "ext_pct": c.get("ext_pct"),
-            "vcp_score": c.get("vcp_score"),
-            "rs": c.get("rs"),
-            "sector": c.get("sector"),
+            "entry_price": round(float(t.get("entry_price") or 0.0), 2),
+            "ltp": round(float(t.get("ltp") or t.get("entry_price") or 0.0), 2),
+            "current_stop": round(float(t.get("current_stop") or 0.0), 2),
+            "initial_stop": round(float(t.get("initial_stop") or 0.0), 2),
+            "invested": round(float(t.get("invested") or 0.0), 2),
+            "pnl_pct": round(float(t.get("pnl_pct") or 0.0), 2),
+            "holding_days": int(t.get("holding_days") or 0),
+            "current_r": round(float(t.get("current_r") or 0.0), 2),
+            "mfe_pct": round(float(t.get("mfe_pct") or 0.0), 2),
+            "mae_pct": round(float(t.get("mae_pct") or 0.0), 2),
+            "scaled_in": int(t.get("scaled_in") or 0),
+            "sector": t.get("sector") or "BROAD",
         }
-        for c in needs_refresh
-    ]
-    prompt = (
-        "Provide concise pre-trade fundamental, earnings, and catalyst intelligence for these NSE swing candidates.\n"
-        f"Candidates: {json.dumps(brief_list, default=str)}\n\n"
-        "Return strict JSON only:\n"
-        '{"reviews": [{"symbol": "SYM", "grade": "A+|A|B|C", "verdict": "BUY|WAIT|AVOID", '
-        '"earnings_financials": "1-sentence earnings/margin trend", '
-        '"news_catalysts": "1-sentence recent catalyst or risk"}]}'
-    )
-    try:
-        res = call_gemini_json(gemini_api_key, prompt)
-    except Exception:
-        return 0
-    if not isinstance(res, dict) or not isinstance(res.get("reviews"), list):
-        return 0
-
-    now_iso = datetime.now().isoformat(timespec="seconds")
-    by_sym = {str(r.get("symbol") or "").upper().strip(): r for r in res["reviews"] if isinstance(r, dict)}
-    updated = 0
-    for c in candidates:
-        sym = str(c.get("symbol") or "").upper().strip()
-        r = by_sym.get(sym)
-        if not r:
-            continue
-        grade = str(r.get("grade") or c.get("ai_grade") or "B")
-        verdict = str(r.get("verdict") or c.get("ai_verdict") or "WAIT")
-        earnings = str(r.get("earnings_financials") or "")
-        catalysts = str(r.get("news_catalysts") or "")
-        try:
-            conn.execute(
-                """INSERT INTO deep_ai_reviews (review_date, symbol, grade, verdict, earnings_financials, news_catalysts, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)
-                   ON CONFLICT(review_date, symbol) DO UPDATE SET
-                     grade=excluded.grade,
-                     verdict=excluded.verdict,
-                     earnings_financials=excluded.earnings_financials,
-                     news_catalysts=excluded.news_catalysts,
-                     created_at=excluded.created_at""",
-                (cycle_date[:10], sym, grade, verdict, earnings, catalysts, now_iso),
-            )
-            updated += 1
-        except sqlite3.OperationalError:
-            pass
-        c["ai_grade"] = grade
-        c["ai_verdict"] = verdict
-        c["earnings_catalyst"] = earnings
-        c["news_catalysts"] = catalysts
-        c["report_is_stale"] = False
-    return updated
+        if t.get("target_price"):
+            item["target_price"] = round(float(t["target_price"]), 2)
+        if t.get("ai_grade"):
+            item["ai_grade"] = t["ai_grade"]
+        if t.get("report_age_days") is not None:
+            item["report_age_days"] = int(t["report_age_days"])
+        if t.get("report_is_stale"):
+            item["report_is_stale"] = True
+        if t.get("earnings_catalyst"):
+            item["earnings_catalyst"] = t["earnings_catalyst"]
+        if t.get("critical_negative_news"):
+            item["critical_negative_news"] = True
+        alerts = _slim_news_alerts(t.get("news_alerts"))
+        if alerts:
+            item["news_alerts"] = alerts
+        slim.append(item)
+    return json.dumps(slim, separators=(",", ":"), default=str)
 
 
-def _build_decide_prompt(conn: sqlite3.Connection, market_state: str, prices: dict[str, float], signals_map: dict[str, dict], cycle_date: str | None = None) -> str:
-    """Render prompts/agent/decide.md with latest config, rules, reflections, holdings, and candidates."""
+def _split_prompt_for_api(rendered_prompt: str) -> tuple[str | None, str]:
+    """Split self-contained prompt into (system_instruction, user_payload) for Gemini API calls."""
+    marker_tel = "\n## Live Portfolio State\n"
+    marker_rules = "\n## Decision Rules\n"
+    if marker_tel in rendered_prompt and marker_rules in rendered_prompt:
+        before_tel, after_tel = rendered_prompt.split(marker_tel, 1)
+        telemetry, rules = after_tel.split(marker_rules, 1)
+        idx_play = before_tel.find("\n## Persistent Playbook")
+        if idx_play != -1:
+            role_part = before_tel[:idx_play].strip()
+            playbook_part = before_tel[idx_play:].strip()
+        else:
+            role_part = before_tel.strip()
+            playbook_part = ""
+        system_txt = f"{role_part}\n\n## Decision Rules\n{rules.strip()}"
+        user_txt = (f"{playbook_part}\n\n" if playbook_part else "") + f"## Live Portfolio State\n{telemetry.strip()}"
+        return system_txt, user_txt
+    return None, rendered_prompt
+
+
+def _build_decide_prompt(
+    conn: sqlite3.Connection,
+    market_state: str,
+    prices: dict[str, float],
+    signals_map: dict[str, dict],
+    cycle_date: str | None = None,
+    max_stock_amount: float | None = None,
+) -> str:
+    """Render prompts/agent/decide.md with latest config, rules, reflections, holdings, and unified sparse candidates."""
     cfg = get_active_config(conn)
     cfg_ver = int(cfg.get("version") or 1)
+    eff_date = (cycle_date or datetime.now().strftime("%Y-%m-%d"))[:10]
     state, equity, _ = _compute_equity(conn, prices)
     cash = float(state["cash"])
+    start_cap = float(state.get("starting_capital") or STARTING_CAPITAL)
+    max_alloc_pct = min(10.0, float(cfg.get("max_alloc_pct", 10.0)))
+    if max_stock_amount is not None and float(max_stock_amount) > 0 and equity > 0:
+        max_alloc_pct = min(25.0, max(1.0, (float(max_stock_amount) / equity) * 100.0))
+        max_alloc_inr = float(max_stock_amount)
+    else:
+        max_alloc_inr = equity * (max_alloc_pct / 100.0)
     open_after_sl = [dict(r) for r in conn.execute("SELECT * FROM agent_trades WHERE status='OPEN'").fetchall()]
-    open_ctx = enrich_symbols_context(conn, [str(p["symbol"]).upper() for p in open_after_sl], reference_date=cycle_date)
+    open_syms = {str(p["symbol"]).upper() for p in open_after_sl}
+    open_ctx = enrich_symbols_context(conn, sorted(open_syms), reference_date=eff_date)
     for p in open_after_sl:
         sym_u = str(p["symbol"]).upper()
         ep = float(p.get("entry_price") or 0.0)
@@ -521,12 +701,15 @@ def _build_decide_prompt(conn: sqlite3.Connection, market_state: str, prices: di
         p["current_value"] = round(ltp * qty_open, 2)
         p["pnl_pct"] = round(((ltp - ep) / ep * 100.0), 2) if ep > 0 else 0.0
         p["current_r"] = round(((ltp - ep) / risk), 2)
+        sec, _ = resolve_symbol_sector(conn, sym_u)
+        p["sector"] = sec
         if sym_u in open_ctx:
             p.update(open_ctx[sym_u])
     watchlist_rows = [dict(r) for r in conn.execute("SELECT * FROM agent_watchlist WHERE status != 'DROPPED'").fetchall()]
+    wl_by_sym = {str(w["symbol"]).upper(): w for w in watchlist_rows if w.get("symbol")}
     recent_refs = [dict(r) for r in conn.execute("SELECT * FROM agent_reflections ORDER BY id DESC LIMIT 5").fetchall()]
     candidates = _filter_and_rank_candidates(
-        signals_map, cfg, max_candidates=12, conn=conn, market_state=market_state, cycle_date=cycle_date or ""
+        signals_map, cfg, max_candidates=12, conn=conn, market_state=market_state, cycle_date=eff_date, exclude_symbols=open_syms
     )
     rules_md = "\n".join(f"- {r}" for r in (cfg.get("learned_rules") or [])) or "- None"
     refs_md = "\n".join(
@@ -537,19 +720,23 @@ def _build_decide_prompt(conn: sqlite3.Connection, market_state: str, prices: di
     edge_md = "\n".join(
         f"- `{b['bucket_key']}`: {b['trades_count']} trades, Win {int((b['win_count']/max(1,b['trades_count']))*100)}%, Avg {float(b['avg_r']):+.2f}R, Avg Reward {float(b['avg_reward']):+.1f}/10"
         for b in edge_rows
-    ) or "- No bucket history yet (unproven setups start at 5% / ₹50,000 tranche)."
-    cd_rows = [dict(r) for r in conn.execute("SELECT * FROM agent_sector_cooldowns WHERE cooldown_until >= ?", (cycle_date or "",)).fetchall()]
+    ) or f"- No bucket history yet (unproven setups start at 5% / ₹{_fmt_inr(equity * 0.05)} tranche)."
+    cd_rows = [dict(r) for r in conn.execute("SELECT * FROM agent_sector_cooldowns WHERE cooldown_until >= ?", (eff_date,)).fetchall()]
     cd_md = "\n".join(f"- `{c['sector']}` until {c['cooldown_until']}: {c['reason'][:120]}" for c in cd_rows) or "- None active."
     return load_prompt(
         "agent/decide",
+        cycle_date=eff_date,
+        starting_equity=_fmt_inr(start_cap),
+        max_alloc_inr=_fmt_inr(max_alloc_inr),
+        market_context=_market_context_text(conn, market_state, eff_date),
         config_version=cfg_ver,
         market_state=market_state,
-        equity=f"{equity:,.0f}",
-        cash=f"{cash:,.0f}",
+        equity=_fmt_inr(equity),
+        cash=_fmt_inr(cash),
         open_count=len(open_after_sl),
         max_positions=cfg.get("max_positions", 10),
         risk_per_trade_pct=cfg.get("risk_per_trade_pct", 1.5),
-        max_alloc_pct=min(10.0, float(cfg.get("max_alloc_pct", 10.0))),
+        max_alloc_pct=round(max_alloc_pct, 1),
         stop_pct=cfg.get("stop_pct", 5.0),
         max_atr_pct=cfg.get("max_atr_pct", 4.5),
         min_vcp=cfg.get("min_vcp", 3),
@@ -564,8 +751,15 @@ def _build_decide_prompt(conn: sqlite3.Connection, market_state: str, prices: di
         edge_scoreboard=edge_md,
         sector_cooldowns=cd_md,
         open_positions_json=_compact_open_json(open_after_sl),
-        agent_watchlist_json=json.dumps(watchlist_rows, default=str)[:2500],
-        candidates_json=_compact_candidates_json(candidates),
+        agent_watchlist_json="[]",
+        candidates_json=_compact_candidates_json(
+            candidates,
+            watchlist_by_sym=wl_by_sym,
+            cycle_date=eff_date,
+            target_r=float(cfg.get("target_r", 2.5)),
+            signals_map=signals_map,
+            open_syms=open_syms,
+        ),
     )
 
 
@@ -734,8 +928,9 @@ def run_agent_cycle(
     watchlist_rows = [dict(r) for r in conn.execute("SELECT * FROM agent_watchlist WHERE status != 'DROPPED'").fetchall()]
     recent_refs = [dict(r) for r in conn.execute("SELECT * FROM agent_reflections ORDER BY id DESC LIMIT 5").fetchall()]
     evaluate_missed_watch_outcomes(conn, prices, cycle_date)
+    open_syms_set = {str(p["symbol"]).upper() for p in open_after_sl}
     candidates = _filter_and_rank_candidates(
-        signals_map, cfg, max_candidates=12, conn=conn, market_state=market_state, cycle_date=cycle_date
+        signals_map, cfg, max_candidates=12, conn=conn, market_state=market_state, cycle_date=cycle_date, exclude_symbols=open_syms_set
     )
 
     ai_plan = override_plan
@@ -748,9 +943,11 @@ def run_agent_cycle(
                 "ok": False,
                 "error": "Gemini API key is not configured. Add your Gemini API key in Settings to run the Autonomous Agent.",
             })
-        _pre_enrich_top_candidates(conn, candidates, gemini_api_key, cycle_date)
-        prompt = _build_decide_prompt(conn, market_state, prices, signals_map, cycle_date=cycle_date)
-        ai_plan = call_gemini_json(gemini_api_key, prompt)
+        prompt = _build_decide_prompt(
+            conn, market_state, prices, signals_map, cycle_date=cycle_date, max_stock_amount=max_stock_amount
+        )
+        sys_inst, usr_prompt = _split_prompt_for_api(prompt)
+        ai_plan = call_gemini_json(gemini_api_key, usr_prompt, system_instruction=sys_inst)
         if not (isinstance(ai_plan, dict) and ("buy_orders" in ai_plan or "manage_open" in ai_plan)):
             from autonomous_agent.reflection_engine import get_last_gemini_error
             err_detail = get_last_gemini_error()
@@ -851,16 +1048,35 @@ def run_agent_cycle(
     cash = float(state["cash"])
     risk_pct = float(cfg.get("risk_per_trade_pct", 1.5))
     stop_pct_cap = float(cfg.get("stop_pct", 5.0))
+    max_atr_cap = float(cfg.get("max_atr_pct", 4.5))
+    max_ext_cap = float(cfg.get("max_extension_pct", 5.0))
+    min_vol_cap = float(cfg.get("min_vol_ratio", 1.2))
     open_syms_now = {r["symbol"] for r in conn.execute("SELECT symbol FROM agent_trades WHERE status='OPEN'").fetchall()}
     buys_executed = []
 
     for b in (plan.get("buy_orders") or []):
+        if str(market_state).upper() == "WEAK":
+            continue
         sym = str(b.get("symbol") or "").upper()
         if not sym or sym in open_syms_now:
             continue
         sym_ctx = signals_map.get(sym) or enrich_symbols_context(conn, [sym]).get(sym, {})
         if sym_ctx.get("critical_negative_news"):
             continue
+        if b.get("confidence") is not None:
+            try:
+                if int(b["confidence"]) < 75:
+                    continue
+            except Exception:
+                continue
+        if sym in signals_map:
+            ext_val = float(sym_ctx.get("ext_pct") if sym_ctx.get("ext_pct") is not None else 0.0)
+            vol_val = float(sym_ctx.get("vol_ratio") or 0.0)
+            atr_val = float(sym_ctx.get("atr_pct") or 0.0)
+            if ext_val < 0.0 or ext_val > max_ext_cap:
+                continue
+            if vol_val < min_vol_cap or atr_val > max_atr_cap:
+                continue
         if len(open_syms_now) >= int(cfg.get("max_positions", 10)):
             break
         entry_p = float(b.get("entry_price") or prices.get(sym) or 0.0)

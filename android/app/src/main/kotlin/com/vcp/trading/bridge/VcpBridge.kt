@@ -25,6 +25,9 @@ class VcpBridge(
     private val scope: CoroutineScope,
     private val onRefreshNeeded: () -> Unit
 ) {
+    fun notifyRefresh() {
+        onRefreshNeeded()
+    }
 
     @JavascriptInterface
     fun runToday() {
@@ -316,6 +319,23 @@ class VcpBridge(
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) { onDone(false, e.message ?: "Reset failed") }
+            }
+        }
+    }
+
+    fun deletePostExitTracking(trackId: Int, onDone: (Boolean) -> Unit = {}) {
+        scope.launch(Dispatchers.IO) {
+            try {
+                val dataDir = VcpApp.getDataDir(context)
+                Python.getInstance().getModule("app_entry")
+                    .callAttr("delete_post_exit_tracking", dataDir.absolutePath, trackId)
+                DriveSyncManager.pushIfEnabledAsync(context, "post_exit_delete")
+                withContext(Dispatchers.Main) {
+                    onRefreshNeeded()
+                    onDone(true)
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) { onDone(false) }
             }
         }
     }

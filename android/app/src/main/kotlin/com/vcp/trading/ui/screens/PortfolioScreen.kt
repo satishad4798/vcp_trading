@@ -800,8 +800,9 @@ fun PortfolioScreen(
                             val th = it.optString("title_hash", "")
                             th !in dismissedCriticalHashes && th !in critHashes
                         }
+                    val showNewsBanners = statusJson?.optJSONObject("notification_prefs")?.optBoolean("show_news_banners", true) ?: true
                     val mergedHoldingsNews = visibleCritNews + realNewsList
-                    if (mergedHoldingsNews.isNotEmpty()) {
+                    if (showNewsBanners && mergedHoldingsNews.isNotEmpty()) {
                         item {
                             GroupedNewsCard(
                                 titlePrefix = if (visibleCritNews.isNotEmpty()) "🚨 Holdings News & Critical Alerts" else "📰 Breaking News on Holdings",
@@ -1027,6 +1028,136 @@ fun PortfolioScreen(
                                 onCreateAlert = { alertingStock = item.optString("symbol", "") to item.optDouble("ltp", 0.0) },
                                 onClick = { selectedHolding = item }
                             )
+                        }
+                    }
+
+                    val postExitArr = statusJson?.optJSONArray("post_exit_tracking") ?: JSONArray()
+                    if (postExitArr.length() > 0) {
+                        item(key = "post_exit_tracker_card") {
+                            var peExpanded by remember { mutableStateOf(true) }
+                            val peList = (0 until postExitArr.length()).map { postExitArr.getJSONObject(it) }
+                            Card(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                border = androidx.compose.foundation.BorderStroke(1.25.dp, if (isDark) Color(0xFF3E4C63) else Color(0xFFCBD5E1)),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                            ) {
+                                Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().clickable { peExpanded = !peExpanded },
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            "🔭 Post-Exit Tracker (${peList.size})",
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 13.5.sp
+                                        )
+                                        Text(
+                                            if (peExpanded) "Collapse ▲" else "Expand ▼",
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    if (peExpanded) {
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        peList.forEachIndexed { idx, pe ->
+                                            if (idx > 0) {
+                                                HorizontalDivider(
+                                                    modifier = Modifier.padding(vertical = 8.dp),
+                                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                                                )
+                                            }
+                                            val peId = pe.optInt("id", 0)
+                                            val peSym = pe.optString("symbol", "")
+                                            val exDate = pe.optString("exit_date", "")
+                                            val exPx = pe.optDouble("exit_price", 0.0)
+                                            val curPx = pe.optDouble("last_price", exPx)
+                                            val chgPct = pe.optDouble("change_pct", 0.0)
+                                            val deltaInr = pe.optDouble("delta_inr", 0.0)
+                                            val hiPx = pe.optDouble("high_after_exit", curPx)
+                                            val loPx = pe.optDouble("low_after_exit", curPx)
+                                            val hiPct = pe.optDouble("high_pct", 0.0)
+                                            val loPct = pe.optDouble("low_pct", 0.0)
+                                            val daysElapsed = pe.optInt("days_elapsed", 0)
+                                            val peStatus = pe.optString("status", "ACTIVE")
+                                            val verdict = pe.optString("verdict", "FLAT")
+                                            val vColor = when (verdict) {
+                                                "GOOD EXIT" -> if (isDark) Color(0xFF4ADE80) else Color(0xFF15803D)
+                                                "SOLD EARLY" -> if (isDark) Color(0xFFFBBF24) else Color(0xFFB45309)
+                                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                            }
+                                            Column(modifier = Modifier.fillMaxWidth()) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.SpaceBetween
+                                                ) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                        modifier = Modifier.weight(1f)
+                                                    ) {
+                                                        Text(peSym, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                                                        Surface(
+                                                            shape = RoundedCornerShape(4.dp),
+                                                            color = vColor.copy(alpha = 0.16f)
+                                                        ) {
+                                                            Text(
+                                                                verdict,
+                                                                fontSize = 9.5.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = vColor,
+                                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                            )
+                                                        }
+                                                        Text(
+                                                            if (peStatus == "DONE") "30d Done" else "Day $daysElapsed/30",
+                                                            fontSize = 10.5.sp,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(28.dp)
+                                                            .clickable {
+                                                                if (peId > 0) bridge.deletePostExitTracking(peId)
+                                                            },
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Text("✕", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                    }
+                                                }
+                                                Spacer(modifier = Modifier.height(2.dp))
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween
+                                                ) {
+                                                    Text(
+                                                        "Exit $exDate @ ₹${fmtIn(exPx)} → ₹${fmtIn(curPx)}",
+                                                        fontSize = 11.5.sp,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                    Text(
+                                                        "${if (chgPct >= 0) "+" else ""}${String.format("%.1f", chgPct)}% (${if (deltaInr >= 0) "+" else ""}₹${fmtIn(deltaInr)})",
+                                                        fontSize = 11.5.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = vColor,
+                                                        maxLines = 1,
+                                                        softWrap = false
+                                                    )
+                                                }
+                                                Text(
+                                                    "Post-exit range: L ₹${fmtIn(loPx)} (${if (loPct >= 0) "+" else ""}${String.format("%.1f", loPct)}%) · H ₹${fmtIn(hiPx)} (${if (hiPct >= 0) "+" else ""}${String.format("%.1f", hiPct)}%)",
+                                                    fontSize = 10.5.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
