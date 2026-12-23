@@ -1032,35 +1032,54 @@ fun PortfolioScreen(
                     }
 
                     val postExitArr = statusJson?.optJSONArray("post_exit_tracking") ?: JSONArray()
-                    if (postExitArr.length() > 0) {
-                        item(key = "post_exit_tracker_card") {
-                            var peExpanded by remember { mutableStateOf(true) }
-                            val peList = (0 until postExitArr.length()).map { postExitArr.getJSONObject(it) }
-                            Card(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
-                                shape = RoundedCornerShape(12.dp),
-                                border = androidx.compose.foundation.BorderStroke(1.25.dp, if (isDark) Color(0xFF3E4C63) else Color(0xFFCBD5E1)),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                            ) {
-                                Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth().clickable { peExpanded = !peExpanded },
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
+                    item(key = "post_exit_tracker_card") {
+                        var peExpanded by remember { mutableStateOf(false) }
+                        var peRefreshAttempted by remember { mutableStateOf(false) }
+                        val peList = (0 until postExitArr.length()).map { postExitArr.getJSONObject(it) }
+                        LaunchedEffect(peExpanded, peList.size) {
+                            if (peExpanded && !peRefreshAttempted && peList.any { it.optString("status", "ACTIVE") == "ACTIVE" }) {
+                                peRefreshAttempted = true
+                                withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        Python.getInstance().getModule("app_entry")
+                                            .callAttr("refresh_post_exit_prices", dataDir.absolutePath)
+                                        withContext(Dispatchers.Main) { onRefresh() }
+                                    }
+                                }
+                            }
+                        }
+                        Card(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.25.dp, if (isDark) Color(0xFF3E4C63) else Color(0xFFCBD5E1)),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().clickable { peExpanded = !peExpanded },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        "🔭 Post-Exit Tracker (${peList.size})",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.5.sp
+                                    )
+                                    Text(
+                                        if (peExpanded) "Collapse ▲" else "Expand ▼",
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (peExpanded) {
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    if (peList.isEmpty()) {
                                         Text(
-                                            "🔭 Post-Exit Tracker (${peList.size})",
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 13.5.sp
-                                        )
-                                        Text(
-                                            if (peExpanded) "Collapse ▲" else "Expand ▼",
-                                            fontSize = 11.sp,
+                                            "No closed Real trades tracked yet. Completely exited Real trades auto-track here for 30 days.",
+                                            fontSize = 11.5.sp,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
-                                    }
-                                    if (peExpanded) {
-                                        Spacer(modifier = Modifier.height(6.dp))
+                                    } else {
                                         peList.forEachIndexed { idx, pe ->
                                             if (idx > 0) {
                                                 HorizontalDivider(
@@ -1083,10 +1102,11 @@ fun PortfolioScreen(
                                             val peStatus = pe.optString("status", "ACTIVE")
                                             val verdict = pe.optString("verdict", "FLAT")
                                             val vColor = when (verdict) {
-                                                "GOOD EXIT" -> if (isDark) Color(0xFF4ADE80) else Color(0xFF15803D)
+                                                "GOOD EXIT" -> greenColor
                                                 "SOLD EARLY" -> if (isDark) Color(0xFFFBBF24) else Color(0xFFB45309)
                                                 else -> MaterialTheme.colorScheme.onSurfaceVariant
                                             }
+                                            val ifHeldColor = if (chgPct > 0.0) greenColor else if (chgPct < 0.0) redColor else MaterialTheme.colorScheme.onSurfaceVariant
                                             Column(modifier = Modifier.fillMaxWidth()) {
                                                 Row(
                                                     modifier = Modifier.fillMaxWidth(),
@@ -1095,7 +1115,7 @@ fun PortfolioScreen(
                                                 ) {
                                                     Row(
                                                         verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                                                         modifier = Modifier.weight(1f)
                                                     ) {
                                                         Text(peSym, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
@@ -1113,37 +1133,75 @@ fun PortfolioScreen(
                                                         }
                                                         Text(
                                                             if (peStatus == "DONE") "30d Done" else "Day $daysElapsed/30",
-                                                            fontSize = 10.5.sp,
+                                                            fontSize = 10.sp,
                                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                                         )
                                                     }
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .size(28.dp)
-                                                            .clickable {
-                                                                if (peId > 0) bridge.deletePostExitTracking(peId)
-                                                            },
-                                                        contentAlignment = Alignment.Center
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                                                     ) {
-                                                        Text("✕", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                        if (isKiteChartEnabled(context)) {
+                                                            Surface(
+                                                                onClick = { openKiteChart(context, scope, peSym) },
+                                                                shape = RoundedCornerShape(6.dp),
+                                                                color = Color.Transparent,
+                                                                border = androidx.compose.foundation.BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant)
+                                                            ) {
+                                                                Text(
+                                                                    "📈 Kite",
+                                                                    fontSize = 10.sp,
+                                                                    fontWeight = FontWeight.Medium,
+                                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                                )
+                                                            }
+                                                        }
+                                                        Surface(
+                                                            onClick = { openTradingView(peSym) },
+                                                            shape = RoundedCornerShape(6.dp),
+                                                            color = Color.Transparent,
+                                                            border = androidx.compose.foundation.BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant)
+                                                        ) {
+                                                            Text(
+                                                                "TV",
+                                                                fontSize = 10.sp,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                color = MaterialTheme.colorScheme.primary,
+                                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                            )
+                                                        }
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(26.dp)
+                                                                .clickable {
+                                                                    if (peId > 0) bridge.deletePostExitTracking(peId)
+                                                                },
+                                                            contentAlignment = Alignment.Center
+                                                        ) {
+                                                            Text("✕", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                        }
                                                     }
                                                 }
-                                                Spacer(modifier = Modifier.height(2.dp))
+                                                Spacer(modifier = Modifier.height(3.dp))
                                                 Row(
                                                     modifier = Modifier.fillMaxWidth(),
-                                                    horizontalArrangement = Arrangement.SpaceBetween
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
                                                 ) {
                                                     Text(
-                                                        "Exit $exDate @ ₹${fmtIn(exPx)} → ₹${fmtIn(curPx)}",
-                                                        fontSize = 11.5.sp,
+                                                        "Sold $exDate @ ₹${fmtIn(exPx)} → ₹${fmtIn(curPx)}",
+                                                        fontSize = 11.sp,
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        modifier = Modifier.weight(1f)
+                                                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                                        maxLines = 1,
+                                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                                                     )
                                                     Text(
                                                         "${if (chgPct >= 0) "+" else ""}${String.format("%.1f", chgPct)}% (${if (deltaInr >= 0) "+" else ""}₹${fmtIn(deltaInr)})",
                                                         fontSize = 11.5.sp,
                                                         fontWeight = FontWeight.SemiBold,
-                                                        color = vColor,
+                                                        color = ifHeldColor,
                                                         maxLines = 1,
                                                         softWrap = false
                                                     )
@@ -2607,8 +2665,8 @@ fun HoldingItemRow(
     val dayPnlPct = item.optDouble("day_pnl_pct", 0.0)
     val stop = item.optDouble("stop", 0.0)
     val gtt = item.optJSONObject("gtt")
-    val gttTag = (if (gtt?.optBoolean("trailing", false) == true) "  •  🔁 Trailing" else "") +
-        (if ((gtt?.optInt("count", 1) ?: 1) > 1) "  •  ⚠ ${gtt?.optInt("count")} stop GTTs" else "")
+    val gttTag = (if (gtt?.optBoolean("trailing", false) == true) " 🔁" else "") +
+        (if ((gtt?.optInt("count", 1) ?: 1) > 1) " • ⚠${gtt?.optInt("count")}" else "")
     val isReal = item.optString("account", "") == "REAL"
     val days = item.optInt("days", 0)
     val rs = item.optDouble("rs", 0.0)
@@ -2729,9 +2787,11 @@ fun HoldingItemRow(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                "${if (privacyMode) "Invested ₹•••••" else "Invested ${fmtIn(invested)}"}  •  SL ₹${fmtIn(stop, 1)}$gttTag",
+                "${if (privacyMode) "Invested ₹•••••" else "Invested ${fmtIn(invested)}"} • SL ₹${fmtIn(stop, 1)}$gttTag",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f).padding(end = 8.dp)
             )
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {

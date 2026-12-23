@@ -207,6 +207,8 @@ def _filter_and_rank_candidates(
     min_rs = float(cfg.get("min_rs", 70.0))
     max_atr = float(cfg.get("max_atr_pct", 4.5))
     max_ext = float(cfg.get("max_extension_pct", 5.0))
+    min_vol = float(cfg.get("min_vol_ratio", 1.2))
+    stop_cap = float(cfg.get("stop_pct", 8.0))
     max_alloc_cap = min(10.0, float(cfg.get("max_alloc_pct", 10.0)))
     excluded = {str(s).upper() for s in (exclude_symbols or set())}
 
@@ -235,8 +237,27 @@ def _filter_and_rank_candidates(
         if ext < -5.0 or ext > max_ext:
             continue
 
+        stop_px = float(c.get("stop") or 0.0)
+        struct_stop_pct = round(((pivot - stop_px) / pivot * 100.0), 2) if (pivot > 0 and 0 < stop_px < pivot) else None
+        reasons: list[str] = []
+        if str(market_state).upper() == "WEAK":
+            reasons.append("market WEAK")
+        if ext < 0.0:
+            reasons.append(f"ext {ext:+.2f}% < 0%")
+        elif ext > max_ext:
+            reasons.append(f"ext {ext:+.2f}% > {max_ext:.1f}%")
+        if vol < min_vol:
+            reasons.append(f"vol {vol:.2f}x < {min_vol:.1f}x")
+        if atr_pct > max_atr:
+            reasons.append(f"atr {atr_pct:.2f}% > {max_atr:.1f}%")
+        if struct_stop_pct is not None and struct_stop_pct > stop_cap:
+            reasons.append(f"stop {struct_stop_pct:.2f}% > {stop_cap:.1f}% cap")
+        buy_eligible = len(reasons) == 0
+        blocked_reason = "; ".join(reasons)
+
         score = (
-            vcp * 15.0
+            (30.0 if buy_eligible else 0.0)
+            + vcp * 15.0
             + min(rs, 99.0) * 0.5
             + min(vol, 3.0) * 10.0
             + (12.0 if -1.0 <= ext <= 3.0 else 4.0)
@@ -258,6 +279,8 @@ def _filter_and_rank_candidates(
         enriched = dict(
             c,
             filter_score=round(score, 2),
+            buy_eligible=buy_eligible,
+            blocked_reason=blocked_reason,
             starter_alloc_pct=starter_pct,
             setup_bucket=bucket_key,
             sector=sector,
@@ -528,6 +551,10 @@ def _compact_candidates_json(
             item["vol_dryup"] = round(float(c["vol_dryup"]), 2)
         if c.get("base_days") is not None:
             item["base_days"] = int(c["base_days"])
+        if c.get("buy_eligible") is not None:
+            item["buy_eligible"] = bool(c["buy_eligible"])
+            if not c["buy_eligible"] and c.get("blocked_reason"):
+                item["blocked_reason"] = str(c["blocked_reason"])[:120]
         if c.get("setup_bucket"):
             item["setup_bucket"] = c["setup_bucket"]
         starter_pct = c.get("starter_alloc_pct")
@@ -805,7 +832,7 @@ def run_agent_cycle(
                 (cap_val, cap_val, cap_val),
             )
     ctx_date, market_state, signals_map, prices = _latest_market_context(conn)
-    cycle_date = run_date or ctx_date or datetime.now().strftime("%Y-%m-%d")
+    cycle_date = run_date or datetime.now().strftime("%Y-%m-%d") or ctx_date
     now_iso = datetime.now().isoformat(timespec="seconds")
 
     try:
@@ -962,9 +989,16 @@ def run_agent_cycle(
     if same_day_rerun:
         plan = dict(plan)
         plan["buy_orders"] = []
-        plan["cycle_summary"] = (
-            f"Same-day re-check ({cycle_date}): re-evaluated {len(open_after_sl)} active positions; skipped duplicate buys."
-        )
+        prev_sum = str(state.get("last_cycle_summary") or "").strip()
+        hhmm = now_iso[11:16] if len(now_iso) >= 16 else ""
+        if prev_sum and "Same-day re-check" not in prev_sum:
+            # Strip previous re-check suffix before appending latest timestamp
+            base_sum = prev_sum.split(" • Re-checked ")[0].strip()
+            plan["cycle_summary"] = f"{base_sum} • Re-checked {hhmm} ({len(open_after_sl)} open)"
+        else:
+            plan["cycle_summary"] = (
+                f"Same-day re-check ({cycle_date} {hhmm}): re-evaluated {len(open_after_sl)} active positions; skipped duplicate buys."
+            )
 
     # Apply manage_open decisions (HOLD / TRAIL_STOP / SCALE_IN / PARTIAL_PROFIT / TRIM / SELL)
     open_by_sym = {str(p["symbol"]).upper(): p for p in open_after_sl}
@@ -1168,6 +1202,11 @@ def run_agent_cycle(
     )
     raw_summary = str(plan.get("cycle_summary") or f"Cycle {cycle_date} complete.")
     cycle_summary = raw_summary if raw_summary.startswith("[") else f"{src_tag} {raw_summary}"
+    if override_plan is not None and str(state.get("last_cycle_date") or "") == cycle_date:
+        prev_sum = str(state.get("last_cycle_summary") or "").strip()
+        hhmm = now_iso[11:16] if len(now_iso) >= 16 else ""
+        if prev_sum and prev_sum != cycle_summary:
+            cycle_summary = f"{prev_sum} | {src_tag} ({hhmm}): {raw_summary}"
     conn.execute(
         "UPDATE agent_account_state SET peak_equity=?, max_drawdown_pct=?, last_cycle_date=?, last_cycle_summary=?, updated_at=? WHERE id=1",
         (peak, max_dd, cycle_date, cycle_summary, now_iso),

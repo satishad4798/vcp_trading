@@ -242,6 +242,8 @@ class VcpBridge(
                         .callAttr("run_agent_daily", dataDir.absolutePath, apiKey).toString()
                 )
                 if (res.optBoolean("ok", false)) {
+                    val todayStr = java.time.ZonedDateTime.now(java.time.ZoneId.of("Asia/Kolkata")).toLocalDate().toString()
+                    context.getSharedPreferences("vcp_prefs", Context.MODE_PRIVATE).edit().putString("last_agent_date", todayStr).apply()
                     NotificationHelper.postFromArray(context, res.optJSONArray("notifications_to_post"))
                     DriveSyncManager.pushIfEnabledAsync(context, "agent_cycle")
                     val src = res.optString("decision_source", "LOCAL_HEURISTIC")
@@ -289,6 +291,8 @@ class VcpBridge(
                         .callAttr("apply_agent_prompt_response", dataDir.absolutePath, responseText).toString()
                 )
                 if (res.optBoolean("ok", false)) {
+                    val todayStr = java.time.ZonedDateTime.now(java.time.ZoneId.of("Asia/Kolkata")).toLocalDate().toString()
+                    context.getSharedPreferences("vcp_prefs", Context.MODE_PRIVATE).edit().putString("last_agent_date", todayStr).apply()
                     NotificationHelper.postFromArray(context, res.optJSONArray("notifications_to_post"))
                     DriveSyncManager.pushIfEnabledAsync(context, "agent_apply")
                     withContext(Dispatchers.Main) {

@@ -148,16 +148,16 @@ class AutonomousAgentTest(unittest.TestCase):
         self.assertTrue(any(n["symbol"] == "GOODSYM" and n["kind"] == "AGENT_TRADE" and n["tab"] == 2 for n in notifs1))
 
         buy = next(b for b in res1["buys"] if b["symbol"] == "GOODSYM")
-        # Firm 5% SL floor: 1000 * 0.95 = 950; unproven bucket enters staged 5% starter tranche (₹50,000 = 50 shares)
-        self.assertEqual(buy["stop"], 950.0)
+        # Firm 8% SL floor: 1000 * 0.92 = 920; unproven bucket enters staged 5% starter tranche (₹50,000 = 50 shares)
+        self.assertEqual(buy["stop"], 920.0)
         self.assertEqual(buy["qty"], 50)
 
-        # 2. Next day price hits stop (940 <= 950) -> closes trade, logs forensic reflection & reward score
+        # 2. Next day price hits stop (910 <= 920) -> closes trade, logs forensic reflection & reward score
         _seed_signals(
             self.db_path,
             "2026-12-11",
             "STRONG",
-            [{"symbol": "GOODSYM", "action": "WAIT", "close": 940.0, "stop": 900.0, "vcp_score": 3, "rs": 75.0}],
+            [{"symbol": "GOODSYM", "action": "WAIT", "close": 910.0, "stop": 900.0, "vcp_score": 3, "rs": 75.0}],
         ).close()
         res2 = json.loads(run_agent_cycle(str(self.data_dir), gemini_api_key="test-key", run_date="2026-12-11"))
         self.assertEqual(res2["closed"], 1)
@@ -274,6 +274,21 @@ class AutonomousAgentTest(unittest.TestCase):
 
         res2 = json.loads(run_agent_cycle(str(self.data_dir), gemini_api_key="test-key", run_date="2026-12-10"))
         self.assertEqual(len(res2["buys"]), 0)
+        # Original Run #1 summary must be preserved with a compact re-check suffix (not wiped!)
+        self.assertIn(res1["summary"].split(" • Re-checked ")[0], res2["summary"])
+        self.assertIn("Re-checked", res2["summary"])
+
+        # Manual pasted JSON (override_plan) on the same day IS still allowed
+        manual_res = json.loads(apply_agent_response(str(self.data_dir), json.dumps({
+            "cycle_summary": "Manual paste override applied.",
+            "manage_open": [],
+            "buy_orders": [],
+            "watchlist_updates": [],
+        }), run_date="2026-12-10"))
+        self.assertTrue(manual_res["ok"])
+        self.assertIn("Manual paste override applied.", manual_res["summary"])
+        # Previous summary on the same day must also be preserved when manually pasting
+        self.assertIn(res1["summary"].split(" • Re-checked ")[0], manual_res["summary"])
 
         conn = paper_db.connect(str(self.db_path))
         st = get_agent_book_status(conn, {})
@@ -350,6 +365,9 @@ class AutonomousAgentTest(unittest.TestCase):
         self.assertNotIn('"symbol":"OPENPOS"', cand_line)
         self.assertNotIn('"symbol":"AVOIDME"', cand_line)
         self.assertLess(cand_line.index('"ACTBUY"'), cand_line.index('"WATCH5"'))
+        self.assertIn('"buy_eligible":true', cand_line)
+        self.assertIn('"buy_eligible":false', cand_line)
+        self.assertIn('"blocked_reason":"ext -1.00% < 0%"', cand_line)
 
         # Verify API split keeps rules in system_instruction & telemetry in user payload
         from autonomous_agent.agent_engine import _split_prompt_for_api

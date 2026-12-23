@@ -179,14 +179,32 @@ def ensure_agent_schema(conn: sqlite3.Connection) -> None:
                VALUES (1, ?, ?, 0.0, ?, 0.0, '', 'Initialized virtual ₹10,00,000 Agent Book.', datetime('now'))""",
             (STARTING_CAPITAL, STARTING_CAPITAL, STARTING_CAPITAL),
         )
-    cfg = conn.execute("SELECT version FROM agent_config ORDER BY version DESC LIMIT 1").fetchone()
+    cfg = conn.execute("SELECT * FROM agent_config ORDER BY version DESC LIMIT 1").fetchone()
     if not cfg:
         conn.execute(
             """INSERT INTO agent_config
                (stop_pct, max_atr_pct, min_vcp, min_rs, max_extension_pct, min_vol_ratio, target_r,
                 scale_in_trigger_r, partial_profit_r, risk_per_trade_pct, max_alloc_pct, max_positions,
                 learned_rules_json, update_reason, created_at)
-               VALUES (5.0, 4.5, 3, 70.0, 5.0, 1.2, 2.5, 1.0, 2.0, 1.5, 10.0, 10, ?, 'Baseline firm risk (5% SL, 5% starter -> 10% cap, ATR cap)', datetime('now'))""",
-            ('["Firm 5% stop-loss ceiling & max 1.5% capital risk per trade.", "Reject erratic stocks above ATR% threshold; enter 5% starter tranche and scale in at +1.0R up to 10%."]',),
+               VALUES (8.0, 4.5, 3, 70.0, 5.0, 1.2, 2.5, 1.0, 2.0, 1.5, 10.0, 10, ?, 'Baseline firm risk (8% SL ceiling, 1.5% risk sizing, 5% starter -> 10% cap)', datetime('now'))""",
+            ('["Firm 8% stop-loss ceiling & max 1.5% capital risk per trade (sizing scales down on wider stops).", "Reject erratic stocks above ATR% threshold; enter 5% starter tranche and scale in at +1.0R up to 10%."]',),
         )
+    else:
+        already_migrated = conn.execute(
+            "SELECT 1 FROM agent_config WHERE update_reason LIKE '%8% SL ceiling%' LIMIT 1"
+        ).fetchone()
+        if not already_migrated and float(cfg["stop_pct"] or 5.0) <= 5.0:
+            raw_rules = str(cfg["learned_rules_json"] or "[]").replace("5% stop-loss ceiling", "8% stop-loss ceiling")
+            conn.execute(
+                """INSERT INTO agent_config
+                   (stop_pct, max_atr_pct, min_vcp, min_rs, max_extension_pct, min_vol_ratio, target_r,
+                    scale_in_trigger_r, partial_profit_r, risk_per_trade_pct, max_alloc_pct, max_positions,
+                    learned_rules_json, update_reason, created_at)
+                   VALUES (8.0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Raise stop_pct ceiling from 5% to 8% SL ceiling (1.5% risk sizing controls loss)', datetime('now'))""",
+                (
+                    cfg["max_atr_pct"], cfg["min_vcp"], cfg["min_rs"], cfg["max_extension_pct"],
+                    cfg["min_vol_ratio"], cfg["target_r"], cfg["scale_in_trigger_r"], cfg["partial_profit_r"],
+                    cfg["risk_per_trade_pct"], cfg["max_alloc_pct"], cfg["max_positions"], raw_rules,
+                ),
+            )
     conn.commit()

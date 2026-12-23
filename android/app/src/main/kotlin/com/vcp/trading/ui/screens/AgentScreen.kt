@@ -502,7 +502,7 @@ fun AgentScreen(
                                         Text("${t.optInt("holding_days")}d • v${t.optInt("config_version", 1)} • $srcBadge", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Text("${sign}₹${fmtIn(pnl)} (${sign}${pnlPct}% • ${sign}${curR}R)", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = pCol)
+                                        Text("${sign}₹${fmtIn(pnl)} (${sign}${pnlPct}% • ${sign}${curR}R)", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = pCol, maxLines = 1, softWrap = false)
                                         Text(
                                             "🔔",
                                             fontSize = 12.sp,
@@ -522,7 +522,9 @@ fun AgentScreen(
                                                     fontSize = 9.5.sp,
                                                     fontWeight = FontWeight.Medium,
                                                     color = MaterialTheme.colorScheme.onSurface,
-                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                                 )
                                             }
                                         }
@@ -581,11 +583,10 @@ fun AgentScreen(
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Text(w.optString("symbol"), fontWeight = FontWeight.Bold, fontSize = 15.sp)
                                         Badge(containerColor = badgeCol.copy(alpha = 0.2f)) {
-                                            Text(st, color = badgeCol, fontSize = 10.sp, modifier = Modifier.padding(horizontal = 4.dp))
+                                            Text(st, color = badgeCol, fontSize = 10.sp, maxLines = 1, softWrap = false, modifier = Modifier.padding(horizontal = 4.dp))
                                         }
                                     }
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Text("Conf ${w.optInt("confidence", 50)}% • LTP ₹${w.optDouble("ltp")}", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         Text(
                                             "🔔",
                                             fontSize = 12.sp,
@@ -605,12 +606,19 @@ fun AgentScreen(
                                                     fontSize = 9.5.sp,
                                                     fontWeight = FontWeight.Medium,
                                                     color = MaterialTheme.colorScheme.onSurface,
-                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                                 )
                                             }
                                         }
                                     }
                                 }
+                                Text(
+                                    "Conf ${w.optInt("confidence", 50)}% • LTP ₹${w.optDouble("ltp")}",
+                                    fontSize = 11.5.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                                 Text(
                                     "Trigger ₹${w.optDouble("trigger_price")} • Planned SL ₹${w.optDouble("planned_stop")} • Target ₹${w.optDouble("planned_target")}",
                                     fontSize = 11.5.sp,

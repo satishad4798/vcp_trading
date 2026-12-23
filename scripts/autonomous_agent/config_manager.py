@@ -10,7 +10,7 @@ import sqlite3
 from datetime import datetime
 
 BASELINE_CONFIG = {
-    "stop_pct": 5.0,            # Firm 5% default stop loss
+    "stop_pct": 8.0,            # Firm 8% structural stop-loss ceiling (1.5% equity risk sizes position)
     "max_atr_pct": 4.5,         # Max daily ATR% volatility threshold
     "min_vcp": 3,
     "min_rs": 70.0,
@@ -25,13 +25,13 @@ BASELINE_CONFIG = {
 }
 
 BASELINE_RULES = [
-    "Firm 5% stop-loss ceiling & max 1.5% capital risk per trade.",
+    "Firm 8% stop-loss ceiling & max 1.5% capital risk per trade (sizing scales down on wider stops).",
     "Reject erratic stocks above ATR% volatility cap; scale in at +1.0R and take partials at +2.0R.",
 ]
 
 # Min/max safety clamp bounds & max per-reflection step size
 PARAM_BOUNDS = {
-    "stop_pct": (3.5, 6.0, 0.5),
+    "stop_pct": (4.0, 8.0, 0.5),
     "max_atr_pct": (2.5, 6.5, 0.4),
     "min_vcp": (3, 5, 1),
     "min_rs": (65.0, 85.0, 3.0),

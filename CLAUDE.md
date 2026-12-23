@@ -93,3 +93,7 @@ to measure and tune the setup. Not investment advice. Real money is never traded
 - Templates in `prompts/` (`agent/decide.md`, `agent/reflect.md`, `plan_review.md`, `holdings_review.md`, `deep_stock_report.md`, `news_sentiment.md`) are the **heart of this application's trading intelligence**. Treat prompt quality, accuracy, and schema alignment as critical first-class code during every feature change or bugfix.
 - Whenever thresholds, sizing rules, attribution tags, risk gates, news filters, or JSON response fields change in Python/Kotlin, update all affected `prompts/*.md` files in the same task—never leave stale rules, contradictory numeric thresholds, or broken JSON field types in prompts.
 - Every prompt MUST enforce anti-hallucination grounding (never invent unverified EPS/sales/news dates), strict JSON output types matching `app_entry.py` / `autonomous_agent/` parsers, and pass `test_markdown_prompts_load_and_render_without_unresolved_placeholders` + `check_sync_parity.py`.
+
+## Dry-Run Against Live Google Drive DB
+- Before changing trading rules, stop caps, ranking, or agent filters, run a **read-only dry run** against `/Users/satish.dappure/Library/CloudStorage/GoogleDrive-adsatish47@gmail.com/My Drive/VCP_Sync/paper.db`.
+- Copy bytes via Python (`Path(src).read_bytes()` -> `/tmp/vcp_dryrun_paper.db`) to force macOS Google Drive hydration and avoid locking/modifying the synced file. (`brctl download` returns `BRCloudDocsErrorDomain Code=6` on Google Drive paths.)

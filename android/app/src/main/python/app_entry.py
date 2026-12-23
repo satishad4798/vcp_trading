@@ -3361,6 +3361,29 @@ def delete_post_exit_tracking(data_dir: str, track_id: int) -> str:
     return json.dumps({"ok": True})
 
 
+def refresh_post_exit_prices(data_dir: str) -> str:
+    """Fetch live Yahoo quotes for active post-exit tracked symbols and update DB silently."""
+    root = setup_env(data_dir)
+    conn = db.connect(root / "data" / "paper" / "paper.db")
+    active = db.get_post_exit_tracking(conn, active_only=True)
+    syms = sorted({str(pe["symbol"]).upper() for pe in active if pe.get("symbol")})
+    updated = 0
+    if syms:
+        today = datetime.now(IST).strftime("%Y-%m-%d")
+        now_ts = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S")
+        quotes = yahoo_fetch.fetch_live_quotes(syms)
+        for pe in active:
+            sym = str(pe["symbol"]).upper()
+            q = quotes.get(sym)
+            ltp = float((q or {}).get("ltp") or 0.0)
+            if ltp > 0:
+                db.update_post_exit_price(conn, int(pe["id"]), ltp, today, now_ts)
+                updated += 1
+        conn.commit()
+    conn.close()
+    return json.dumps({"ok": True, "updated": updated})
+
+
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser()

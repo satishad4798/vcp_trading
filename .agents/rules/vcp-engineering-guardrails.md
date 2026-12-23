@@ -29,3 +29,7 @@ Run and observe **0 failures** on all of the following after your final edit:
 3. `.venv/bin/python tests/test_paper_engine.py`
 4. `cd android && ./gradlew testDebugUnitTest assembleDebug` *(or `assembleRelease` when deploying)*
 5. **Live verification for UI/API fixes**: Compilation is not enough—verify tapped modals/flows on the connected Android device (`adb` UI dump / screenshot) and/or `http://127.0.0.1:8765` endpoints before reporting fixed.
+
+## 6. Dry-Run Against Latest Google Drive Database (Before Tuning Rules)
+- Whenever analyzing trading thresholds, filter/ranking behavior, agent rules, or bugs that depend on real scan/trade data, **run a read-only dry run** against the synced database at `/Users/satish.dappure/Library/CloudStorage/GoogleDrive-adsatish47@gmail.com/My Drive/VCP_Sync/paper.db`.
+- Google Drive's File Provider path may show cloud-only placeholders (and `brctl download` rejects non-CloudDocs paths). **Always hydrate & copy to `/tmp`** by reading the file bytes (e.g. `Path(...).read_bytes()` into `/tmp/vcp_dryrun_paper.db`) before opening with SQLite, so you pull the latest cloud snapshot and never lock or modify the live Drive file.

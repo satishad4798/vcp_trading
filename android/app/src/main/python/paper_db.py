@@ -295,6 +295,41 @@ def connect(path: str | Path = DEFAULT_DB) -> sqlite3.Connection:
     sm_cols = [r[1] for r in conn.execute("PRAGMA table_info(symbol_meta)").fetchall()]
     if "sector" not in sm_cols:
         conn.execute("ALTER TABLE symbol_meta ADD COLUMN sector TEXT DEFAULT ''")
+    # One-time backfill for REAL trades closed in the last 30 days (never re-adds manually deleted rows)
+    try:
+        bf_done = conn.execute("SELECT 1 FROM meta WHERE key='post_exit_backfill_v1'").fetchone()
+        if not bf_done:
+            from datetime import datetime, timedelta
+            cutoff = (datetime.now().date() - timedelta(days=30)).strftime("%Y-%m-%d")
+            recent_closed = conn.execute(
+                """SELECT id, symbol, exit_date, avg_exit_price, qty_initial, exit_reason, entry_price, realized_pnl
+                   FROM trades
+                   WHERE account='REAL' AND status='CLOSED' AND COALESCE(exit_date, '') >= ?
+                     AND COALESCE(avg_exit_price, 0) > 0 AND COALESCE(qty_initial, 0) > 0
+                   ORDER BY exit_date DESC, id DESC""",
+                (cutoff,),
+            ).fetchall()
+            seen_sym_date: set[tuple[str, str]] = set()
+            for tr in recent_closed:
+                key = (str(tr["symbol"] or "").upper(), str(tr["exit_date"] or "")[:10])
+                if key in seen_sym_date:
+                    continue
+                seen_sym_date.add(key)
+                enroll_post_exit_tracking(
+                    conn,
+                    trade_id=int(tr["id"]),
+                    symbol=tr["symbol"],
+                    exit_date=tr["exit_date"],
+                    exit_price=float(tr["avg_exit_price"]),
+                    exit_qty=int(tr["qty_initial"]),
+                    exit_reason=str(tr["exit_reason"] or "CLOSED"),
+                    entry_price=float(tr["entry_price"] or 0.0),
+                    realized_pnl=float(tr["realized_pnl"] or 0.0),
+                )
+            conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('post_exit_backfill_v1', '1')")
+            conn.commit()
+    except Exception:
+        pass
     return conn
 
 
