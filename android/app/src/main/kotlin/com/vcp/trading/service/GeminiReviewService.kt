@@ -17,12 +17,24 @@ import java.net.URL
 
 object GeminiReviewService {
     private const val TAG = "GeminiReviewService"
-    private val MODELS = listOf(
+    private val HIGH_STAKES_MODELS = listOf(
+        "gemini-helium",
+        "gemini-3.6-flash",
+        "gemini-3.7-flash",
+        "gemini-3.8-flash",
+        "gemini-3.5-flash",
+        "gemini-flash-latest",
         "gemini-3.5-flash-lite",
         "gemini-flash-lite-latest",
+    )
+    private val FAST_VOLUME_MODELS = listOf(
+        "gemini-3.5-flash-lite",
+        "gemini-flash-lite-latest",
+        "gemini-3.6-flash",
         "gemini-3.5-flash",
         "gemini-flash-latest",
     )
+    private val modelCooldownUntilMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     private fun callGemini(model: String, apiKey: String, prompt: String, useSearch: Boolean): Pair<Int, String> {
         val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey")
@@ -84,12 +96,19 @@ object GeminiReviewService {
         return sb.toString().trim()
     }
 
-    private fun executePromptWithFallback(apiKey: String, prompt: String): Result<String> {
+    private fun executePromptWithFallback(
+        apiKey: String,
+        prompt: String,
+        models: List<String> = FAST_VOLUME_MODELS
+    ): Result<String> {
         var extractedText: String? = null
         var lastCode = 0
         var lastErr = ""
+        val nowMs = System.currentTimeMillis()
         outer@ for (useSearch in listOf(true, false)) {
-            for (model in MODELS) {
+            for (model in models) {
+                val coolUntil = modelCooldownUntilMs[model] ?: 0L
+                if (coolUntil > nowMs) continue
                 val (code, body) = callGemini(model, apiKey, prompt, useSearch)
                 if (code == 200) {
                     val candidateText = runCatching { extractResponseText(body) }.getOrDefault("")
@@ -101,6 +120,9 @@ object GeminiReviewService {
                     lastErr = "Empty text from $model"
                     Log.w(TAG, "Model $model (search=$useSearch) returned empty text, trying fallback")
                     continue
+                }
+                if (code == 429 || code == 503) {
+                    modelCooldownUntilMs[model] = System.currentTimeMillis() + 5 * 60_000L
                 }
                 lastCode = code
                 lastErr = body
@@ -128,8 +150,8 @@ object GeminiReviewService {
             // 1. Get the prompt for Actionable Plan shortlist (or specific single stock)
             val prompt = appEntry.callAttr("export_ai_prompt", dataDir.absolutePath, symbolsCsv).toString()
 
-            // 2. Call Google AI Studio Gemini API with Search grounding first, then ungrounded fallback
-            val text = executePromptWithFallback(apiKey, prompt).getOrElse {
+            // 2. Call Google AI Studio Gemini API (Flash-Lite first for Plan Review)
+            val text = executePromptWithFallback(apiKey, prompt, FAST_VOLUME_MODELS).getOrElse {
                 return@withContext Result.failure(it)
             }
 
@@ -171,7 +193,7 @@ object GeminiReviewService {
                 return@withContext Result.success(0)
             }
 
-            val text = executePromptWithFallback(apiKey, prompt).getOrElse {
+            val text = executePromptWithFallback(apiKey, prompt, HIGH_STAKES_MODELS).getOrElse {
                 return@withContext Result.failure(it)
             }
 
@@ -218,7 +240,7 @@ object GeminiReviewService {
                 return@withContext Result.failure(Exception("Could not build Deep AI prompt for $cleanSym"))
             }
 
-            val text = executePromptWithFallback(apiKey, prompt).getOrElse {
+            val text = executePromptWithFallback(apiKey, prompt, FAST_VOLUME_MODELS).getOrElse {
                 return@withContext Result.failure(it)
             }
 
@@ -234,5 +256,38 @@ object GeminiReviewService {
             Log.e(TAG, "Deep AI stock review failed for $symbol: ${e.message}", e)
             Result.failure(e)
         }
+    }
+
+    suspend fun syncStaleDeepReviews(
+        context: Context,
+        apiKey: String,
+        maxCount: Int = 6
+    ): Int = withContext(Dispatchers.IO) {
+        if (apiKey.isBlank()) return@withContext 0
+        var refreshed = 0
+        try {
+            val dataDir = VcpApp.getDataDir(context)
+            val appEntry = Python.getInstance().getModule("app_entry")
+            val targetsJson = JSONObject(appEntry.callAttr("get_stale_deep_ai_targets", dataDir.absolutePath, maxCount).toString())
+            val targets = targetsJson.optJSONArray("targets") ?: return@withContext 0
+            for (i in 0 until targets.length()) {
+                val sym = targets.optJSONObject(i)?.optString("symbol", "") ?: ""
+                if (sym.isBlank()) continue
+                val res = runDeepStockReview(context, apiKey, sym)
+                if (res.isSuccess) {
+                    refreshed++
+                } else {
+                    val msg = res.exceptionOrNull()?.message ?: ""
+                    Log.w(TAG, "Background Deep AI sync stopped on $sym: $msg")
+                    if (msg.contains("429") || msg.contains("503")) break
+                }
+                if (i + 1 < targets.length()) {
+                    kotlinx.coroutines.delay(4_500L)
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Background Deep AI sync error: ${e.message}")
+        }
+        refreshed
     }
 }

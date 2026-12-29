@@ -438,6 +438,14 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json(json.loads(app_entry.get_price_alerts(str(ROOT))))
         if self.path.startswith("/api/agent/prompt"):
             return self._json({"ok": True, "prompt": app_entry.export_agent_prompt_text(str(ROOT))})
+        if self.path.startswith("/api/export-tv-watchlist"):
+            payload = json.loads(app_entry.export_tradingview_watchlist(str(ROOT)))
+            if "save=1" in self.path and payload.get("ok") and payload.get("text"):
+                out_path = ROOT / "reports" / "vcp_tradingview_watchlist.txt"
+                out_path.parent.mkdir(parents=True, exist_ok=True)
+                out_path.write_text(payload["text"], encoding="utf-8")
+                payload["saved_path"] = str(out_path)
+            return self._json(payload)
         if self.path.startswith("/api/status"):
             sync_info = sync_from_drive(force=False)
             return self._json({

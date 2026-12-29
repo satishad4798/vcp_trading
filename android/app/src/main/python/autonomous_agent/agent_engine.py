@@ -13,6 +13,7 @@ SCRIPTS_DIR = Path(__file__).resolve().parent.parent
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
+import paper_db as db  # noqa: E402
 from prompt_loader import load_prompt  # noqa: E402
 from .agent_db import STARTING_CAPITAL, ensure_agent_schema  # noqa: E402
 from .config_manager import get_active_config, reset_to_baseline  # noqa: E402
@@ -150,7 +151,8 @@ def _latest_market_context(conn: sqlite3.Connection) -> tuple[str, str, dict[str
     for r in sig_rows:
         _add_sig(dict(r))
 
-    # Merge valid carryover Watchlist setups from the last 5 runs inside +5% buy zone
+    # Merge valid carryover Watchlist setups from the last 5 runs inside +5% buy zone,
+    # NEVER resurrecting an older BUY/WAIT-TRIGGER if the symbol has a newer WATCH/AVOID row.
     try:
         recent_dates = [r[0] for r in conn.execute("SELECT DISTINCT run_date FROM signals ORDER BY run_date DESC LIMIT 6").fetchall()]
         if len(recent_dates) > 1:
@@ -158,13 +160,22 @@ def _latest_market_context(conn: sqlite3.Connection) -> tuple[str, str, dict[str
                 """SELECT symbol, action, close, pivot, entry, stop, stop_pct, rs, contractions,
                           n_contractions, last_contraction, vol_dryup, vol_ratio, base_days, bo_days, vcp_score, note
                    FROM signals
-                   WHERE run_date < ? AND run_date >= ? AND action IN ('BUY', 'WAIT-TRIGGER')
+                   WHERE run_date < ? AND run_date >= ?
                    ORDER BY run_date DESC""",
                 (run_date, recent_dates[-1]),
             ).fetchall()
+            seen_latest_hist: set[str] = set()
             for r in hist_rows:
                 d = dict(r)
+                sym_h = str(d.get("symbol") or "").upper()
+                if not sym_h or sym_h in signals_map or sym_h in seen_latest_hist:
+                    continue
+                seen_latest_hist.add(sym_h)
                 c = float(d.get("close") or 0.0)
+                if c > 0 and sym_h not in prices:
+                    prices[sym_h] = c
+                if str(d.get("action") or "").upper() not in ("BUY", "WAIT-TRIGGER"):
+                    continue
                 p = float(d.get("pivot") or 0.0)
                 s = float(d.get("stop") or 0.0)
                 if p > 0 and s < c <= p * 1.05:
@@ -212,6 +223,7 @@ def _filter_and_rank_candidates(
     max_alloc_cap = min(10.0, float(cfg.get("max_alloc_pct", 10.0)))
     excluded = {str(s).upper() for s in (exclude_symbols or set())}
 
+    earn_map = db.get_symbol_earnings_map(conn) if conn is not None else {}
     scored: list[tuple[float, dict]] = []
     for c in signals_map.values():
         sym_u = str(c.get("symbol") or "").upper()
@@ -252,6 +264,10 @@ def _filter_and_rank_candidates(
             reasons.append(f"atr {atr_pct:.2f}% > {max_atr:.1f}%")
         if struct_stop_pct is not None and struct_stop_pct > stop_cap:
             reasons.append(f"stop {struct_stop_pct:.2f}% > {stop_cap:.1f}% cap")
+        ed_str = (earn_map.get(sym_u) or {}).get("next_earnings_date", "") or str(c.get("next_earnings_date") or "")
+        earn_td = db.trading_days_until_inclusive(cycle_date, ed_str)
+        if earn_td is not None and 1 <= earn_td <= 3:
+            reasons.append(f"earnings in {earn_td}d ({ed_str})")
         buy_eligible = len(reasons) == 0
         blocked_reason = "; ".join(reasons)
 
@@ -1088,6 +1104,25 @@ def run_agent_cycle(
     open_syms_now = {r["symbol"] for r in conn.execute("SELECT symbol FROM agent_trades WHERE status='OPEN'").fetchall()}
     buys_executed = []
 
+    # Refresh live Yahoo quotes for buy_orders so entries always use today's traded price (never stale AI price)
+    live_buy_quotes: dict[str, float] = {}
+    buy_syms_req = sorted({
+        str(b.get("symbol") or "").upper()
+        for b in (plan.get("buy_orders") or [])
+        if str(b.get("symbol") or "").upper() and str(b.get("symbol") or "").upper() not in open_syms_now
+    })
+    if buy_syms_req:
+        try:
+            import yahoo_fetch
+            fetched_bq = yahoo_fetch.fetch_live_quotes(buy_syms_req)
+            for s, q in (fetched_bq or {}).items():
+                ltp_q = float((q or {}).get("ltp") or (q or {}).get("close") or 0.0)
+                if ltp_q > 0:
+                    live_buy_quotes[str(s).upper()] = ltp_q
+                    prices[str(s).upper()] = ltp_q
+        except Exception:
+            pass
+
     for b in (plan.get("buy_orders") or []):
         if str(market_state).upper() == "WEAK":
             continue
@@ -1113,9 +1148,17 @@ def run_agent_cycle(
                 continue
         if len(open_syms_now) >= int(cfg.get("max_positions", 10)):
             break
-        entry_p = float(b.get("entry_price") or prices.get(sym) or 0.0)
+        # Prefer today's live quote -> latest scan price -> AI entry_price fallback
+        entry_p = float(live_buy_quotes.get(sym) or prices.get(sym) or b.get("entry_price") or 0.0)
         if entry_p <= 0:
             continue
+        # Re-verify live price against pivot when a live quote was fetched
+        if sym in live_buy_quotes and sym in signals_map:
+            piv_live = float(sym_ctx.get("pivot") or 0.0)
+            if piv_live > 0:
+                live_ext = (entry_p - piv_live) / piv_live * 100.0
+                if live_ext < 0.0 or live_ext > max_ext_cap:
+                    continue
         firm_floor = round(entry_p * (1.0 - stop_pct_cap / 100.0), 2)
         raw_stop = float(b.get("stop_price") or 0.0)
         stop_p = max(raw_stop, firm_floor) if (0 < raw_stop < entry_p) else firm_floor

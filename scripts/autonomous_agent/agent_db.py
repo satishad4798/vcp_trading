@@ -207,4 +207,25 @@ def ensure_agent_schema(conn: sqlite3.Connection) -> None:
                     cfg["risk_per_trade_pct"], cfg["max_alloc_pct"], cfg["max_positions"], raw_rules,
                 ),
             )
+
+    # One-time cleanup: remove stale AZAD virtual trade entered on 2026-12-29 at Dec 22 price (2865.1)
+    stale_azad = conn.execute(
+        """SELECT id, qty_open, entry_price FROM agent_trades
+           WHERE symbol='AZAD' AND status='OPEN' AND entry_date='2026-12-29'
+             AND ABS(entry_price - 2865.1) < 0.01 AND qty_open=17"""
+    ).fetchall()
+    if stale_azad:
+        total_refund = 0.0
+        for row in stale_azad:
+            total_refund += round(float(row["qty_open"]) * float(row["entry_price"]), 2)
+            conn.execute("DELETE FROM agent_trades WHERE id=?", (row["id"],))
+        conn.execute(
+            """DELETE FROM agent_decisions
+               WHERE symbol='AZAD' AND cycle_date='2026-12-29' AND action='BUY'
+                 AND ABS(price - 2865.1) < 0.01"""
+        )
+        conn.execute(
+            "UPDATE agent_account_state SET cash = ROUND(cash + ?, 2), updated_at = datetime('now') WHERE id = 1",
+            (round(total_refund, 2),),
+        )
     conn.commit()

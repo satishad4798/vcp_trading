@@ -505,7 +505,7 @@ class SecurityHardeningSpecTest(unittest.TestCase):
                 "ltp_str": "470.00", "intraday_pct_str": "+1.20%", "pivot_str": "460.00",
                 "stop_str": "430.00", "stop_pct": "6.5", "vcp_score": 4, "rs": 82,
                 "tt": "8/8", "contractions": [18, 8], "vol_dryup": 0.6,
-                "vol_line": "Tight", "news_str": "Order win",
+                "vol_line": "Tight", "agent_portfolio_context": "Not held", "news_str": "Order win",
             }),
             ("news_sentiment", {"headlines_json": '[{"title_hash":"h1","symbol":"MARINE","title":"Order"}]'}),
             ("agent/decide", {
@@ -1125,6 +1125,36 @@ class GttTrailingAndDismissalSpecTest(unittest.TestCase):
         closed_cnt = c.execute("SELECT COUNT(*) FROM trades WHERE symbol='EXITED' AND status='CLOSED'").fetchone()[0]
         c.close()
         self.assertEqual(closed_cnt, 1)
+
+    def test_export_tradingview_watchlist_grouped_and_deduped(self):
+        c = self._conn()
+        c.execute("INSERT OR REPLACE INTO runs (run_date, market_state, status) VALUES ('2026-12-23', 'STRONG', 'OK')")
+        c.execute(
+            """INSERT INTO trades (symbol, entry_type, entry_date, entry_price, qty_initial, qty_open, initial_stop, current_stop, pivot, status, account)
+               VALUES ('JSWSTEEL', 'KITE_SYNC', '2026-12-10', 1280.0, 10, 10, 1200.0, 1200.0, 1280.0, 'OPEN', 'REAL')"""
+        )
+        c.execute(
+            """INSERT INTO signals (run_date, symbol, action, close, pivot, stop, vcp_score, rs)
+               VALUES ('2026-12-23', 'ENGINERSIN', 'BUY', 329.5, 322.25, 303.14, 4, 74.0),
+                      ('2026-12-23', 'JSWSTEEL', 'BUY', 1310.0, 1300.0, 1250.0, 4, 72.0),
+                      ('2026-12-23', 'ASTRAMICRO', 'WATCH', 1778.0, 1829.0, 1735.1, 4, 73.0)"""
+        )
+        c.execute("INSERT OR REPLACE INTO favorites (symbol, added_at, source, snapshot_json) VALUES ('HAL', '2026-12-23', 'MANUAL', '{}')")
+        c.commit()
+        c.close()
+
+        res = json.loads(app_entry.export_tradingview_watchlist(self.d))
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["count"], 4)
+        txt = res["text"]
+        self.assertIn("###PORTFOLIO\nNSE:JSWSTEEL", txt)
+        self.assertIn("###ACTIONABLE\nNSE:ENGINERSIN", txt)
+        self.assertLess(txt.index("###PORTFOLIO"), txt.index("###ACTIONABLE"))
+        self.assertIn("###WATCH\nNSE:ASTRAMICRO", txt)
+        self.assertIn("###FAVOURITES\nNSE:HAL", txt)
+        self.assertNotIn("###AGENT", txt)
+        # JSWSTEEL must appear only once (under PORTFOLIO, not duplicated in ACTIONABLE)
+        self.assertEqual(txt.count("NSE:JSWSTEEL"), 1)
 
 
 if __name__ == "__main__":

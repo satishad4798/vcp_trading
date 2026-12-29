@@ -58,7 +58,6 @@ fun StockDecisionDialog(
     onOpenLiveChart: () -> Unit,
     onToggleFavorite: () -> Unit,
     onEditNote: () -> Unit,
-    onLogRealTrade: () -> Unit,
     onOpenKiteOrder: () -> Unit,
     onRefreshParent: () -> Unit,
     onDismiss: () -> Unit
@@ -482,6 +481,39 @@ fun StockDecisionDialog(
                         }
 
                         // 1% Risk Sizing & Order Spec
+                        if (aiGrade.isNotBlank() || aiThesis.isNotBlank() || aiRisks.isNotBlank()) {
+                            Surface(
+                                color = Color(0xFFFAB219).copy(alpha = if (isDark) 0.10f else 0.08f),
+                                shape = RoundedCornerShape(8.dp),
+                                border = androidx.compose.foundation.BorderStroke(0.75.dp, Color(0xFFFAB219).copy(alpha = 0.35f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            "✨ AI Snapshot${if (aiGrade.isNotBlank()) " · Grade $aiGrade" else ""}",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFFFAB219)
+                                        )
+                                        if (aiTarget > 0) {
+                                            Text("Target ₹${fmtIn(aiTarget, 1)}", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = greenColor)
+                                        }
+                                    }
+                                    if (aiThesis.isNotBlank()) {
+                                        Text(aiThesis, fontSize = 11.5.sp, lineHeight = 16.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    if (aiRisks.isNotBlank()) {
+                                        Text("⚠ $aiRisks", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                            }
+                        }
+
                         if (suggestedQty > 0 || orderSpec.isNotBlank()) {
                             Surface(
                                 color = if (isDark) Color(0xFF14202B) else Color(0xFFE8F4FD),
@@ -806,39 +838,23 @@ fun StockDecisionDialog(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         OutlinedButton(
-                            onClick = onOpenLiveChart,
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
-                            modifier = Modifier.weight(0.9f).height(36.dp)
-                        ) {
-                            Text("📐 VCP", fontSize = 11.sp, maxLines = 1)
-                        }
-                        OutlinedButton(
                             onClick = { showFullTv = true },
                             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
-                            modifier = Modifier.weight(0.85f).height(36.dp)
+                            modifier = Modifier.weight(0.9f).height(36.dp)
                         ) {
                             Text("📈 Live", fontSize = 11.sp, maxLines = 1)
                         }
                         OutlinedButton(
                             onClick = { com.vcp.trading.ui.openTradingViewExternal(context, symbol) },
                             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
-                            modifier = Modifier.weight(0.7f).height(36.dp)
+                            modifier = Modifier.weight(0.9f).height(36.dp)
                         ) {
                             Text("TV ↗", fontSize = 11.sp, maxLines = 1)
-                        }
-                        OutlinedButton(
-                            onClick = onLogRealTrade,
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
-                            modifier = Modifier.weight(0.95f).height(36.dp)
-                        ) {
-                            Icon(Icons.Filled.BookmarkAdd, contentDescription = null, modifier = Modifier.size(13.dp))
-                            Spacer(modifier = Modifier.width(3.dp))
-                            Text("Log Real", fontSize = 11.sp, maxLines = 1)
                         }
                         Button(
                             onClick = onOpenKiteOrder,
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                            modifier = Modifier.weight(0.95f).height(36.dp)
+                            modifier = Modifier.weight(1.1f).height(36.dp)
                         ) {
                             Text("🚀 Kite", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                         }

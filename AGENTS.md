@@ -1,4 +1,4 @@
-# VCP Trading (NSE): context for Claude
+# VCP Trading (NSE): Agent Instructions
 
 Swing-trading decision support for **Indian stocks**, built on Mark Minervini's **VCP / SEPA** method.
 Goal: BUY / WAIT / HOLD / SELL calls with entry, stop, size and exit plan. Also runs a **₹5L paper-trading account**
@@ -6,7 +6,7 @@ to measure and tune the setup. Not investment advice. Real money is never traded
 
 ## Spec-Driven Development (Mandatory)
 - **Source of truth:** `specs/` (`specs/01-*.md` to `specs/06-*.md` and `specs/decisions/`).
-- **Engineering guardrails:** Always follow `.agents/rules/vcp-engineering-guardrails.md` (Compose modal scoping, SQL/bridge verification, no blind quick-patches, mandatory parity + live verification).
+- **Engineering guardrails:** Always follow `.agents/rules/vcp-engineering-guardrails.md` (`trigger: always_on` — Compose modal scoping, SQL/bridge verification, no blind quick-patches, mandatory parity + live verification).
 - **Pre-edit explanation (Plain English):** Before editing any file, when listing the files to touch, always explain what behavior/function is being added or changed in plain English (without relying on raw file/code jargon alone).
 - **Workflow for every change:** **Spec first → Failing Test (Red) → Implement (Green) → Verify & Deploy → Update Living Spec**.
 - **High-level only:** Capture architecture, domain rules, data/API contracts, and `Given / When / Then` acceptance criteria — never minor UI tweaks or internal variable names.
@@ -15,7 +15,7 @@ to measure and tune the setup. Not investment advice. Real money is never traded
   - `.venv/bin/python -m unittest discover -s tests -p "test_specs*.py" -v`
   - `.venv/bin/python tests/test_paper_engine.py`
   - `.venv/bin/python scripts/check_sync_parity.py`
-  - `cd android && ./gradlew testDebugUnitTest assembleDebug`
+  - `cd android && ./gradlew testDebugUnitTest assembleDebug` (or `assembleRelease` when deploying)
 
 ## Pipeline
 1. **Universe**: Chartink screener **sam47** (https://chartink.com/screener/sam47). `scripts/chartink_fetch.py` reads
@@ -95,5 +95,5 @@ to measure and tune the setup. Not investment advice. Real money is never traded
 - Every prompt MUST enforce anti-hallucination grounding (never invent unverified EPS/sales/news dates), strict JSON output types matching `app_entry.py` / `autonomous_agent/` parsers, and pass `test_markdown_prompts_load_and_render_without_unresolved_placeholders` + `check_sync_parity.py`.
 
 ## Dry-Run Against Live Google Drive DB
-- Before changing trading rules, stop caps, ranking, or agent filters, run a **read-only dry run** against `/Users/satish.dappure/Library/CloudStorage/GoogleDrive-adsatish47@gmail.com/My Drive/VCP_Sync/paper.db`.
-- Copy bytes via Python (`Path(src).read_bytes()` -> `/tmp/vcp_dryrun_paper.db`) to force macOS Google Drive hydration and avoid locking/modifying the synced file. (`brctl download` returns `BRCloudDocsErrorDomain Code=6` on Google Drive paths.)
+- Whenever referencing the **Drive DB** (`/Users/satish.dappure/Library/CloudStorage/GoogleDrive-adsatish47@gmail.com/My Drive/VCP_Sync/paper.db`), **always refresh/hydrate that file first** to pull the latest cloud data before inspecting, debugging, or dry-running trading rules/filters.
+- Check `sync_meta.json`/timestamp and copy bytes via Python (`Path(src).read_bytes()` -> `/tmp/vcp_dryrun_paper.db`) to force macOS Google Drive hydration and avoid locking/modifying the synced file. (`brctl download` returns `BRCloudDocsErrorDomain Code=6` on Google Drive paths.)

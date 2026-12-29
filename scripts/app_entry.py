@@ -693,7 +693,18 @@ def _compute_strategy_analytics(
     r_losses = [t for t in closed_real if float(t.get("realized_pnl") or 0.0) <= 0]
     gross_win = sum(float(t.get("realized_pnl") or 0.0) for t in r_wins)
     gross_loss = abs(sum(float(t.get("realized_pnl") or 0.0) for t in r_losses))
-    r_vals = [float(t["r_multiple"]) for t in closed_real if t.get("r_multiple") is not None]
+    r_vals = []
+    for t in closed_real:
+        ex_px = float(t.get("avg_exit_price") or 0.0)
+        if ex_px <= 0:
+            continue
+        ent_px = float(t.get("entry_price") or 0.0)
+        st_px = float(t.get("initial_stop") or 0.0)
+        if ent_px > 0 and (st_px <= 0 or st_px >= ent_px):
+            qty_i = max(1, int(t.get("qty_initial") or 1))
+            r_vals.append(round(float(t.get("realized_pnl") or 0.0) / (ent_px * 0.08 * qty_i), 2))
+        elif t.get("r_multiple") is not None:
+            r_vals.append(float(t["r_multiple"]))
     r_days = [int(t["holding_days"]) for t in closed_real if t.get("holding_days") is not None]
 
     best_real = max(closed_real, key=lambda x: float(x.get("realized_pnl") or 0.0), default=None)
@@ -892,6 +903,7 @@ def get_status(data_dir: str) -> str:
         tot_cur = 0.0
         tot_prev_cur = 0.0
         tot_day_pnl = 0.0
+        tot_risk_sl = 0.0
         for t in rows:
             sym = t["symbol"]
             qty = t["qty_open"]
@@ -915,6 +927,8 @@ def get_status(data_dir: str) -> str:
             tot_prev_cur += prev_c * qty
             tot_day_pnl += day_pnl
             stop_val = round(t["current_stop"], 2) if t["current_stop"] else None
+            risk_sl = round(max(0.0, (ltp - float(stop_val)) * qty), 2) if (stop_val and stop_val > 0) else 0.0
+            tot_risk_sl += risk_sl
 
             # Calculate holding days dynamically if holding_days wasn't incremented by mock engine
             h_days = t["holding_days"] or 0
@@ -1017,6 +1031,7 @@ def get_status(data_dir: str) -> str:
                 "day_pnl": round(day_pnl, 2),
                 "day_pnl_pct": round(day_pnl_pct, 2),
                 "stop": stop_val,
+                "risk_to_sl": risk_sl,
                 "target_pct": round(float(target_pct), 1) if target_pct is not None else None,
                 "gtt": gtt,
                 "stop_type": t["stop_reason"],
@@ -1038,6 +1053,7 @@ def get_status(data_dir: str) -> str:
             "total_pnl_pct": round(pnl_pct_tot, 2),
             "day_pnl": round(tot_day_pnl, 2),
             "day_pnl_pct": round(day_pnl_pct_tot, 2),
+            "open_risk_inr": round(tot_risk_sl, 2),
             "open_positions": len(items)
         }
         return items, summary
@@ -1050,6 +1066,7 @@ def get_status(data_dir: str) -> str:
     real_summary["ideal_stock_amount"] = round(ideal_stock_amount, 2)
     real_summary["deployed_pct"] = real_deployed_pct
     real_summary["available_cash"] = real_avail_cash
+    real_summary["open_risk_pct"] = round((real_summary.get("open_risk_inr", 0.0) / real_capital * 100.0), 2) if real_capital > 0 else 0.0
     held_real_syms = {h["symbol"] for h in real_holdings}
 
     # Open orders
@@ -1114,18 +1131,35 @@ def get_status(data_dir: str) -> str:
                 ORDER BY s.run_date DESC
             """, (latest_sig_date, run_dates_desc[-1])).fetchall()
             date_index = {d_str: idx for idx, d_str in enumerate(run_dates_desc)}
+            carry_missing = [
+                r["symbol"] for r in hist_rows
+                if r["symbol"] not in signals_by_sym and r["symbol"] not in held_real_syms
+            ]
+            if carry_missing:
+                try:
+                    live_carry = yahoo_fetch.fetch_live_quotes(list(dict.fromkeys(carry_missing)))
+                    for csym, cq in (live_carry or {}).items():
+                        if cq and cq.get("ltp"):
+                            prices[csym] = float(cq["ltp"])
+                except Exception:
+                    pass
             for r in hist_rows:
                 sym = r["symbol"]
                 if sym in signals_by_sym or sym in held_real_syms:
                     continue
                 d = dict(r)
-                ltp = prices.get(sym, d.get("close") or 0.0)
-                pivot = d.get("pivot") or 0.0
-                stop = d.get("stop") or 0.0
-                if pivot > 0 and stop > 0 and stop < ltp <= pivot * 1.05:
+                ltp = float(prices.get(sym, d.get("close") or 0.0) or 0.0)
+                pivot = float(d.get("pivot") or 0.0)
+                stop = float(d.get("stop") or 0.0)
+                if pivot > 0 and stop > 0 and stop < ltp <= pivot * 1.05 and ltp >= pivot * 0.97:
                     d["close"] = ltp
                     d["freshness_days"] = date_index.get(d["run_date"], 1)
                     d["is_carryover"] = True
+                    signals_by_sym[sym] = d
+                elif sym not in signals_by_sym and ltp > 0:
+                    d["close"] = ltp
+                    d["action"] = "AVOID"
+                    d["is_carryover"] = False
                     signals_by_sym[sym] = d
 
     signals = list(signals_by_sym.values())
@@ -1141,7 +1175,7 @@ def get_status(data_dir: str) -> str:
     tracker_by_sym = {item["symbol"]: item for item in tracker_data.get("items", [])}
 
     risk_budget = real_capital * 0.01  # 1% of configured real capital
-    max_pos_cap = real_capital * 0.25  # 25% max allocation per position
+    max_pos_cap = min(real_capital * 0.25, float(ideal_stock_amount or 0.0)) if float(ideal_stock_amount or 0.0) > 0 else (real_capital * 0.25)
 
     for s in signals:
         sym = s["symbol"]
@@ -1267,14 +1301,70 @@ def get_status(data_dir: str) -> str:
                 if k in src and src[k] is not None:
                     item[k] = src[k]
 
-    # Strict Top-6 Focus Cap for Actionable Plan (demotes weak-volume & lower-ranked setups to Watchlist)
+    # Attach cached next earnings dates + 3-trading-day warnings (Mon-Fri inclusive) + stop_diff_pct
+    earn_map = db.get_symbol_earnings_map(conn)
+    today_ist_d = datetime.now(IST).date()
+    for s in signals:
+        ed = (earn_map.get(str(s.get("symbol") or "").upper()) or {}).get("next_earnings_date", "")
+        s["next_earnings_date"] = ed
+        s["earnings_trading_days"] = db.trading_days_until_inclusive(today_ist_d, ed)
+    sector_meta_map: dict[str, str] = {}
+    try:
+        for sr in conn.execute("SELECT symbol, sector FROM symbol_meta").fetchall():
+            if sr["sector"]:
+                sector_meta_map[str(sr["symbol"]).upper()] = str(sr["sector"]).strip()
+    except Exception:
+        pass
+    try:
+        from autonomous_agent.sector_map import resolve_symbol_sector as _resolve_sec
+    except Exception:
+        _resolve_sec = lambda _c, s: (sector_meta_map.get(s, "BROAD") or "BROAD", "^NSEI")
+
+    sector_totals: dict[str, float] = {}
+    for h in real_holdings:
+        ed = (earn_map.get(str(h.get("symbol") or "").upper()) or {}).get("next_earnings_date", "")
+        h["next_earnings_date"] = ed
+        h["earnings_trading_days"] = db.trading_days_until_inclusive(today_ist_d, ed)
+        h_stop = float(h.get("stop") or h.get("current_stop") or 0.0)
+        h_ltp = float(h.get("ltp") or 0.0)
+        h["stop_diff_pct"] = round(((h_stop - h_ltp) / h_ltp) * 100.0, 1) if (h_stop > 0 and h_ltp > 0) else None
+        h_pnl_pct = float(h.get("pnl_pct") or 0.0)
+        if h_pnl_pct < 10.0:
+            h["next_milestone"] = f"+10% BE (+{10.0 - h_pnl_pct:.1f}%)"
+        elif h_pnl_pct < 20.0:
+            h["next_milestone"] = f"+20% Trim (+{20.0 - h_pnl_pct:.1f}%)"
+        else:
+            h["next_milestone"] = "Trail 21-EMA / 50-SMA"
+        sym_u = str(h.get("symbol") or "").upper()
+        try:
+            sec_res = _resolve_sec(conn, sym_u)
+            sec = sec_res[0] if isinstance(sec_res, (tuple, list)) else str(sec_res or "BROAD")
+        except Exception:
+            sec = sector_meta_map.get(sym_u, "BROAD") or "BROAD"
+        h["sector"] = sec
+        sector_totals[sec] = sector_totals.get(sec, 0.0) + float(h.get("invested") or 0.0)
+
+    tot_inv_sec = sum(sector_totals.values())
+    real_summary["top_sectors"] = [
+        {
+            "sector": sec,
+            "invested": round(amt, 2),
+            "pct": round((amt / tot_inv_sec) * 100.0, 1) if tot_inv_sec > 0 else 0.0,
+        }
+        for sec, amt in sorted(sector_totals.items(), key=lambda kv: kv[1], reverse=True)[:4]
+    ]
+
+    # Strict Top-6 Focus Cap for Actionable Plan (demotes weak-volume, earnings-soon & lower-ranked setups to Watchlist)
     actionable_count = 0
     for i, s in enumerate(signals, 1):
         s["rank"] = i
         act = s.get("action", "")
         in_held = s["symbol"] in held_real_syms
+        etd = s.get("earnings_trading_days")
+        earn_soon = etd is not None and 1 <= int(etd) <= 3
         eligible = (
             not in_held
+            and not earn_soon
             and (
                 act == "BUY"
                 or (s.get("is_carryover") and s.get("tracker_status") == "IN_BUY_ZONE")
@@ -1293,7 +1383,31 @@ def get_status(data_dir: str) -> str:
 
     # Build Real Portfolio Advisories & Capital Swap Suggestions (at >=80% of Real Capital or low cash)
     real_alerts = []
+    # Surface capital-protection SELL GTT anomalies persisted during last successful Kite GTT sync
+    try:
+        anom_row = conn.execute("SELECT value FROM meta WHERE key='gtt_anomalies_json'").fetchone()
+        if anom_row and anom_row[0]:
+            for anom in json.loads(anom_row[0]) or []:
+                if isinstance(anom, dict) and anom.get("symbol") and anom.get("type"):
+                    real_alerts.append({
+                        "symbol": str(anom["symbol"]).upper(),
+                        "trade_id": 0,
+                        "type": str(anom["type"]),
+                        "message": str(anom.get("message") or ""),
+                    })
+    except Exception:
+        pass
     for h in real_holdings:
+        etd = h.get("earnings_trading_days")
+        if etd is not None and 1 <= int(etd) <= 3 and not db.is_suppressed(conn, h["symbol"], "EXIT", datetime.now(IST)):
+            ed_lbl = h.get("next_earnings_date", "")
+            day_lbl = "today" if int(etd) == 1 else f"in {etd} trading days ({ed_lbl})"
+            real_alerts.append({
+                "symbol": h["symbol"],
+                "trade_id": h["id"],
+                "type": "EXIT",
+                "message": f"⚠️ Earnings {day_lbl} — review or close to avoid earnings gap risk.",
+            })
         if h.get("advice") and not db.is_suppressed(conn, h["symbol"], h["advice_type"], datetime.now(IST)):
             real_alerts.append({
                 "symbol": h["symbol"],
@@ -1384,6 +1498,9 @@ def get_status(data_dir: str) -> str:
         for nr in news_rows:
             item = dict(nr)
             raw_t = str(item.get("title") or "")
+            raw_lnk = str(item.get("link") or "")
+            if db.is_news_source_blocked(conn, raw_t) or db.is_news_source_blocked(conn, raw_lnk):
+                continue
             sym_u = str(item.get("symbol") or "").upper()
             if not real_monitor._headline_matches_symbol(sym_u, raw_t, company_name=cname_map.get(sym_u, "")):
                 continue
@@ -1494,8 +1611,35 @@ def get_status(data_dir: str) -> str:
         _attach_fav_note(h)
     for h in mock_holdings:
         _attach_fav_note(h)
+    agent_open_syms: set[str] = set()
+    agent_watch_syms: set[str] = set()
+    try:
+        for ar in conn.execute("SELECT symbol FROM agent_trades WHERE status='OPEN'").fetchall():
+            agent_open_syms.add(str(ar["symbol"]).upper())
+        for aw in conn.execute("SELECT symbol FROM agent_watchlist WHERE COALESCE(status, '') != 'DROPPED'").fetchall():
+            agent_watch_syms.add(str(aw["symbol"]).upper())
+    except Exception:
+        pass
     for s in signals:
         s["deep_ai"] = deep_ai_map.get(s["symbol"])
+        sym_u = str(s.get("symbol") or "").upper()
+        s["in_agent_open"] = sym_u in agent_open_syms
+        s["in_agent_watch"] = sym_u in agent_watch_syms and sym_u not in agent_open_syms
+        s["in_agent"] = sym_u in agent_open_syms or sym_u in agent_watch_syms
+        s["in_real"] = sym_u in held_real_syms
+        s_close = float(s.get("close") or 0.0)
+        s_pivot = float(s.get("pivot") or 0.0)
+        s_vol = float(s.get("vol_ratio") or 0.0)
+        s_act = str(s.get("action") or "").upper()
+        s["pivot_gap_pct"] = round(((s_close - s_pivot) / s_pivot) * 100.0, 1) if (s_close > 0 and s_pivot > 0) else None
+        if s_act == "BUY":
+            s["waiting_for"] = "Ready: Breakout + Vol confirmed" if s_vol >= 1.5 else f"Ready: Above Pivot (Vol {s_vol:.1f}x)"
+        elif s_pivot > 0 and s_close < s_pivot:
+            s["waiting_for"] = f"Waiting: Pivot ₹{s_pivot:,.1f} break + Vol ≥1.5x" if s_vol < 1.5 else f"Waiting: Price break above Pivot ₹{s_pivot:,.1f}"
+        elif s_vol < 1.5:
+            s["waiting_for"] = f"Waiting: Breakout Vol ≥1.5x (now {s_vol:.1f}x)"
+        else:
+            s["waiting_for"] = "Ready near Pivot"
         _attach_fav_note(s)
     for item in tracker_data.get("items", []):
         item["deep_ai"] = deep_ai_map.get(item["symbol"])
@@ -1758,6 +1902,9 @@ def _load_active_critical_news(conn: sqlite3.Connection, cname_map: dict[str, st
     for cr in crit_rows:
         citem = dict(cr)
         raw_t = str(citem.get("title") or "")
+        raw_lnk = str(citem.get("link") or "")
+        if db.is_news_source_blocked(conn, raw_t) or db.is_news_source_blocked(conn, raw_lnk):
+            continue
         sym_u = str(citem.get("symbol") or "").upper()
         if not real_monitor._headline_matches_symbol(sym_u, raw_t, company_name=cname_map.get(sym_u, "")):
             continue
@@ -1903,8 +2050,11 @@ def close_real_trade(data_dir: str, trade_id: int, exit_date: str, exit_price: f
         return json.dumps({"success": False, "error": "Trade not found"})
 
     pnl_final = (exit_price - t["entry_price"]) * t["qty_open"] + float(t["realized_pnl"] or 0.0)
-    init_risk = (t["entry_price"] - t["initial_stop"]) * t["qty_initial"]
-    r_mult = round(pnl_final / init_risk, 2) if init_risk else None
+    entry_p = float(t["entry_price"] or 0.0)
+    init_stop = float(t["initial_stop"] or 0.0)
+    risk_per_sh = (entry_p - init_stop) if (0 < init_stop < entry_p) else (entry_p * 0.08)
+    init_risk = risk_per_sh * max(1, int(t["qty_initial"] or 1))
+    r_mult = round(pnl_final / init_risk, 2) if init_risk > 0 else None
 
     conn.execute(
         "UPDATE trades SET status='CLOSED', exit_date=?, avg_exit_price=?, exit_reason=?, realized_pnl=?, r_multiple=?, qty_open=0, last_update=? WHERE id=?",
@@ -1984,6 +2134,52 @@ def _stop_gtts(raw_gtts, symbol: str, ltp: float) -> list[dict]:
             "keys": sorted(set(g) | set(cond) | set(sells[0]) | set(g.get("meta") or {})),
         })
     return sorted(out, key=lambda x: -x["trigger"])
+
+
+def _audit_sell_gtts(raw_gtts, kite_map: dict[str, dict]) -> list[dict]:
+    """Audit ALL active SELL GTTs (stop, target, OCO, trailing) against held quantities to protect capital."""
+    by_sym: dict[str, dict] = {}
+    for g in raw_gtts or []:
+        if str(g.get("status", "")).lower() != "active":
+            continue
+        cond = g.get("condition") or {}
+        sym = str(cond.get("tradingsymbol") or "").strip().upper()
+        if not sym:
+            continue
+        sells = [o for o in g.get("orders") or [] if str(o.get("transaction_type", "")).upper() == "SELL"]
+        if not sells:
+            continue
+        # Within a single two-leg OCO GTT, legs are mutually exclusive so count max leg qty once
+        leg_qty = max(int(o.get("quantity") or 0) for o in sells)
+        bucket = by_sym.setdefault(sym, {"count": 0, "total_qty": 0})
+        bucket["count"] += 1
+        bucket["total_qty"] += leg_qty
+
+    anomalies: list[dict] = []
+    for sym in sorted(by_sym):
+        info = by_sym[sym]
+        cnt = int(info["count"])
+        total_qty = int(info["total_qty"])
+        held_qty = int((kite_map.get(sym) or {}).get("qty") or 0)
+        if held_qty <= 0:
+            anomalies.append({
+                "symbol": sym,
+                "type": "ORPHAN_GTT",
+                "message": f"🚨 ORPHAN GTT: {sym} has SELL GTT (qty {total_qty}) with no holding. Cancel in Kite.",
+            })
+        elif total_qty > held_qty:
+            anomalies.append({
+                "symbol": sym,
+                "type": "OVER_QTY_GTT",
+                "message": f"⚠️ OVER-QTY GTT: {sym} SELL GTT qty {total_qty} > held qty {held_qty}. Adjust in Kite.",
+            })
+        if cnt >= 2:
+            anomalies.append({
+                "symbol": sym,
+                "type": "DUPLICATE_GTT",
+                "message": f"⚠️ DUPLICATE GTT: {sym} has {cnt} active SELL GTTs on the same stock. Review in Kite.",
+            })
+    return anomalies
 
 
 def _set_gtt_setup(setup: dict, ginfo: dict | None):
@@ -2198,6 +2394,13 @@ def sync_kite_holdings(
         if stops:
             gtt_map[sym] = {**stops[0], "count": len(stops)}
             print(f"[GTT] {sym} trailing={stops[0]['trailing']} keys={stops[0]['keys']}")
+
+    if raw_gtts is not None:
+        gtt_anomalies = _audit_sell_gtts(raw_gtts, kite_map)
+        conn.execute(
+            "INSERT OR REPLACE INTO meta(key, value) VALUES('gtt_anomalies_json', ?)",
+            (json.dumps(gtt_anomalies),),
+        )
 
     added, updated, closed = [], [], []
 
@@ -2808,6 +3011,7 @@ def export_deep_ai_prompt(data_dir: str, symbol: str) -> str:
     sig_info = {}
     market_state = "UNKNOWN"
     cached_news = []
+    ctx_parts: list[str] = []
     if db_file.exists():
         conn = db.connect(db_file)
         row = conn.execute(
@@ -2836,6 +3040,50 @@ def export_deep_ai_prompt(data_dir: str, symbol: str) -> str:
             cached_news.append(f"{raw_t.rsplit(' - ', 1)[0]} ({r['pub_date']})")
             if len(cached_news) >= 5:
                 break
+        try:
+            real_r = conn.execute(
+                "SELECT entry_price, current_stop FROM trades WHERE symbol=? AND account='REAL' AND status='OPEN' LIMIT 1",
+                (sym,),
+            ).fetchone()
+            if real_r:
+                ctx_parts.append(f"Held in Real Portfolio (Entry ₹{real_r['entry_price']}, SL ₹{real_r['current_stop']})")
+        except Exception:
+            pass
+        try:
+            ag_r = conn.execute(
+                "SELECT entry_price, current_stop FROM agent_trades WHERE symbol=? AND status='OPEN' LIMIT 1",
+                (sym,),
+            ).fetchone()
+            if ag_r:
+                ctx_parts.append(f"Held in Agent Book (Entry ₹{ag_r['entry_price']}, SL ₹{ag_r['current_stop']})")
+            else:
+                aw_r = conn.execute(
+                    "SELECT status FROM agent_watchlist WHERE symbol=? AND COALESCE(status,'') != 'DROPPED' LIMIT 1",
+                    (sym,),
+                ).fetchone()
+                if aw_r:
+                    ctx_parts.append(f"On Agent Watchlist ({aw_r['status']})")
+        except Exception:
+            pass
+        try:
+            meta_r = conn.execute("SELECT sector, next_earnings_date FROM symbol_meta WHERE symbol=?", (sym,)).fetchone()
+            sec = str(meta_r["sector"] or "").strip() if meta_r else ""
+            if sec:
+                cd_r = conn.execute(
+                    "SELECT cooldown_until, reason FROM agent_sector_cooldowns WHERE sector=? AND cooldown_until >= ?",
+                    (sec, today),
+                ).fetchone()
+                if cd_r:
+                    ctx_parts.append(f"Sector Cooldown active for {sec} until {cd_r['cooldown_until']} ({cd_r['reason']})")
+                else:
+                    ctx_parts.append(f"Sector: {sec}")
+            ed = str(meta_r["next_earnings_date"] or "").strip() if meta_r else ""
+            if ed:
+                etd = db.trading_days_until_inclusive(datetime.now(IST).date(), ed)
+                if etd is not None and 1 <= etd <= 5:
+                    ctx_parts.append(f"Earnings in {etd} trading days ({ed})")
+        except Exception:
+            pass
         conn.close()
 
     _, df = yahoo_fetch.fetch_symbol_chart(sym, period="1y")
@@ -2849,6 +3097,7 @@ def export_deep_ai_prompt(data_dir: str, symbol: str) -> str:
     stop_pct = sig_info.get("stop_pct") or (round((pivot - stop) / pivot * 100, 1) if pivot else 8.0)
 
     news_str = "; ".join(cached_news) if cached_news else "Fetch fresh corporate/NSE news via web search."
+    agent_ctx_str = "; ".join(ctx_parts) if ctx_parts else "Not currently held in Real or Agent books; no active sector cooldown."
     return prompt_loader.load_prompt(
         "deep_stock_report",
         sym=sym,
@@ -2865,8 +3114,83 @@ def export_deep_ai_prompt(data_dir: str, symbol: str) -> str:
         contractions=sig_info.get("contractions") or vcp.get("contractions", []),
         vol_dryup=sig_info.get("vol_dryup") or vcp.get("vol_dryup", "-"),
         vol_line=vol_line,
+        agent_portfolio_context=agent_ctx_str,
         news_str=news_str,
     )
+
+
+def get_stale_deep_ai_targets(data_dir: str, max_count: int = 6) -> str:
+    """Return prioritized stale symbols for background Deep AI sync (Watchlist excluded)."""
+    root = setup_env(data_dir)
+    db_file = root / "data" / "paper" / "paper.db"
+    if not db_file.exists():
+        return json.dumps({"success": True, "targets": []})
+
+    conn = db.connect(db_file)
+    today_d = datetime.now(IST).date()
+    rev_dates: dict[str, str] = {}
+    try:
+        for r in conn.execute(
+            "SELECT symbol, MAX(review_date) AS rd FROM deep_ai_reviews GROUP BY symbol"
+        ).fetchall():
+            if r["symbol"] and r["rd"]:
+                rev_dates[str(r["symbol"]).upper()] = str(r["rd"])[:10]
+    except Exception:
+        pass
+
+    def _age_days(sym_u: str) -> int | None:
+        rd = rev_dates.get(sym_u)
+        if not rd:
+            return None
+        try:
+            return (today_d - datetime.strptime(rd, "%Y-%m-%d").date()).days
+        except Exception:
+            return None
+
+    candidates: list[tuple[str, str, int]] = []
+    try:
+        for r in conn.execute("SELECT symbol FROM trades WHERE account='REAL' AND status='OPEN'").fetchall():
+            candidates.append((str(r["symbol"]).upper(), "REAL_HOLDING", 2))
+    except Exception:
+        pass
+    try:
+        for r in conn.execute("SELECT symbol FROM agent_trades WHERE status='OPEN'").fetchall():
+            candidates.append((str(r["symbol"]).upper(), "AGENT_HOLDING", 2))
+        for r in conn.execute("SELECT symbol FROM agent_watchlist WHERE COALESCE(status,'') != 'DROPPED'").fetchall():
+            candidates.append((str(r["symbol"]).upper(), "AGENT_WATCH", 2))
+    except Exception:
+        pass
+    try:
+        lr = conn.execute("SELECT MAX(run_date) AS rd FROM signals").fetchone()
+        latest_rd = lr["rd"] if lr and lr["rd"] else None
+        if latest_rd:
+            for r in conn.execute(
+                "SELECT symbol FROM signals WHERE run_date=? AND action IN ('BUY', 'WAIT-TRIGGER') "
+                "ORDER BY vcp_score DESC, rs DESC, symbol LIMIT 5",
+                (latest_rd,),
+            ).fetchall():
+                candidates.append((str(r["symbol"]).upper(), "TOP5_PLAN", 2))
+    except Exception:
+        pass
+    try:
+        for r in conn.execute("SELECT symbol FROM favorites ORDER BY added_at DESC").fetchall():
+            candidates.append((str(r["symbol"]).upper(), "FAVOURITE", 5))
+    except Exception:
+        pass
+    conn.close()
+
+    seen: set[str] = set()
+    targets: list[dict] = []
+    for sym_u, bucket, max_age in candidates:
+        if not sym_u or sym_u in seen:
+            continue
+        seen.add(sym_u)
+        age = _age_days(sym_u)
+        if age is None or age >= max_age:
+            targets.append({"symbol": sym_u, "bucket": bucket, "age_days": age})
+            if len(targets) >= int(max_count):
+                break
+    return json.dumps({"success": True, "targets": targets})
 
 
 def record_deep_ai_review(data_dir: str, symbol: str, review_text: str) -> str:
@@ -3296,6 +3620,94 @@ def export_agent_prompt_text(data_dir: str) -> str:
     return export_agent_prompt(str(root))
 
 
+def export_tradingview_watchlist(data_dir: str) -> str:
+    """Export all stocks grouped into TradingView ### sections with NSE: prefixes (deduped)."""
+    root = setup_env(data_dir)
+    conn = db.connect(root / "data" / "paper" / "paper.db")
+    seen: set[str] = set()
+
+    def _clean(sym: str) -> str:
+        return str(sym or "").replace(".NS", "").replace(".BO", "").strip().upper()
+
+    def _collect(syms: list[str]) -> list[str]:
+        out: list[str] = []
+        for raw in syms:
+            s = _clean(raw)
+            if s and s not in seen:
+                seen.add(s)
+                out.append(s)
+        return out
+
+    # 1. Portfolio (open Real holdings)
+    real_rows = conn.execute(
+        "SELECT DISTINCT symbol FROM trades WHERE account='REAL' AND status='OPEN' ORDER BY symbol"
+    ).fetchall()
+    portfolio_syms = _collect([r["symbol"] for r in real_rows])
+
+    # 2. Actionable & 3. Watch (latest scan date)
+    last_run = conn.execute("SELECT run_date FROM runs ORDER BY run_date DESC LIMIT 1").fetchone()
+    run_date = last_run["run_date"] if last_run else ""
+    actionable_raw: list[str] = []
+    watch_raw: list[str] = []
+    if run_date:
+        sig_rows = conn.execute(
+            "SELECT symbol, action FROM signals WHERE run_date=? ORDER BY vcp_score DESC, rs DESC, symbol",
+            (run_date,),
+        ).fetchall()
+        for r in sig_rows:
+            act = str(r["action"] or "").upper()
+            if act in ("BUY", "WAIT-TRIGGER"):
+                actionable_raw.append(r["symbol"])
+            else:
+                watch_raw.append(r["symbol"])
+    actionable_syms = _collect(actionable_raw)
+    watch_syms = _collect(watch_raw)
+
+    # 4. Agent (open + active watched)
+    agent_raw: list[str] = []
+    for q in (
+        "SELECT DISTINCT symbol FROM agent_trades WHERE status='OPEN' ORDER BY symbol",
+        "SELECT DISTINCT symbol FROM agent_watchlist WHERE status != 'DROPPED' ORDER BY confidence DESC, symbol",
+    ):
+        try:
+            agent_raw.extend(r["symbol"] for r in conn.execute(q).fetchall())
+        except Exception:
+            pass
+    agent_syms = _collect(agent_raw)
+
+    # 5. Favourites (any starred stock not already listed above)
+    fav_raw: list[str] = []
+    try:
+        fav_raw = [r["symbol"] for r in conn.execute("SELECT symbol FROM favorites ORDER BY symbol").fetchall()]
+    except Exception:
+        pass
+    fav_syms = _collect(fav_raw)
+    conn.close()
+
+    groups = [
+        ("PORTFOLIO", portfolio_syms),
+        ("ACTIONABLE", actionable_syms),
+        ("WATCH", watch_syms),
+        ("AGENT", agent_syms),
+        ("FAVOURITES", fav_syms),
+    ]
+    lines: list[str] = []
+    sections_count: dict[str, int] = {}
+    for label, syms in groups:
+        if not syms:
+            continue
+        sections_count[label] = len(syms)
+        lines.append(f"###{label}")
+        lines.append(",".join(f"NSE:{s}" for s in syms))
+
+    return json.dumps({
+        "ok": True,
+        "text": "\n".join(lines),
+        "count": len(seen),
+        "sections": sections_count,
+    })
+
+
 def apply_agent_prompt_response(data_dir: str, response_text: str) -> str:
     """Apply pasted Claude Code / external LLM JSON decision onto the virtual Agent Book."""
     root = setup_env(data_dir)
@@ -3350,6 +3762,25 @@ def get_price_alerts(data_dir: str) -> str:
     history = db.get_price_alert_history(conn)
     conn.close()
     return json.dumps({"ok": True, "alerts": alerts, "history": history})
+
+
+def get_news_sources(data_dir: str) -> str:
+    """Return all tracked unique news sources and their blocklist state."""
+    root = setup_env(data_dir)
+    conn = db.connect(root / "data" / "paper" / "paper.db")
+    sources = db.get_news_sources(conn)
+    conn.close()
+    return json.dumps({"ok": True, "sources": sources})
+
+
+def set_news_source_blocked(data_dir: str, source_name: str, blocked: bool) -> str:
+    """Block or allow a news source by publisher/domain name."""
+    root = setup_env(data_dir)
+    conn = db.connect(root / "data" / "paper" / "paper.db")
+    db.set_news_source_blocked(conn, str(source_name or ""), bool(blocked))
+    sources = db.get_news_sources(conn)
+    conn.close()
+    return json.dumps({"ok": True, "sources": sources})
 
 
 def delete_post_exit_tracking(data_dir: str, track_id: int) -> str:

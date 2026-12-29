@@ -437,6 +437,22 @@ def _insert_news_if_unique(
 ) -> dict | None:
     """Apply 3-layer deduplication (exact hash + cross-outlet token similarity) before saving."""
     sym_clean = symbol.upper()
+    now_str = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S")
+    # Track unique news source and enforce configurable blocklist (scanx.trade, univest, 매일경제, chosunbiz, etc.)
+    src_name = ""
+    if " - " in title:
+        src_name = title.rsplit(" - ", 1)[-1].strip()
+    if not src_name and link:
+        src_name = db.normalize_news_source(link)
+    if src_name:
+        if db.record_news_source(conn, src_name, now_str):
+            return None
+    if link and "news.google.com" not in link.lower():
+        link_dom = db.normalize_news_source(link)
+        if link_dom and link_dom != db.normalize_news_source(src_name) and db.record_news_source(conn, link_dom, now_str):
+            return None
+    if db.is_news_source_blocked(conn, title.lower()):
+        return None
     t_hash = _norm_title_hash(sym_clean, title)
     if conn.execute("SELECT 1 FROM seen_news WHERE title_hash=?", (t_hash,)).fetchone():
         return None
@@ -460,7 +476,6 @@ def _insert_news_if_unique(
     if not clean_sum and link:
         clean_sum = _fetch_article_summary(link, title=title)
 
-    now_str = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S")
     conn.execute(
         "INSERT OR IGNORE INTO seen_news"
         "(title_hash, symbol, title, link, pub_date, is_high_impact, first_seen, sentiment, is_critical, ai_scored, dismissed, scope, summary) "
@@ -709,26 +724,45 @@ def fetch_stock_news_today(
         return []
 
 
+NEWS_BATCH_MODELS = (
+    "gemini-3.5-flash-lite",
+    "gemini-flash-lite-latest",
+    "gemini-3.6-flash",
+    "gemini-3.5-flash",
+    "gemini-flash-latest",
+)
+
+
 def _call_gemini_news_batch(api_key: str, items: list[dict]) -> str:
-    """Call Gemini Flash once for a batch of today's headlines."""
+    """Call Gemini (Flash-Lite first, Flash fallback) once for a batch of today's headlines."""
     prompt_items = [{"title_hash": x["title_hash"], "symbol": x["symbol"], "title": x["title"]} for x in items]
     prompt = prompt_loader.load_prompt(
         "news_sentiment",
         headlines_json=json.dumps(prompt_items, ensure_ascii=False),
     )
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
-    resp = requests.post(
-        url,
-        json={
-            "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"responseMimeType": "application/json", "temperature": 0.1},
-        },
-        timeout=25,
-    )
-    if resp.status_code != 200:
-        raise RuntimeError(f"Gemini HTTP {resp.status_code}")
-    data = resp.json()
-    return data["candidates"][0]["content"]["parts"][0]["text"]
+    last_err = "No model attempted"
+    for m_name in NEWS_BATCH_MODELS:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{m_name}:generateContent?key={api_key}"
+        try:
+            resp = requests.post(
+                url,
+                json={
+                    "contents": [{"parts": [{"text": prompt}]}],
+                    "generationConfig": {"responseMimeType": "application/json", "temperature": 0.1},
+                },
+                timeout=25,
+            )
+            if resp.status_code == 200:
+                data = resp.json()
+                txt = data["candidates"][0]["content"]["parts"][0]["text"]
+                if txt and str(txt).strip():
+                    return txt
+                last_err = f"{m_name}: empty response"
+            else:
+                last_err = f"{m_name}: HTTP {resp.status_code}"
+        except Exception as exc:
+            last_err = f"{m_name}: {exc}"
+    raise RuntimeError(f"Gemini news batch failed ({last_err})")
 
 
 def score_daily_news_with_gemini(data_dir: str, api_key: str) -> dict:
@@ -944,6 +978,59 @@ def prune_old_news(conn, days: int = 7) -> int:
     )
     conn.commit()
     return cur.rowcount or 0
+
+
+def refresh_earnings_dates(conn, symbols: list[str], ttl_days: int = 7, max_symbols: int = 20) -> int:
+    """Best-effort yfinance next earnings date cache with TTL (default 7 days)."""
+    if not symbols:
+        return 0
+    now_ist = datetime.now(IST)
+    today_d = now_ist.date()
+    now_ts = now_ist.strftime("%Y-%m-%d %H:%M:%S")
+    earn_map = db.get_symbol_earnings_map(conn)
+    to_fetch: list[str] = []
+    seen: set[str] = set()
+    for raw in symbols:
+        sym = str(raw or "").strip().upper()
+        if not sym or sym in seen:
+            continue
+        seen.add(sym)
+        meta = earn_map.get(sym) or {}
+        upd = str(meta.get("earnings_updated_at") or "")[:10]
+        if upd:
+            try:
+                upd_d = datetime.strptime(upd, "%Y-%m-%d").date()
+                if (today_d - upd_d).days < ttl_days:
+                    continue
+            except Exception:
+                pass
+        to_fetch.append(sym)
+        if len(to_fetch) >= max_symbols:
+            break
+    if not to_fetch:
+        return 0
+    try:
+        import yfinance as yf
+    except Exception:
+        return 0
+    updated = 0
+    for sym in to_fetch:
+        try:
+            cal = yf.Ticker(f"{sym}.NS").calendar or {}
+            ed_val = cal.get("Earnings Date") if isinstance(cal, dict) else None
+            ed_str = ""
+            if isinstance(ed_val, (list, tuple)) and ed_val:
+                ed_str = str(ed_val[0])[:10]
+            elif ed_val:
+                ed_str = str(ed_val)[:10]
+            db.save_symbol_earnings(conn, sym, ed_str, now_ts)
+            updated += 1
+        except Exception:
+            # Stamp updated_at with empty date so we don't retry failing ticker every hour
+            db.save_symbol_earnings(conn, sym, "", now_ts)
+    if updated:
+        conn.commit()
+    return updated
 
 
 def run_hourly_real_monitor(
@@ -1174,6 +1261,36 @@ def run_hourly_real_monitor(
             ltp = float(q.get("ltp") or 0.0)
             if ltp > 0:
                 db.update_post_exit_price(conn, int(pe["id"]), ltp, today, now_ts)
+
+    # 2d. Earnings-date TTL refresh (7 days) & 3-trading-day warning for Real Holdings
+    if real_syms and not night_mode:
+        try:
+            refresh_earnings_dates(conn, real_syms, ttl_days=7)
+            earn_map = db.get_symbol_earnings_map(conn)
+            for sym in real_syms:
+                ed = (earn_map.get(sym) or {}).get("next_earnings_date", "")
+                td = db.trading_days_until_inclusive(today, ed)
+                if td is not None and 1 <= td <= 3:
+                    already = conn.execute(
+                        "SELECT 1 FROM notifications WHERE run_date=? AND category='EARNINGS_WARN' AND symbol=?",
+                        (today, sym),
+                    ).fetchone()
+                    if not already:
+                        day_word = "today" if td == 1 else f"in {td} trading days ({ed})"
+                        title = f"⚠️ Earnings Soon: {sym}"
+                        body = f"{sym} earnings expected {day_word}. Review or close holding to avoid earnings gap risk."
+                        _record_notif_db(conn, today, title, body, "EARNINGS_WARN", sym)
+                        notifications_to_post.append({
+                            "kind": "HOLDING_ALERT",
+                            "title": title,
+                            "body": body,
+                            "symbol": sym,
+                            "category": "EARNINGS_WARN",
+                            "group": "negative",
+                            "tab": 1,
+                        })
+        except Exception as _earn_exc:  # noqa: BLE001
+            print(f"[real_monitor] earnings check skipped: {_earn_exc}", file=sys.stderr)
 
     # 3. 3-Source News Watchdog (Priority: NSE Official Filings -> Direct Stock RSS -> Google News)
     if effective_news:

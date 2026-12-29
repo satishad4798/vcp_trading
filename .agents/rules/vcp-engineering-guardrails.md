@@ -1,6 +1,16 @@
+---
+trigger: always_on
+---
+
 # VCP Trading — Engineering & Anti-Regression Guardrails
 
 These rules apply to **every** feature, bugfix, and refactor in this repository. They exist to prevent iterative "quick fixes" from silently breaking UI modals, Kotlin↔Python bridges, SQLite schemas, or Android↔Mac parity.
+
+## 0. Spec-Driven Development (Mandatory)
+- **Source of truth**: `specs/` (`specs/01-*.md` to `specs/06-*.md`, `specs/decisions/`) and `AGENTS.md`.
+- **Mandatory workflow before editing code**: **Spec first (`specs/0*.md`) → Failing Test (`Red`, `tests/test_specs_*.py` / JUnit) → Implement (`Green`, with Android↔Mac parity) → Verify & Deploy Gate → Keep Living Spec clean**.
+- **High-level in-place specs**: Document domain rules, data/API contracts, and `Given / When / Then` criteria in the affected `specs/0*.md` directly (never patch logs or minor UI tweaks).
+- **AI prompts contract**: Whenever thresholds, rules, risk gates, news filters, or JSON schemas change, update affected `prompts/*.md` in the same task.
 
 ## 1. No Blind Quick-Patches (Read Scope Before Editing)
 - **Explain changes in plain English first**: Before editing any file, when listing the files to touch, always describe **what** behavior/function is being added or changed in plain English (without relying on raw internal file/code jargon alone).
@@ -31,5 +41,5 @@ Run and observe **0 failures** on all of the following after your final edit:
 5. **Live verification for UI/API fixes**: Compilation is not enough—verify tapped modals/flows on the connected Android device (`adb` UI dump / screenshot) and/or `http://127.0.0.1:8765` endpoints before reporting fixed.
 
 ## 6. Dry-Run Against Latest Google Drive Database (Before Tuning Rules)
-- Whenever analyzing trading thresholds, filter/ranking behavior, agent rules, or bugs that depend on real scan/trade data, **run a read-only dry run** against the synced database at `/Users/satish.dappure/Library/CloudStorage/GoogleDrive-adsatish47@gmail.com/My Drive/VCP_Sync/paper.db`.
-- Google Drive's File Provider path may show cloud-only placeholders (and `brctl download` rejects non-CloudDocs paths). **Always hydrate & copy to `/tmp`** by reading the file bytes (e.g. `Path(...).read_bytes()` into `/tmp/vcp_dryrun_paper.db`) before opening with SQLite, so you pull the latest cloud snapshot and never lock or modify the live Drive file.
+- Whenever referencing the **Drive DB** (`/Users/satish.dappure/Library/CloudStorage/GoogleDrive-adsatish47@gmail.com/My Drive/VCP_Sync/paper.db`) — for analyzing trading thresholds, filter/ranking behavior, agent rules, or bugs that depend on real scan/trade data — **always refresh/hydrate the file first** to pull the latest cloud data before reading or copying it.
+- Google Drive's File Provider path may show stale cloud-only placeholders (and `brctl download` rejects non-CloudDocs paths). **Always check `sync_meta.json` / mtime and read bytes into `/tmp`** (e.g. `Path(...).read_bytes()` into `/tmp/vcp_dryrun_paper.db`) to force hydration of the latest cloud snapshot before opening with SQLite, and never lock or modify the live Drive file.

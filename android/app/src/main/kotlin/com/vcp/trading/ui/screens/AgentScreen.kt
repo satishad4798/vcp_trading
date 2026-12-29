@@ -15,11 +15,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import android.widget.Toast
+import com.chaquo.python.Python
+import com.vcp.trading.VcpApp
 import com.vcp.trading.bridge.VcpBridge
+import com.vcp.trading.sync.DriveSyncManager
 import com.vcp.trading.ui.fmtIn
 import com.vcp.trading.ui.isKiteChartEnabled
 import com.vcp.trading.ui.openKiteChart
+import com.vcp.trading.ui.openTradingViewExternal
 import com.vcp.trading.ui.theme.LocalIsDarkTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -49,6 +56,37 @@ fun AgentScreen(
     val critNews = agentBook?.optJSONArray("critical_news_alerts") ?: JSONArray()
     val actionItems = agentBook?.optJSONArray("action_items") ?: JSONArray()
     val pendingLessons = agentBook?.optJSONArray("pending_lessons") ?: JSONArray()
+    val favoritesArr = statusJson?.optJSONArray("favorites") ?: JSONArray()
+    val favSymbolsSet = remember(favoritesArr) {
+        (0 until favoritesArr.length())
+            .mapNotNull { favoritesArr.optJSONObject(it)?.optString("symbol", "")?.uppercase()?.takeIf { s -> s.isNotBlank() } }
+            .toSet()
+    }
+    fun toggleAgentFavorite(sym: String, snap: JSONObject) {
+        val cleanSym = sym.trim().uppercase()
+        if (cleanSym.isBlank()) return
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                val res = JSONObject(
+                    Python.getInstance().getModule("app_entry")
+                        .callAttr("toggle_favorite", VcpApp.getDataDir(context).absolutePath, cleanSym, "AGENT", snap.toString())
+                        .toString()
+                )
+                if (res.optBoolean("success", false)) {
+                    DriveSyncManager.pushIfEnabledAsync(context, "toggle_favorite")
+                    withContext(Dispatchers.Main) {
+                        val added = res.optBoolean("is_favorite", false)
+                        Toast.makeText(
+                            context,
+                            if (added) "Added $cleanSym to ★ Favourites" else "Removed $cleanSym from ★",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        onRefresh()
+                    }
+                }
+            }
+        }
+    }
 
     var subTab by remember { mutableIntStateOf(0) } // 0=Positions, 1=Agent Watchlist, 2=Reflections & Closed
     var brainExpanded by remember { mutableStateOf(false) }
@@ -59,6 +97,7 @@ fun AgentScreen(
     var pasteStatus by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     var showResetConfirm by remember { mutableStateOf(false) }
     var alertingStock by remember { mutableStateOf<Pair<String, Double>?>(null) }
+    var inspectingAgentItem by remember { mutableStateOf<JSONObject?>(null) }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     LaunchedEffect(targetScrollSymbol, subTab, openPos.length(), watchlist.length()) {
         val tSym = targetScrollSymbol?.trim()
@@ -129,21 +168,26 @@ fun AgentScreen(
                 border = androidx.compose.foundation.BorderStroke(1.25.dp, cardBorderColor),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
             ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column {
-                            Text("🤖 Autonomous Swing Agent", fontSize = 11.5.sp, color = cyan, fontWeight = FontWeight.SemiBold)
-                            Text("₹${fmtIn(equity)}", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                "🤖 Agent · ${if (lastDate.isNotBlank()) lastDate else "Never"}",
+                                fontSize = 10.5.sp,
+                                color = if (isAgentStale) red else cyan,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text("₹${fmtIn(equity, 0)}", fontSize = 19.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                         }
                         Column(horizontalAlignment = Alignment.End) {
                             val pCol = if (totalPnl >= 0) green else red
                             val pSign = if (totalPnl >= 0) "+" else ""
-                            Text("${pSign}₹${fmtIn(totalPnl)}", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = pCol)
-                            Text("${pSign}${String.format("%.2f", totalPnlPct)}% • DD ${maxDd}%", fontSize = 11.sp, color = pCol)
+                            Text("${pSign}₹${fmtIn(totalPnl, 0)} (${pSign}${String.format("%.2f", totalPnlPct)}%)", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = pCol, maxLines = 1, softWrap = false)
+                            Text("DD ${maxDd}% · ${openPos.length()} Open / ${closedTrades.length()} Closed", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
                         }
                     }
 
@@ -151,48 +195,30 @@ fun AgentScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Column {
-                            Text("Booked (Realized)", fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            val rCol = if (realizedPnl >= 0) green else red
-                            Text("${if (realizedPnl >= 0) "+" else ""}₹${fmtIn(realizedPnl)}", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = rCol)
-                        }
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("Unrealized", fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            val uCol = if (unrealizedPnl >= 0) green else red
-                            Text("${if (unrealizedPnl >= 0) "+" else ""}₹${fmtIn(unrealizedPnl)}", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = uCol)
-                        }
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text("Active / Closed", fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text("${openPos.length()} / ${closedTrades.length()}", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            "Invested: ₹${fmtIn(deployed)} • Cash: ₹${fmtIn(cash)} (${String.format("%.0f", 100.0 - deployedPct)}% free)",
-                            fontSize = 11.5.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            "Inv ₹${fmtIn(deployed, 0)} · Cash ₹${fmtIn(cash, 0)} (${String.format("%.0f", 100.0 - deployedPct)}%)",
+                            fontSize = 10.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false
                         )
+                        val rCol = if (realizedPnl >= 0) green else red
                         Text(
-                            "Win: ${winRate}% • Avg: ${avgR}R • Reward: ${if (avgReward >= 0) "+" else ""}${String.format("%.1f", avgReward)}/10",
-                            fontSize = 11.5.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
-                    if (lastSummary.isNotBlank()) {
-                        Text(
-                            "${if (lastDate.isNotBlank()) "[$lastDate] " else ""}$lastSummary",
-                            fontSize = 11.5.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
+                            "Booked ${if (realizedPnl >= 0) "+" else ""}₹${fmtIn(realizedPnl, 0)}",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = rCol,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
 
                     Text(
-                        "Last Run: ${if (lastDate.isNotBlank()) lastDate else "Never"}",
-                        fontSize = 11.sp,
-                        color = if (isAgentStale) red else MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontWeight = if (isAgentStale) FontWeight.Bold else FontWeight.Normal
+                        "Unreal ${if (unrealizedPnl >= 0) "+" else ""}₹${fmtIn(unrealizedPnl, 0)} · Win ${winRate}% · ${avgR}R · Reward ${if (avgReward >= 0) "+" else ""}${String.format("%.1f", avgReward)}/10",
+                        fontSize = 10.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false
                     )
 
                     Row(
@@ -208,25 +234,25 @@ fun AgentScreen(
                                     Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                                 }
                             },
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                            modifier = Modifier.weight(1.1f).height(34.dp)
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            modifier = Modifier.weight(1.05f).height(31.dp)
                         ) {
-                            Text(if (isRunning) "Running..." else "▶ Run Agent", fontSize = 11.5.sp, maxLines = 1)
+                            Text(if (isRunning) "Running..." else "▶ Run", fontSize = 11.sp, maxLines = 1)
                         }
                         OutlinedButton(
                             onClick = { bridge.copyAgentPrompt() },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                            modifier = Modifier.weight(1f).height(34.dp)
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            modifier = Modifier.weight(1f).height(31.dp)
                         ) {
-                            Text("📋 Prompt", fontSize = 11.5.sp, maxLines = 1)
+                            Text("📋 Prompt", fontSize = 11.sp, maxLines = 1)
                         }
                         OutlinedButton(
                             enabled = !isApplyingPaste,
                             onClick = { showPasteDialog = true },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                            modifier = Modifier.weight(1f).height(34.dp)
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            modifier = Modifier.weight(1f).height(31.dp)
                         ) {
-                            Text(if (isApplyingPaste) "Applying..." else "📥 Paste", fontSize = 11.5.sp, maxLines = 1)
+                            Text(if (isApplyingPaste) "Applying..." else "📥 Paste", fontSize = 11.sp, maxLines = 1)
                         }
                     }
                     if (isApplyingPaste) {
@@ -393,30 +419,45 @@ fun AgentScreen(
         }
         if (critNews.length() > 0) {
             item {
+                var critNewsExpanded by remember { mutableStateOf(false) }
                 Card(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
-                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp)
+                        .clickable { critNewsExpanded = !critNewsExpanded },
+                    shape = RoundedCornerShape(10.dp),
                     border = androidx.compose.foundation.BorderStroke(1.25.dp, cardBorderColor),
                     colors = CardDefaults.cardColors(containerColor = red.copy(alpha = 0.08f))
                 ) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("🚨 Agent News Alerts (${critNews.length()})", fontWeight = FontWeight.Bold, fontSize = 12.5.sp, color = red)
-                        for (i in 0 until minOf(5, critNews.length())) {
-                            if (i > 0) {
-                                HorizontalDivider(color = cardBorderColor.copy(alpha = 0.45f), thickness = 0.5.dp, modifier = Modifier.padding(vertical = 2.dp))
+                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = if (critNewsExpanded) 10.dp else 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            "${if (critNewsExpanded) "▾" else "▸"} 🚨 Agent News Alerts (${critNews.length()})",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp,
+                            color = red
+                        )
+                        if (critNewsExpanded) {
+                            for (i in 0 until minOf(5, critNews.length())) {
+                                if (i > 0) {
+                                    HorizontalDivider(color = cardBorderColor.copy(alpha = 0.45f), thickness = 0.5.dp, modifier = Modifier.padding(vertical = 2.dp))
+                                }
+                                val n = critNews.getJSONObject(i)
+                                Text(
+                                    "• ${n.optString("symbol")} [${n.optString("scope")}]: ${n.optString("title")}",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
                             }
-                            val n = critNews.getJSONObject(i)
-                            Text(
-                                "• ${n.optString("symbol")} [${n.optString("scope")}]: ${n.optString("title")}",
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
                         }
                     }
                 }
             }
         }
-        if (actionItems.length() > 0) {
+        val openSyms = (0 until openPos.length()).map { openPos.getJSONObject(it).optString("symbol").uppercase() }.toSet()
+        val dedupedActionItems = (0 until actionItems.length())
+            .map { actionItems.getJSONObject(it) }
+            .filterNot { a -> a.optString("action").uppercase() == "BUY" && a.optString("symbol").uppercase() in openSyms }
+        if (dedupedActionItems.isNotEmpty()) {
             item {
                 Card(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
@@ -425,9 +466,8 @@ fun AgentScreen(
                     colors = CardDefaults.cardColors(containerColor = cyan.copy(alpha = 0.08f))
                 ) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("📋 Agent Action Items (${actionItems.length()})", fontWeight = FontWeight.Bold, fontSize = 12.5.sp, color = cyan)
-                        for (i in 0 until minOf(6, actionItems.length())) {
-                            val a = actionItems.getJSONObject(i)
+                        Text("📋 Agent Action Items (${dedupedActionItems.size})", fontWeight = FontWeight.Bold, fontSize = 12.5.sp, color = cyan)
+                        for (a in dedupedActionItems.take(6)) {
                             Text(
                                 "• ${a.optString("symbol")} → ${a.optString("action")}: ${a.optString("next_step").ifBlank { a.optString("reasoning") }}",
                                 fontSize = 11.sp,
@@ -480,29 +520,49 @@ fun AgentScreen(
                         val pCol = if (pnl >= 0) green else red
                         val sign = if (pnl >= 0) "+" else ""
                         Card(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp)
+                                .clickable { inspectingAgentItem = JSONObject(t.toString()).put("_kind", "HOLD") },
                             shape = RoundedCornerShape(12.dp),
                             border = androidx.compose.foundation.BorderStroke(1.25.dp, cardBorderColor),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
                         ) {
                             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Text(t.optString("symbol"), fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
+                                        val holdSym = t.optString("symbol", "")
+                                        val isHoldFav = holdSym.uppercase() in favSymbolsSet
+                                        Text(
+                                            text = if (isHoldFav) "★" else "☆",
+                                            fontSize = 15.sp,
+                                            color = if (isHoldFav) Color(0xFFFAB219) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.clickable {
+                                                toggleAgentFavorite(
+                                                    holdSym,
+                                                    JSONObject()
+                                                        .put("symbol", holdSym)
+                                                        .put("close", t.optDouble("ltp", 0.0))
+                                                        .put("pivot", t.optDouble("entry_price", 0.0))
+                                                        .put("stop", t.optDouble("current_stop", 0.0))
+                                                        .put("action", "AGENT_HOLD")
+                                                )
+                                            }
+                                        )
+                                        Text(holdSym, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, softWrap = false)
                                         Badge(containerColor = green.copy(alpha = 0.2f)) {
                                             val trPct = t.optDouble("starter_tranche_pct", 5.0).toInt()
                                             Text(
                                                 if (t.optInt("scaled_in", 0) > 0) "SCALED" else "STARTER ${trPct}%",
                                                 color = green,
                                                 fontSize = 10.sp,
+                                                maxLines = 1,
+                                                softWrap = false,
                                                 modifier = Modifier.padding(horizontal = 4.dp)
                                             )
                                         }
-                                        val srcBadge = if (t.optString("decision_source", "GEMINI_AI") == "CLAUDE_OVERRIDE") "📋 Claude" else "🤖 Gemini"
-                                        Text("${t.optInt("holding_days")}d • v${t.optInt("config_version", 1)} • $srcBadge", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Text("${sign}₹${fmtIn(pnl)} (${sign}${pnlPct}% • ${sign}${curR}R)", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = pCol, maxLines = 1, softWrap = false)
                                         Text(
                                             "🔔",
                                             fontSize = 12.sp,
@@ -510,6 +570,22 @@ fun AgentScreen(
                                                 .clickable { alertingStock = t.optString("symbol", "") to t.optDouble("ltp", 0.0) }
                                                 .padding(horizontal = 4.dp, vertical = 2.dp)
                                         )
+                                        Surface(
+                                            onClick = { openTradingViewExternal(context, t.optString("symbol", "")) },
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = Color.Transparent,
+                                            border = androidx.compose.foundation.BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant)
+                                        ) {
+                                            Text(
+                                                "TV",
+                                                fontSize = 9.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
                                         if (isKiteChartEnabled(context)) {
                                             Surface(
                                                 onClick = { openKiteChart(context, scope, t.optString("symbol", "")) },
@@ -530,6 +606,24 @@ fun AgentScreen(
                                         }
                                     }
                                 }
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    val srcBadge = if (t.optString("decision_source", "GEMINI_AI") == "CLAUDE_OVERRIDE") "📋 Claude" else "🤖 Gemini"
+                                    Text(
+                                        "${t.optInt("holding_days")}d • v${t.optInt("config_version", 1)} • $srcBadge",
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                    Text(
+                                        "${sign}₹${fmtIn(pnl)} (${sign}${pnlPct}% • ${sign}${curR}R)",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = pCol,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
                                 val qtyOpen = t.optInt("qty_open")
                                 val invested = t.optDouble("invested", qtyOpen * t.optDouble("entry_price"))
                                 val curVal = t.optDouble("current_value", qtyOpen * t.optDouble("ltp"))
@@ -546,11 +640,11 @@ fun AgentScreen(
                                 )
                                 val thesis = t.optString("entry_reasoning", "")
                                 if (thesis.isNotBlank()) {
-                                    Text("💡 Thesis: $thesis", fontSize = 11.5.sp)
+                                    Text("💡 $thesis", fontSize = 11.sp, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                                 }
                                 val nextStep = t.optString("next_step", "")
                                 if (nextStep.isNotBlank()) {
-                                    Text("🎯 Next Step: $nextStep", fontSize = 11.5.sp, color = cyan, fontWeight = FontWeight.Medium)
+                                    Text("🎯 $nextStep", fontSize = 11.sp, color = cyan, fontWeight = FontWeight.Medium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                                 }
                             }
                         }
@@ -573,15 +667,36 @@ fun AgentScreen(
                         val st = w.optString("status", "WATCHING")
                         val badgeCol = if (st == "READY") amber else cyan
                         Card(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp)
+                                .clickable { inspectingAgentItem = JSONObject(w.toString()).put("_kind", "WATCH") },
                             shape = RoundedCornerShape(12.dp),
                             border = androidx.compose.foundation.BorderStroke(1.25.dp, cardBorderColor),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
                         ) {
                             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Text(w.optString("symbol"), fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
+                                        val wSym = w.optString("symbol", "")
+                                        val isWFav = wSym.uppercase() in favSymbolsSet
+                                        Text(
+                                            text = if (isWFav) "★" else "☆",
+                                            fontSize = 15.sp,
+                                            color = if (isWFav) Color(0xFFFAB219) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.clickable {
+                                                toggleAgentFavorite(
+                                                    wSym,
+                                                    JSONObject()
+                                                        .put("symbol", wSym)
+                                                        .put("close", w.optDouble("ltp", 0.0))
+                                                        .put("pivot", w.optDouble("trigger_price", 0.0))
+                                                        .put("stop", w.optDouble("planned_stop", 0.0))
+                                                        .put("action", st)
+                                                )
+                                            }
+                                        )
+                                        Text(wSym, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, softWrap = false)
                                         Badge(containerColor = badgeCol.copy(alpha = 0.2f)) {
                                             Text(st, color = badgeCol, fontSize = 10.sp, maxLines = 1, softWrap = false, modifier = Modifier.padding(horizontal = 4.dp))
                                         }
@@ -594,6 +709,22 @@ fun AgentScreen(
                                                 .clickable { alertingStock = w.optString("symbol", "") to w.optDouble("ltp", 0.0) }
                                                 .padding(horizontal = 4.dp, vertical = 2.dp)
                                         )
+                                        Surface(
+                                            onClick = { openTradingViewExternal(context, w.optString("symbol", "")) },
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = Color.Transparent,
+                                            border = androidx.compose.foundation.BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant)
+                                        ) {
+                                            Text(
+                                                "TV",
+                                                fontSize = 9.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
                                         if (isKiteChartEnabled(context)) {
                                             Surface(
                                                 onClick = { openKiteChart(context, scope, w.optString("symbol", "")) },
@@ -625,9 +756,9 @@ fun AgentScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 val reason = w.optString("reasoning", "")
-                                if (reason.isNotBlank()) Text("💡 Thought: $reason", fontSize = 11.5.sp)
+                                if (reason.isNotBlank()) Text("💡 $reason", fontSize = 11.sp, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                                 val next = w.optString("next_step", "")
-                                if (next.isNotBlank()) Text("🎯 Plan: $next", fontSize = 11.5.sp, color = cyan)
+                                if (next.isNotBlank()) Text("🎯 $next", fontSize = 11.sp, color = cyan, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -648,11 +779,27 @@ fun AgentScreen(
                                 Text("📊 Latest Run Report", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
                                 Text(if (lastDate.isNotBlank()) lastDate else "Not run yet", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            Text(
-                                if (lastSummary.isNotBlank()) lastSummary else "No run summary recorded yet. Tap ▶ Run Agent or 📥 Paste.",
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
+                            val summaryParts = if (lastSummary.isNotBlank()) {
+                                lastSummary.split(" | ").map { it.trim() }.filter { it.isNotBlank() }
+                            } else emptyList()
+                            if (summaryParts.isEmpty()) {
+                                Text(
+                                    "No run summary recorded yet. Tap ▶ Run Agent or 📥 Paste.",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            } else {
+                                summaryParts.forEachIndexed { pIdx, part ->
+                                    if (pIdx > 0) {
+                                        HorizontalDivider(color = cardBorderColor.copy(alpha = 0.35f), thickness = 0.5.dp)
+                                    }
+                                    Text(
+                                        part,
+                                        fontSize = 11.5.sp,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
                             Text(
                                 "Active: ${openPos.length()} • Ready: $readyCnt • Watching: $watchingCnt • Cash: ₹${fmtIn(cash)}",
                                 fontSize = 11.sp,
@@ -803,5 +950,76 @@ fun AgentScreen(
                 onRefresh()
             }
         )
+    }
+
+    inspectingAgentItem?.let { aItem ->
+        val aSym = aItem.optString("symbol", "")
+        val isHoldItem = aItem.optString("_kind") == "HOLD"
+        val dataDirPath = remember { com.vcp.trading.VcpApp.getDataDir(context).absolutePath }
+        var chartPayload by remember(aSym) { mutableStateOf(com.vcp.trading.ui.components.VcpChartRepository.peek(aSym, "6mo")) }
+        var chartLoading by remember(aSym) { mutableStateOf(chartPayload == null) }
+        LaunchedEffect(aSym) {
+            if (aSym.isNotBlank()) {
+                if (chartPayload == null) chartLoading = true
+                chartPayload = com.vcp.trading.ui.components.VcpChartRepository.getOrFetch(dataDirPath, aSym, "6mo")
+                chartLoading = false
+            }
+        }
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = { inspectingAgentItem = null },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(0.95f).fillMaxHeight(0.86f),
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.background
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("🤖 $aSym (${if (isHoldItem) "Agent Position" else aItem.optString("status", "WATCH")})", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        TextButton(onClick = { inspectingAgentItem = null }) { Text("Close") }
+                    }
+                    com.vcp.trading.ui.components.VcpComposeChart(
+                        payload = chartPayload,
+                        isLoading = chartLoading,
+                        modifier = Modifier.fillMaxWidth().height(230.dp),
+                        buyPrice = if (isHoldItem) aItem.optDouble("entry_price", 0.0) else 0.0,
+                        compact = false,
+                        showHud = true,
+                        hudSymbol = aSym
+                    )
+                    Text(
+                        if (isHoldItem) {
+                            "Entry ₹${aItem.optDouble("entry_price")} • LTP ₹${aItem.optDouble("ltp")} • SL ₹${aItem.optDouble("current_stop")} • Target ₹${aItem.optDouble("target_price")}"
+                        } else {
+                            "LTP ₹${aItem.optDouble("ltp")} • Trigger ₹${aItem.optDouble("trigger_price")} • SL ₹${aItem.optDouble("planned_stop")} • Target ₹${aItem.optDouble("planned_target")}"
+                        },
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    val fullThesis = if (isHoldItem) aItem.optString("entry_reasoning", "") else aItem.optString("reasoning", "")
+                    if (fullThesis.isNotBlank()) {
+                        Text("💡 $fullThesis", fontSize = 12.sp, lineHeight = 17.sp)
+                    }
+                    val fullNext = aItem.optString("next_step", "")
+                    if (fullNext.isNotBlank()) {
+                        Text("🎯 $fullNext", fontSize = 12.sp, color = cyan, fontWeight = FontWeight.Medium)
+                    }
+                    Spacer(modifier = Modifier.weight(1f))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(onClick = { openTradingViewExternal(context, aSym) }, modifier = Modifier.weight(1f)) { Text("TV ↗", fontSize = 12.sp) }
+                        OutlinedButton(onClick = { alertingStock = aSym to aItem.optDouble("ltp", 0.0) }, modifier = Modifier.weight(1f)) { Text("🔔 Alert", fontSize = 12.sp) }
+                        if (isKiteChartEnabled(context)) {
+                            OutlinedButton(onClick = { openKiteChart(context, scope, aSym) }, modifier = Modifier.weight(1f)) { Text("📈 Kite", fontSize = 12.sp) }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

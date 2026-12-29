@@ -171,6 +171,20 @@ class TradingService : Service() {
                     )
                 )
             }
+
+            runCatching {
+                val geminiKey = SecurePrefs.get(this).getString("gemini_api_key", "") ?: ""
+                val todayStr = java.time.ZonedDateTime.now(AlarmScheduler.IST_ZONE).toLocalDate().toString()
+                val prefs = getSharedPreferences("vcp_prefs", MODE_PRIVATE)
+                if (geminiKey.isNotBlank() && prefs.getString("last_deep_sync_date", "") != todayStr) {
+                    val refreshed = GeminiReviewService.syncStaleDeepReviews(this, geminiKey, maxCount = 6)
+                    if (refreshed > 0) {
+                        prefs.edit().putString("last_deep_sync_date", todayStr).apply()
+                    }
+                }
+            }.onFailure { err ->
+                Log.w(TAG, "Background Deep AI sync failed: ${err.message}")
+            }
         }
 
         // Await Google Drive push while ForegroundService is still active

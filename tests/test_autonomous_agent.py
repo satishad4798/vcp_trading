@@ -584,6 +584,82 @@ class AutonomousAgentTest(unittest.TestCase):
         self.assertNotIn("maxOutputTokens", seen_payloads[1]["generationConfig"])
         self.assertEqual(out["cycle_summary"], "ok")
 
+    def test_carryover_never_resurrects_stale_buy_and_uses_live_price(self):
+        _seed_signals(
+            self.db_path, "2026-12-22", "STRONG",
+            [{"symbol": "AZAD", "action": "BUY", "close": 2865.1, "pivot": 2792.0, "stop": 2645.0, "stop_pct": 5.27, "vcp_score": 3, "rs": 77.0, "vol_ratio": 3.76}],
+        ).close()
+        _seed_signals(
+            self.db_path, "2026-12-28", "STRONG",
+            [{"symbol": "AZAD", "action": "WATCH", "close": 2704.7, "pivot": 2948.9, "stop": 2715.7, "stop_pct": 7.9, "vcp_score": 1, "rs": 66.0, "vol_ratio": 0.69}],
+        ).close()
+        _seed_signals(
+            self.db_path, "2026-12-29", "STRONG",
+            [
+                {"symbol": "LIVEBUY", "action": "BUY", "close": 100.0, "pivot": 99.0, "stop": 94.0, "stop_pct": 5.05, "vcp_score": 4, "rs": 82.0, "vol_ratio": 2.0},
+                {"symbol": "DROPBUY", "action": "BUY", "close": 100.0, "pivot": 99.0, "stop": 94.0, "stop_pct": 5.05, "vcp_score": 4, "rs": 82.0, "vol_ratio": 2.0},
+            ],
+        ).close()
+
+        from autonomous_agent.agent_engine import _latest_market_context
+        conn = paper_db.connect(str(self.db_path))
+        _, _, smap, pr = _latest_market_context(conn)
+        conn.close()
+        self.assertNotIn("AZAD", smap)
+        self.assertAlmostEqual(pr["AZAD"], 2704.7, places=1)
+
+        override = {
+            "manage_open": [],
+            "buy_orders": [
+                {"symbol": "LIVEBUY", "entry_price": 100.0, "stop_price": 94.0, "confidence": 85},
+                {"symbol": "DROPBUY", "entry_price": 100.0, "stop_price": 94.0, "confidence": 85},
+            ],
+            "watchlist_updates": [],
+            "cycle_summary": "Live quote check",
+        }
+        fake_quotes = {"LIVEBUY": {"ltp": 101.5}, "DROPBUY": {"ltp": 98.0}}
+        with patch("yahoo_fetch.fetch_live_quotes", return_value=fake_quotes):
+            res = json.loads(run_agent_cycle(str(self.data_dir), run_date="2026-12-29", override_plan=override))
+        self.assertTrue(res["ok"])
+        bought = {b["symbol"]: b for b in res["buys"]}
+        self.assertIn("LIVEBUY", bought)
+        self.assertNotIn("DROPBUY", bought)
+        self.assertAlmostEqual(bought["LIVEBUY"]["entry"], 101.5, places=2)
+
+    def test_one_time_stale_azad_cleanup_refunds_cash_and_preserves_others(self):
+        from autonomous_agent.agent_db import ensure_agent_schema
+        conn = paper_db.connect(str(self.db_path))
+        ensure_agent_schema(conn)
+        conn.execute("UPDATE agent_account_state SET cash=860690.83 WHERE id=1")
+        conn.execute(
+            """INSERT INTO agent_trades
+               (symbol, status, entry_date, entry_price, qty_initial, qty_open, initial_stop, current_stop, target_price, pivot)
+               VALUES ('AZAD', 'OPEN', '2026-12-29', 2865.1, 17, 17, 2645.0, 2645.0, 3159.5, 2792.0)"""
+        )
+        conn.execute(
+            """INSERT INTO agent_trades
+               (symbol, status, entry_date, entry_price, qty_initial, qty_open, initial_stop, current_stop, target_price, pivot)
+               VALUES ('SAKAR', 'OPEN', '2026-12-29', 1026.0, 49, 49, 955.05, 955.05, 1178.88, 1019.0)"""
+        )
+        conn.execute(
+            """INSERT INTO agent_decisions (cycle_date, symbol, action, price, qty)
+               VALUES ('2026-12-29', 'AZAD', 'BUY', 2865.1, 17)"""
+        )
+        conn.commit()
+
+        # Run twice to confirm idempotency
+        ensure_agent_schema(conn)
+        ensure_agent_schema(conn)
+
+        syms = [r["symbol"] for r in conn.execute("SELECT symbol FROM agent_trades WHERE status='OPEN'").fetchall()]
+        decs = conn.execute("SELECT COUNT(*) FROM agent_decisions WHERE symbol='AZAD' AND cycle_date='2026-12-29' AND action='BUY'").fetchone()[0]
+        cash = conn.execute("SELECT cash FROM agent_account_state WHERE id=1").fetchone()["cash"]
+        conn.close()
+
+        self.assertEqual(syms, ["SAKAR"])
+        self.assertEqual(decs, 0)
+        self.assertAlmostEqual(cash, 909397.53, places=2)
+
 
 if __name__ == "__main__":
     unittest.main()

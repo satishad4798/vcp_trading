@@ -280,34 +280,35 @@ fun MainAppScaffold(
                         modifier = Modifier.weight(1f)
                     ) {
                         Text(
-                            "NIFTY 50",
+                            "NIFTY",
                             style = MaterialTheme.typography.labelSmall,
+                            fontSize = 10.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             softWrap = false
                         )
-                        Spacer(modifier = Modifier.width(5.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            if (nifty50Close > 0) fmtIn(nifty50Close) else "--",
-                            fontSize = 12.5.sp,
+                            if (nifty50Close > 0) fmtIn(nifty50Close, 0) else "--",
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             softWrap = false
                         )
                         if (nifty50Close > 0) {
-                            Spacer(modifier = Modifier.width(4.dp))
+                            Spacer(modifier = Modifier.width(3.dp))
                             val chgColor = if (nifty50ChgPct >= 0) Color(0xFF00C087) else Color(0xFFFF5252)
                             val sign = if (nifty50ChgPct >= 0) "+" else ""
                             Text(
                                 "(${sign}${String.format("%.2f", nifty50ChgPct)}%)",
-                                fontSize = 11.sp,
+                                fontSize = 10.5.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = chgColor,
                                 maxLines = 1,
                                 softWrap = false
                             )
                         }
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
                         Badge(
                             containerColor = if (marketState == "STRONG") Color(0xFF00C087).copy(alpha = 0.2f)
                             else Color(0xFFFAB219).copy(alpha = 0.2f),
@@ -317,10 +318,10 @@ fun MainAppScaffold(
                                 marketState,
                                 color = if (marketState == "STRONG") Color(0xFF00C087) else Color(0xFFFAB219),
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 10.sp,
+                                fontSize = 9.5.sp,
                                 maxLines = 1,
                                 softWrap = false,
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
                             )
                         }
                     }

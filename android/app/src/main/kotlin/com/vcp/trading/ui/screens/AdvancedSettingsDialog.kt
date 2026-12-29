@@ -613,6 +613,93 @@ fun AdvancedSettingsDialog(
                         }
                     }
                 }
+
+                // News Sources Blocklist Manager
+                var showNewsSources by remember { mutableStateOf(false) }
+                var newsSources by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("📰 News Sources (Blocklist)", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                                Text(
+                                    "All seen sources tracked. Toggle OFF to block.",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            TextButton(onClick = {
+                                showNewsSources = !showNewsSources
+                                if (showNewsSources) {
+                                    scope.launch(Dispatchers.IO) {
+                                        val res = runCatching {
+                                            JSONObject(
+                                                Python.getInstance().getModule("app_entry")
+                                                    .callAttr("get_news_sources", dataDir.absolutePath).toString()
+                                            )
+                                        }.getOrNull()
+                                        val arr = res?.optJSONArray("sources") ?: org.json.JSONArray()
+                                        val list = (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+                                        withContext(Dispatchers.Main) { newsSources = list }
+                                    }
+                                }
+                            }) {
+                                Text(if (showNewsSources) "Hide" else "Manage", fontSize = 12.sp)
+                            }
+                        }
+                        if (showNewsSources) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            if (newsSources.isEmpty()) {
+                                Text("No sources tracked yet.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            } else {
+                                newsSources.forEach { ns ->
+                                    val sName = ns.optString("source_name", "")
+                                    val blocked = ns.optInt("is_blocked", 0) == 1
+                                    val cnt = ns.optInt("seen_count", 0)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(sName, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                            Text(
+                                                if (blocked) "BLOCKED • seen ${cnt}x" else "Allowed • seen ${cnt}x",
+                                                fontSize = 10.sp,
+                                                color = if (blocked) Color(0xFFEB5757) else MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Switch(
+                                            checked = !blocked,
+                                            onCheckedChange = { allow ->
+                                                scope.launch(Dispatchers.IO) {
+                                                    val res = runCatching {
+                                                        JSONObject(
+                                                            Python.getInstance().getModule("app_entry")
+                                                                .callAttr("set_news_source_blocked", dataDir.absolutePath, sName, !allow)
+                                                                .toString()
+                                                        )
+                                                    }.getOrNull()
+                                                    val arr = res?.optJSONArray("sources") ?: org.json.JSONArray()
+                                                    val list = (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+                                                    DriveSyncManager.pushIfEnabledAsync(context, "news_source")
+                                                    withContext(Dispatchers.Main) { newsSources = list }
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

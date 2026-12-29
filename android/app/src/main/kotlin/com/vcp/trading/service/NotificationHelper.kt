@@ -127,7 +127,7 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val notification = NotificationCompat.Builder(context, channelId)
+        val notifBuilder = NotificationCompat.Builder(context, channelId)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -137,7 +137,42 @@ object NotificationHelper {
             .setGroup(groupKey)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setDefaults(NotificationCompat.DEFAULT_ALL)
-            .build()
+
+        val isSingleStock = symbol.isNotBlank() &&
+            symbol != "null" &&
+            symbol.uppercase() !in setOf("SYSTEM", "SYNC", "MACRO", "ALL") &&
+            symbol.trim().matches(Regex("^[A-Za-z0-9._&-]{1,20}$"))
+        if (isSingleStock) {
+            val tvIntent = Intent(
+                Intent.ACTION_VIEW,
+                android.net.Uri.parse(com.vcp.trading.ui.tradingViewChartUrl(symbol))
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val tvPending = PendingIntent.getActivity(
+                context,
+                notifId + 10000,
+                tvIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            notifBuilder.addAction(0, "TV Chart", tvPending)
+
+            if (com.vcp.trading.ui.isKiteChartEnabled(context)) {
+                val kiteIntent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse("kite://home")).apply {
+                    setPackage("com.zerodha.kite3")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                val kitePending = PendingIntent.getActivity(
+                    context,
+                    notifId + 20000,
+                    kiteIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                notifBuilder.addAction(0, "Kite", kitePending)
+            }
+        }
+
+        val notification = notifBuilder.build()
 
         val summaryNotification = NotificationCompat.Builder(context, channelId)
             .setContentTitle(summaryTitle)

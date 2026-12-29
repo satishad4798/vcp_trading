@@ -260,6 +260,12 @@ CREATE TABLE IF NOT EXISTS post_exit_tracking (
     status TEXT DEFAULT 'ACTIVE',
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS news_sources (
+    source_name TEXT PRIMARY KEY,
+    is_blocked INTEGER DEFAULT 0,
+    seen_count INTEGER DEFAULT 0,
+    last_seen TEXT DEFAULT ''
+);
 """
 
 
@@ -295,6 +301,16 @@ def connect(path: str | Path = DEFAULT_DB) -> sqlite3.Connection:
     sm_cols = [r[1] for r in conn.execute("PRAGMA table_info(symbol_meta)").fetchall()]
     if "sector" not in sm_cols:
         conn.execute("ALTER TABLE symbol_meta ADD COLUMN sector TEXT DEFAULT ''")
+    if "next_earnings_date" not in sm_cols:
+        conn.execute("ALTER TABLE symbol_meta ADD COLUMN next_earnings_date TEXT DEFAULT ''")
+    if "earnings_updated_at" not in sm_cols:
+        conn.execute("ALTER TABLE symbol_meta ADD COLUMN earnings_updated_at TEXT DEFAULT ''")
+    if not conn.execute("SELECT 1 FROM news_sources LIMIT 1").fetchone():
+        for default_blocked in DEFAULT_BLOCKED_NEWS_SOURCES:
+            conn.execute(
+                "INSERT OR IGNORE INTO news_sources(source_name, is_blocked, seen_count, last_seen) VALUES(?, 1, 0, '')",
+                (default_blocked,),
+            )
     # One-time backfill for REAL trades closed in the last 30 days (never re-adds manually deleted rows)
     try:
         bf_done = conn.execute("SELECT 1 FROM meta WHERE key='post_exit_backfill_v1'").fetchone()
@@ -663,3 +679,134 @@ def update_post_exit_price(
 def delete_post_exit_tracking(conn: sqlite3.Connection, track_id: int) -> None:
     conn.execute("DELETE FROM post_exit_tracking WHERE id=?", (int(track_id),))
     conn.commit()
+
+
+DEFAULT_BLOCKED_NEWS_SOURCES = (
+    "scanx.trade",
+    "univest",
+    "매일경제",
+    "chosunbiz",
+)
+
+
+def normalize_news_source(raw: str) -> str:
+    s = (raw or "").strip()
+    if not s:
+        return ""
+    s = s.lower()
+    for pfx in ("https://", "http://", "www."):
+        if s.startswith(pfx):
+            s = s[len(pfx):]
+    return s.split("/", 1)[0].strip()
+
+
+def record_news_source(conn: sqlite3.Connection, source_name: str, seen_at: str = "") -> bool:
+    """Record a seen news publisher/source and return True if currently blocked."""
+    src = normalize_news_source(source_name)
+    if not src:
+        return False
+    conn.execute(
+        """INSERT INTO news_sources(source_name, is_blocked, seen_count, last_seen)
+           VALUES(?, 0, 1, ?)
+           ON CONFLICT(source_name) DO UPDATE SET
+               seen_count = COALESCE(seen_count, 0) + 1,
+               last_seen = CASE WHEN excluded.last_seen != '' THEN excluded.last_seen ELSE last_seen END""",
+        (src, seen_at or ""),
+    )
+    return is_news_source_blocked(conn, src)
+
+
+def is_news_source_blocked(conn: sqlite3.Connection, source_name: str) -> bool:
+    src = normalize_news_source(source_name)
+    if not src:
+        return False
+    rows = conn.execute("SELECT source_name FROM news_sources WHERE is_blocked=1").fetchall()
+    for r in rows:
+        pat = normalize_news_source(r["source_name"] if hasattr(r, "keys") else r[0])
+        if pat and (src == pat or pat in src):
+            return True
+    return False
+
+
+def get_news_sources(conn: sqlite3.Connection) -> list[dict]:
+    rows = conn.execute(
+        "SELECT source_name, is_blocked, seen_count, last_seen FROM news_sources "
+        "ORDER BY is_blocked DESC, seen_count DESC, source_name ASC"
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def set_news_source_blocked(conn: sqlite3.Connection, source_name: str, blocked: bool) -> None:
+    src = normalize_news_source(source_name)
+    if not src:
+        return
+    conn.execute(
+        """INSERT INTO news_sources(source_name, is_blocked, seen_count, last_seen)
+           VALUES(?, ?, 0, '')
+           ON CONFLICT(source_name) DO UPDATE SET is_blocked=excluded.is_blocked""",
+        (src, 1 if blocked else 0),
+    )
+    conn.commit()
+
+
+def trading_days_until_inclusive(today_date, target_date_str: str) -> int | None:
+    """Count Mon-Fri trading days inclusively from today_date to target_date_str.
+    Mon -> Mon = 1, Mon -> Tue = 2, Mon -> Wed = 3, Fri -> Mon = 2, Fri -> Tue = 3.
+    Returns None if target_date_str is empty/invalid or in the past.
+    """
+    from datetime import date, timedelta
+    raw = str(target_date_str or "").strip()[:10]
+    if not raw:
+        return None
+    try:
+        target = date.fromisoformat(raw)
+    except Exception:
+        return None
+    if isinstance(today_date, str):
+        try:
+            today_d = date.fromisoformat(today_date[:10])
+        except Exception:
+            return None
+    else:
+        today_d = today_date
+    if target < today_d:
+        return None
+    count = 0
+    cur = today_d
+    while cur <= target:
+        if cur.weekday() < 5:  # Mon=0 .. Fri=4
+            count += 1
+        cur += timedelta(days=1)
+    return count if count > 0 else None
+
+
+def save_symbol_earnings(conn: sqlite3.Connection, symbol: str, next_earnings_date: str, updated_at: str) -> None:
+    sym = (symbol or "").strip().upper()
+    if not sym:
+        return
+    ed = str(next_earnings_date or "").strip()[:10]
+    conn.execute(
+        """INSERT INTO symbol_meta(symbol, company_name, updated_at, next_earnings_date, earnings_updated_at)
+           VALUES(?, '', '', ?, ?)
+           ON CONFLICT(symbol) DO UPDATE SET
+               next_earnings_date=excluded.next_earnings_date,
+               earnings_updated_at=excluded.earnings_updated_at""",
+        (sym, ed, updated_at),
+    )
+
+
+def get_symbol_earnings_map(conn: sqlite3.Connection) -> dict[str, dict]:
+    try:
+        rows = conn.execute(
+            "SELECT symbol, next_earnings_date, earnings_updated_at FROM symbol_meta"
+        ).fetchall()
+        return {
+            str(r["symbol"]).upper(): {
+                "next_earnings_date": str(r["next_earnings_date"] or "").strip()[:10],
+                "earnings_updated_at": str(r["earnings_updated_at"] or "").strip(),
+            }
+            for r in rows
+            if r["symbol"]
+        }
+    except Exception:
+        return {}

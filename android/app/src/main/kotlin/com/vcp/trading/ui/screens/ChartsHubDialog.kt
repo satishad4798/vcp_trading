@@ -68,6 +68,59 @@ data class ChartStockItem(
 
 fun buildChartSourceList(statusJson: JSONObject?, sourceKey: String): List<ChartStockItem> {
     if (statusJson == null) return emptyList()
+    if (sourceKey == "AGENT") {
+        val ab = statusJson.optJSONObject("agent_book") ?: return emptyList()
+        val favSet = (0 until (statusJson.optJSONArray("favorites")?.length() ?: 0))
+            .mapNotNull { statusJson.optJSONArray("favorites")?.optJSONObject(it)?.optString("symbol")?.uppercase() }
+            .toSet()
+        val seen = HashSet<String>()
+        val list = ArrayList<ChartStockItem>()
+        val openArr = ab.optJSONArray("open_positions") ?: JSONArray()
+        for (i in 0 until openArr.length()) {
+            val t = openArr.optJSONObject(i) ?: continue
+            val sym = t.optString("symbol", "").uppercase()
+            if (sym.isBlank() || !seen.add(sym)) continue
+            list.add(
+                ChartStockItem(
+                    symbol = sym,
+                    action = if (t.optInt("scaled_in", 0) > 0) "SCALED" else "AGENT_HOLD",
+                    close = t.optDouble("ltp", 0.0),
+                    pivot = t.optDouble("entry_price", 0.0),
+                    stop = t.optDouble("current_stop", 0.0),
+                    vcpScore = 0,
+                    rs = 0.0,
+                    buyPrice = t.optDouble("entry_price", 0.0),
+                    pnlAmount = if (t.has("unrealized_pnl") && !t.isNull("unrealized_pnl")) t.optDouble("unrealized_pnl") else null,
+                    pnlPct = if (t.has("pnl_pct") && !t.isNull("pnl_pct")) t.optDouble("pnl_pct") else null,
+                    isFavorite = sym in favSet,
+                    rank = list.size + 1
+                )
+            )
+        }
+        val watchArr = ab.optJSONArray("watchlist") ?: JSONArray()
+        for (i in 0 until watchArr.length()) {
+            val w = watchArr.optJSONObject(i) ?: continue
+            val sym = w.optString("symbol", "").uppercase()
+            if (sym.isBlank() || !seen.add(sym)) continue
+            list.add(
+                ChartStockItem(
+                    symbol = sym,
+                    action = w.optString("status", "WATCHING"),
+                    close = w.optDouble("ltp", 0.0),
+                    pivot = w.optDouble("trigger_price", 0.0),
+                    stop = w.optDouble("planned_stop", 0.0),
+                    vcpScore = 0,
+                    rs = 0.0,
+                    buyPrice = 0.0,
+                    pnlAmount = null,
+                    pnlPct = null,
+                    isFavorite = sym in favSet,
+                    rank = list.size + 1
+                )
+            )
+        }
+        return list
+    }
     if (sourceKey == "PORTFOLIO") {
         val arr = statusJson.optJSONArray("real_holdings") ?: JSONArray()
         return (0 until arr.length()).mapIndexed { i, _ ->
@@ -140,11 +193,13 @@ fun ChartsHubDialog(
     var focusStartIndex by remember { mutableIntStateOf(0) }
 
     val portfolioList = remember(statusJson) { buildChartSourceList(statusJson, "PORTFOLIO") }
+    val agentList = remember(statusJson) { buildChartSourceList(statusJson, "AGENT") }
     val actionableList = remember(statusJson) { buildChartSourceList(statusJson, "ACTIONABLE") }
     val watchlistList = remember(statusJson) { buildChartSourceList(statusJson, "WATCHLIST") }
     val favList = remember(statusJson) { buildChartSourceList(statusJson, "FAV") }
 
     val currentItems = when (sourceKey) {
+        "AGENT" -> agentList
         "ACTIONABLE" -> actionableList
         "WATCHLIST" -> watchlistList
         "FAV" -> favList
@@ -205,6 +260,7 @@ fun ChartsHubDialog(
                     privacyMode = privacyMode,
                     dataDirPath = dataDir.absolutePath,
                     portfolioCount = portfolioList.size,
+                    agentCount = agentList.size,
                     actionableCount = actionableList.size,
                     watchlistCount = watchlistList.size,
                     favCount = favList.size,
@@ -261,6 +317,7 @@ fun ChartsHubDialog(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 FilterChip(selected = sourceKey == "PORTFOLIO", onClick = { sourceKey = "PORTFOLIO" }, label = { Text("Portfolio (${portfolioList.size})", fontSize = 11.sp) })
+                                FilterChip(selected = sourceKey == "AGENT", onClick = { sourceKey = "AGENT" }, label = { Text("Agent (${agentList.size})", fontSize = 11.sp) })
                                 FilterChip(selected = sourceKey == "ACTIONABLE", onClick = { sourceKey = "ACTIONABLE" }, label = { Text("Plan (${actionableList.size})", fontSize = 11.sp) })
                                 FilterChip(selected = sourceKey == "WATCHLIST", onClick = { sourceKey = "WATCHLIST" }, label = { Text("Watch (${watchlistList.size})", fontSize = 11.sp) })
                                 FilterChip(selected = sourceKey == "FAV", onClick = { sourceKey = "FAV" }, label = { Text("★ (${favList.size})", fontSize = 11.sp) })
@@ -408,6 +465,7 @@ private fun FocusChartCarousel(
     privacyMode: Boolean,
     dataDirPath: String,
     portfolioCount: Int,
+    agentCount: Int,
     actionableCount: Int,
     watchlistCount: Int,
     favCount: Int,
@@ -534,6 +592,7 @@ private fun FocusChartCarousel(
                         FilterChip(selected = useTradingView, onClick = { useTradingView = true }, label = { Text("TV", fontSize = 10.sp) })
                         FilterChip(selected = !useTradingView, onClick = { useTradingView = false }, label = { Text("VCP", fontSize = 10.sp) })
                         FilterChip(selected = sourceKey == "PORTFOLIO", onClick = { onSourceChange("PORTFOLIO") }, label = { Text("Port", fontSize = 10.sp) })
+                        FilterChip(selected = sourceKey == "AGENT", onClick = { onSourceChange("AGENT") }, label = { Text("Agent ($agentCount)", fontSize = 10.sp) })
                         FilterChip(selected = sourceKey == "ACTIONABLE", onClick = { onSourceChange("ACTIONABLE") }, label = { Text("Plan", fontSize = 10.sp) })
                         FilterChip(selected = sourceKey == "WATCHLIST", onClick = { onSourceChange("WATCHLIST") }, label = { Text("Watch", fontSize = 10.sp) })
                         FilterChip(selected = sourceKey == "FAV", onClick = { onSourceChange("FAV") }, label = { Text("★", fontSize = 10.sp) })

@@ -22,6 +22,17 @@ from .reward_engine import record_trade_reward, should_run_batch_tune, evaluate_
 
 _LAST_GEMINI_ERROR = ""
 
+HIGH_STAKES_MODELS = (
+    "gemini-helium",
+    "gemini-3.6-flash",
+    "gemini-3.7-flash",
+    "gemini-3.8-flash",
+    "gemini-3.5-flash",
+    "gemini-flash-latest",
+    "gemini-3.5-flash-lite",
+    "gemini-flash-lite-latest",
+)
+
 
 def get_last_gemini_error() -> str:
     return _LAST_GEMINI_ERROR
@@ -30,7 +41,7 @@ def get_last_gemini_error() -> str:
 def call_gemini_json(
     api_key: str,
     prompt: str,
-    model: str = "gemini-flash-lite-latest",
+    model: str = "gemini-helium",
     system_instruction: str | None = None,
     max_output_tokens: int | None = None,
 ) -> dict | None:
@@ -42,16 +53,7 @@ def call_gemini_json(
         _LAST_GEMINI_ERROR = "Empty Gemini API key"
         return None
     models_to_try = []
-    for candidate in (
-        model,
-        "gemini-flash-lite-latest",
-        "gemini-3.5-flash-lite",
-        "gemini-3.7-flash",
-        "gemini-3.6-flash",
-        "gemini-3.5-flash",
-        "gemini-flash-latest",
-        "gemini-3.8-flash",
-    ):
+    for candidate in (model, *HIGH_STAKES_MODELS):
         if candidate and candidate not in models_to_try:
             models_to_try.append(candidate)
     for m_name in models_to_try:

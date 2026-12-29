@@ -10,6 +10,7 @@ Use web search if available to verify:
 - Price & Levels: LTP `₹{{ltp_str}}` (`{{intraday_pct_str}}`), Pivot `₹{{pivot_str}}`, Stop `₹{{stop_str}}` (`-{{stop_pct}}%`)
 - VCP Telemetry: Score `{{vcp_score}}/5`, RS `{{rs}}`, TT `{{tt}}`, Contractions `{{contractions}}%`, VolDryUp `{{vol_dryup}}x`
 - Volume & MA Context: `{{vol_line}}`
+- Portfolio & Agent Context: `{{agent_portfolio_context}}`
 - Fresh Symbol-Verified News (`<= 3 days`): `{{news_str}}`
 
 ## Grounding & Schema Contract

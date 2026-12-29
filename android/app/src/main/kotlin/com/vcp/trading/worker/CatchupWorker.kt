@@ -174,6 +174,20 @@ class CatchupWorker(
                     }
                 }
 
+                // 4b. Background Deep AI Sync (2d for Holdings/Agent/Top5, 5d for Favourites; Watchlist on-demand)
+                val lastDeepSyncDate = prefs.getString("last_deep_sync_date", "") ?: ""
+                if (nowTime.isAfter(LocalTime.of(11, 0)) && lastDeepSyncDate != todayStr && geminiKey.isNotBlank()) {
+                    val refreshed = com.vcp.trading.service.GeminiReviewService.syncStaleDeepReviews(
+                        applicationContext,
+                        geminiKey,
+                        maxCount = 6
+                    )
+                    if (refreshed > 0) {
+                        prefs.edit().putString("last_deep_sync_date", todayStr).apply()
+                        shouldPushDrive = true
+                    }
+                }
+
                 // 4. Once-nightly 20:45+ IST News Digest (holdings + Plan/Watchlist critical + 1x/day Gemini batch)
                 val lastNightNewsDate = prefs.getString("last_night_news_date", "") ?: ""
                 if (nowTime.isAfter(LocalTime.of(20, 45)) && lastNightNewsDate != todayStr) {

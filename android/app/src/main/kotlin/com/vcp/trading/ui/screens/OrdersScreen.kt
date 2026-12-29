@@ -194,20 +194,23 @@ fun OrdersScreen(
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                             ) {
                                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    val exitPx = tr.optDouble("avg_exit_price", 0.0)
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(tr.optString("symbol"), fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                                        Text(
-                                            "${if (pnl >= 0) "+" else ""}₹${fmtIn(pnl)}${if (rMult != null) " (${if (rMult >= 0) "+" else ""}${String.format("%.2f", rMult)}R)" else ""}",
-                                            fontWeight = FontWeight.Bold,
-                                            color = pnlColor
-                                        )
+                                        if (exitPx > 0.0 || kotlin.math.abs(pnl) > 0.01) {
+                                            Text(
+                                                "${if (pnl >= 0) "+" else ""}₹${fmtIn(pnl)}${if (rMult != null) " (${if (rMult >= 0) "+" else ""}${String.format("%.2f", rMult)}R)" else ""}",
+                                                fontWeight = FontWeight.Bold,
+                                                color = pnlColor
+                                            )
+                                        }
                                     }
                                     Text(
-                                        "Entry ₹${fmtIn(tr.optDouble("entry_price"))} → Exit ₹${fmtIn(tr.optDouble("avg_exit_price"))} • ${tr.optInt("holding_days", 0)}d",
+                                        "Entry ₹${fmtIn(tr.optDouble("entry_price"))} → ${if (exitPx > 0.0) "Exit ₹${fmtIn(exitPx)}" else "Exit Est. N/A"} • ${tr.optInt("holding_days", 0)}d",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -320,15 +323,18 @@ fun OrdersScreen(
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                             ) {
                                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    val exitPx = tr.optDouble("avg_exit_price", 0.0)
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                         Text("${tr.optString("symbol")} • CLOSED", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                                        Text("${if (pnl >= 0) "+" else ""}₹${fmtIn(pnl)} (${tr.optDouble("r_multiple", 0.0)}R)", fontWeight = FontWeight.Bold, color = pCol)
+                                        if (exitPx > 0.0 || kotlin.math.abs(pnl) > 0.01) {
+                                            Text("${if (pnl >= 0) "+" else ""}₹${fmtIn(pnl)} (${tr.optDouble("r_multiple", 0.0)}R)", fontWeight = FontWeight.Bold, color = pCol)
+                                        }
                                     }
                                     val attrTag = tr.optString("attribution_tag", "")
                                     val rew = tr.optDouble("reward_score", 0.0)
                                     val rewStr = if (tr.has("reward_score") && !tr.isNull("reward_score")) " • Rew ${if (rew >= 0) "+" else ""}${String.format("%.1f", rew)}/10" else ""
                                     Text(
-                                        "Entry ₹${fmtIn(tr.optDouble("entry_price"))} → Exit ₹${fmtIn(tr.optDouble("avg_exit_price"))} • ${tr.optInt("holding_days", 0)}d • ${if (attrTag.isNotBlank()) attrTag else tr.optString("exit_reason")}$rewStr",
+                                        "Entry ₹${fmtIn(tr.optDouble("entry_price"))} → ${if (exitPx > 0.0) "Exit ₹${fmtIn(exitPx)}" else "Exit Est. N/A"} • ${tr.optInt("holding_days", 0)}d • ${if (attrTag.isNotBlank()) attrTag else tr.optString("exit_reason")}$rewStr",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -459,11 +465,31 @@ fun OrdersScreen(
                                             Text("Triggered ${trigCount}x ($lastTrig)", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                     }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        if (sym.isNotBlank()) {
+                                            Surface(
+                                                onClick = { openTradingView(sym) },
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = Color.Transparent,
+                                                border = androidx.compose.foundation.BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant)
+                                            ) {
+                                                Text("TV", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp))
+                                            }
+                                            if (com.vcp.trading.ui.isKiteChartEnabled(context)) {
+                                                Surface(
+                                                    onClick = { com.vcp.trading.ui.openKiteChart(context, scope, sym) },
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = Color.Transparent,
+                                                    border = androidx.compose.foundation.BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant)
+                                                ) {
+                                                    Text("📈 Kite", fontSize = 10.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp))
+                                                }
+                                            }
+                                        }
                                         TextButton(
                                             onClick = { if (sym.isNotBlank()) onNavigateToSymbol(sym) },
                                             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
-                                        ) { Text("Go to Card →", fontSize = 11.sp) }
+                                        ) { Text("Card →", fontSize = 11.sp) }
                                         TextButton(
                                             onClick = { editingAlert = al },
                                             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)

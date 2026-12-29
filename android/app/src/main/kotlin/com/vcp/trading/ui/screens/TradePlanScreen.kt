@@ -79,7 +79,6 @@ fun TradePlanScreen(
     var planSubTab by remember { mutableStateOf("PLAN") } // PLAN, FAV
     var editingNoteFor by remember { mutableStateOf<Pair<String, String>?>(null) }
     var trackerFilter by remember { mutableStateOf("ALL") } // ALL, BUY_ZONE, WINNING, PENDING, STOPPED
-    var loggingTrade by remember { mutableStateOf<JSONObject?>(null) }
     var viewingChartFor by remember { mutableStateOf<JSONObject?>(null) }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     var showSingleStockDialog by remember { mutableStateOf(false) }
@@ -145,9 +144,11 @@ fun TradePlanScreen(
         }
     }
 
+    var hidePlanInWatch by remember { mutableStateOf(true) }
     val rawList = when {
         mode == "actionable" && planSubTab == "FAV" -> favoritesList
         mode == "actionable" -> actionableSignals
+        mode == "watchlist" && hidePlanInWatch -> signalsList.filter { !it.optBoolean("is_actionable", false) }
         else -> signalsList
     }
 
@@ -170,7 +171,7 @@ fun TradePlanScreen(
         }
     }
 
-    val displayList = remember(rawList, selectedSort) {
+    val displayList = remember(rawList, selectedSort, hidePlanInWatch) {
         val gradeOrder = mapOf("A+" to 6, "A" to 5, "B" to 4, "C" to 3, "PASS" to 1)
         when (selectedSort) {
             "AI" -> rawList.sortedWith(
@@ -182,29 +183,6 @@ fun TradePlanScreen(
             "RS" -> rawList.sortedByDescending { it.optDouble("rs", 0.0) }
             "STOP" -> rawList.sortedBy { it.optDouble("stop_pct", 99.0) }
             else -> rawList.sortedByDescending { it.optDouble("rank_score", 0.0) }
-        }
-    }
-
-    fun logToRealTrades(signal: JSONObject, qty: Int, price: Double, stop: Double) {
-        scope.launch(Dispatchers.IO) {
-            try {
-                val py = Python.getInstance()
-                val appEntry = py.getModule("app_entry")
-                val sym = signal.optString("symbol")
-                val setupStr = signal.toString()
-                appEntry.callAttr("add_real_trade", dataDir.absolutePath, sym, runDate, price, qty, stop, setupStr)
-                DriveSyncManager.pushIfEnabledAsync(context, "log_real_trade")
-                withContext(Dispatchers.Main) {
-                    Toast.makeText(context, "Logged $sym ($qty shares) to Real Trades!", Toast.LENGTH_LONG).show()
-                    loggingTrade = null
-                    onRefresh()
-                }
-            } catch (e: Exception) {
-                e.printStackTrace()
-                withContext(Dispatchers.Main) {
-                    Toast.makeText(context, "Failed to log trade: ${e.message}", Toast.LENGTH_LONG).show()
-                }
-            }
         }
     }
 
@@ -390,22 +368,6 @@ fun TradePlanScreen(
                             Text("Stock", fontSize = 11.5.sp)
                         }
                     }
-                    item {
-                        val srcForCharts = when {
-                            mode == "actionable" && planSubTab == "FAV" -> "FAV"
-                            mode == "actionable" -> "ACTIONABLE"
-                            else -> "WATCHLIST"
-                        }
-                        OutlinedButton(
-                            onClick = { onOpenChartsHub(srcForCharts, true) },
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                            modifier = Modifier.height(32.dp)
-                        ) {
-                            Icon(Icons.Filled.Fullscreen, contentDescription = null, modifier = Modifier.size(14.dp))
-                            Spacer(modifier = Modifier.width(3.dp))
-                            Text("Focus", fontSize = 11.5.sp)
-                        }
-                    }
                     if (!(mode == "actionable" && planSubTab == "FAV")) {
                         item {
                             FilledTonalButton(
@@ -471,6 +433,18 @@ fun TradePlanScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        if (mode == "watchlist") {
+                            item {
+                                FilterChip(
+                                    selected = hidePlanInWatch,
+                                    onClick = { hidePlanInWatch = !hidePlanInWatch },
+                                    label = { Text("Hide Plan", fontSize = 12.sp) },
+                                    leadingIcon = if (hidePlanInWatch) {
+                                        { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(14.dp)) }
+                                    } else null
+                                )
+                            }
+                        }
                         item {
                             FilterChip(
                                 selected = selectedSort == "RANK",
@@ -639,43 +613,42 @@ fun TradePlanScreen(
                         val sym = signal.optString("symbol")
                         val isFirstCard = (mode == "actionable" && displayList.firstOrNull() === signal)
                         val cardDeepAi = signal.optJSONObject("deep_ai") ?: deepAiReviewsMap?.optJSONObject(sym)
-                        RankedSignalCard(
-                            signal = signal,
-                            isDark = isDark,
-                            realCapital = realCapital,
-                            deepAiReview = cardDeepAi,
-                            isRunningDeepAi = (isRunningDeepAiFor == sym),
-                            onOpenLiveChart = { viewingChartFor = signal },
-                            onOpenTradingView = { s ->
-                                com.vcp.trading.ui.openTradingViewExternal(context, s)
-                            },
-                            onDeepAiAnalyzeSingle = {
-                                openOrRunDeepAi(sym, cardDeepAi)
-                            },
-                            onLogRealTrade = {
-                                loggingTrade = signal
-                            },
-                            onOpenKiteOrder = {
-                                val sym = signal.optString("symbol")
-                                val close = signal.optDouble("close", signal.optDouble("pivot", 0.0))
-                                val stop = signal.optDouble("stop", 0.0)
-                                val qty = signal.optInt("suggested_qty", 1)
-                                val act = signal.optString("action", "BUY")
-                                kitePrefill = KiteOrderPrefill(
-                                    symbol = sym,
-                                    transactionType = "BUY",
-                                    qty = qty,
-                                    price = if (act == "WAIT-TRIGGER") signal.optDouble("pivot", close) else close,
-                                    stopPrice = stop,
-                                    orderType = if (act == "WAIT-TRIGGER") "SL-M" else "LIMIT"
-                                )
-                            },
-                            onRegisterTourTarget = if (isFirstCard) onRegisterTourTarget else { _, _ -> },
-                            onToggleFavorite = { toggleFavoriteStock(signal) },
-                            onEditNote = { editingNoteFor = sym to signal.optString("user_note", "") },
-                            onOpenHub = { inspectingSignal = signal },
-                            onCreateAlert = { alertingStock = sym to signal.optDouble("close", signal.optDouble("pivot", 0.0)) }
-                        )
+                        val openKiteForSig: () -> Unit = {
+                            val close = signal.optDouble("close", signal.optDouble("pivot", 0.0))
+                            val stop = signal.optDouble("stop", 0.0)
+                            val qty = signal.optInt("suggested_qty", 1)
+                            val act = signal.optString("action", "BUY")
+                            kitePrefill = KiteOrderPrefill(
+                                symbol = sym,
+                                transactionType = "BUY",
+                                qty = qty,
+                                price = if (act == "WAIT-TRIGGER") signal.optDouble("pivot", close) else close,
+                                stopPrice = stop,
+                                orderType = if (act == "WAIT-TRIGGER") "SL-M" else "LIMIT"
+                            )
+                        }
+                        if (mode == "watchlist") {
+                            CompactWatchlistCard(
+                                signal = signal,
+                                isDark = isDark,
+                                deepAiReview = cardDeepAi,
+                                onToggleFavorite = { toggleFavoriteStock(signal) },
+                                onEditNote = { editingNoteFor = sym to signal.optString("user_note", "") },
+                                onOpenHub = { inspectingSignal = signal }
+                            )
+                        } else {
+                            CompactPlanCard(
+                                signal = signal,
+                                isDark = isDark,
+                                deepAiReview = cardDeepAi,
+                                isRunningDeepAi = (isRunningDeepAiFor == sym),
+                                onDeepAiAnalyzeSingle = { openOrRunDeepAi(sym, cardDeepAi) },
+                                onOpenKiteOrder = openKiteForSig,
+                                onToggleFavorite = { toggleFavoriteStock(signal) },
+                                onEditNote = { editingNoteFor = sym to signal.optString("user_note", "") },
+                                onOpenHub = { inspectingSignal = signal }
+                            )
+                        }
                     }
         }
     }
@@ -707,68 +680,6 @@ fun TradePlanScreen(
                         }
                     }
                     TextButton(onClick = { editingNoteFor = null }) { Text("Cancel") }
-                }
-            }
-        )
-    }
-
-    // Quick Dialog to Log Real Trade
-    loggingTrade?.let { sig ->
-        val sym = sig.optString("symbol")
-        val defaultPrice = sig.optDouble("current_price", sig.optDouble("close", sig.optDouble("pivot", 0.0)))
-        val defaultStop = sig.optDouble("stop", 0.0)
-        val defaultQty = sig.optInt("suggested_qty", maxOf(1, (5000.0 / maxOf(1.0, defaultPrice - defaultStop)).toInt()))
-
-        var qtyText by remember { mutableStateOf(defaultQty.toString()) }
-        var priceText by remember { mutableStateOf(String.format("%.2f", defaultPrice)) }
-        var stopText by remember { mutableStateOf(String.format("%.2f", defaultStop)) }
-
-        AlertDialog(
-            onDismissRequest = { loggingTrade = null },
-            title = { Text("Log Real Trade: $sym", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        "Did you buy $sym with your broker? Enter fill details to track hold/exit advice daily:",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    OutlinedTextField(
-                        value = qtyText,
-                        onValueChange = { qtyText = it },
-                        label = { Text("Quantity") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = priceText,
-                        onValueChange = { priceText = it },
-                        label = { Text("Buy Price (₹)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = stopText,
-                        onValueChange = { stopText = it },
-                        label = { Text("Stop Loss (₹)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    val q = qtyText.toIntOrNull() ?: 1
-                    val p = priceText.toDoubleOrNull() ?: defaultPrice
-                    val s = stopText.toDoubleOrNull() ?: defaultStop
-                    logToRealTrades(sig, q, p, s)
-                }) {
-                    Text("Save to Real Book")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { loggingTrade = null }) {
-                    Text("Cancel")
                 }
             }
         )
@@ -946,14 +857,6 @@ fun TradePlanScreen(
                                 modifier = Modifier.weight(1.25f),
                                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)
                             ) { Text("✨ Deep AI", fontSize = 11.sp, maxLines = 1, softWrap = false) }
-                            OutlinedButton(
-                                onClick = {
-                                    loggingTrade = st
-                                    showSingleStockDialog = false
-                                },
-                                modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)
-                            ) { Text("Log Real", fontSize = 11.sp) }
                         }
                     }
                 }
@@ -1192,7 +1095,6 @@ fun TradePlanScreen(
             onOpenLiveChart = { viewingChartFor = liveSig },
             onToggleFavorite = { toggleFavoriteStock(liveSig) },
             onEditNote = { editingNoteFor = hubSym to liveSig.optString("user_note", "") },
-            onLogRealTrade = { loggingTrade = liveSig },
             onOpenKiteOrder = {
                 val close = liveSig.optDouble("close", liveSig.optDouble("pivot", 0.0))
                 val stop = liveSig.optDouble("stop", 0.0)
@@ -1242,7 +1144,6 @@ fun RankedSignalCard(
     onOpenLiveChart: () -> Unit,
     onOpenTradingView: (String) -> Unit,
     onDeepAiAnalyzeSingle: () -> Unit,
-    onLogRealTrade: () -> Unit,
     onOpenKiteOrder: () -> Unit = {},
     onRegisterTourTarget: (String, Rect) -> Unit = { _, _ -> },
     onToggleFavorite: () -> Unit = {},
@@ -1809,15 +1710,6 @@ fun RankedSignalCard(
                         ) {
                             Text("🚀 Kite", fontSize = 11.sp)
                         }
-                        OutlinedButton(
-                            onClick = onLogRealTrade,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                            modifier = Modifier.height(28.dp)
-                        ) {
-                            Icon(Icons.Filled.BookmarkAdd, contentDescription = null, modifier = Modifier.size(12.dp))
-                            Spacer(modifier = Modifier.width(3.dp))
-                            Text("Log Real", fontSize = 11.sp)
-                        }
                     }
                 }
             }
@@ -1898,6 +1790,457 @@ fun RankedSignalCard(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactPlanCard(
+    signal: JSONObject,
+    isDark: Boolean,
+    deepAiReview: JSONObject? = null,
+    isRunningDeepAi: Boolean = false,
+    onDeepAiAnalyzeSingle: () -> Unit,
+    onOpenKiteOrder: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onEditNote: () -> Unit,
+    onOpenHub: () -> Unit
+) {
+    val symbol = signal.optString("symbol", "")
+    val isFavorite = signal.optBoolean("is_favorite", false)
+    val userNote = signal.optString("user_note", "").trim()
+    val action = signal.optString("action", "WATCH")
+    val close = signal.optDouble("close", 0.0)
+    val pivot = signal.optDouble("pivot", 0.0)
+    val stop = signal.optDouble("stop", 0.0)
+    val stopPct = signal.optDouble("stop_pct", 0.0)
+    val rs = signal.optDouble("rs", 0.0)
+    val vcpScore = signal.optInt("vcp_score", 0)
+    val volRatio = signal.optDouble("vol_ratio", 0.0)
+    val suggestedQty = signal.optInt("suggested_qty", 0)
+    val suggestedAlloc = signal.optDouble("suggested_alloc", 0.0)
+    val actionableRank = if (signal.has("actionable_rank") && !signal.isNull("actionable_rank")) signal.optInt("actionable_rank", 0) else 0
+    val rank = if (actionableRank > 0) actionableRank else signal.optInt("rank", 0)
+    val isTopPick = signal.optBoolean("is_top_pick", false)
+    val trackerStatus = signal.optString("tracker_status", "")
+    val earnDays = if (signal.has("earnings_trading_days") && !signal.isNull("earnings_trading_days")) signal.optInt("earnings_trading_days", 0) else 0
+    val inAgentOpen = signal.optBoolean("in_agent_open", false)
+    val inAgentWatch = signal.optBoolean("in_agent_watch", false)
+    val inAgent = signal.optBoolean("in_agent", false)
+    val inReal = signal.optBoolean("in_real", false)
+
+    val deepGrade = deepAiReview?.optString("grade", "")?.takeIf { it.isNotBlank() && it != "null" }
+        ?: signal.optString("ai_grade", "").takeIf { it.isNotBlank() && it != "null" }
+    val deepAge = deepAiReview?.optInt("report_age_days", -1) ?: -1
+    val deepTarget = deepAiReview?.optDouble("target", 0.0)?.takeIf { it > 0 }
+        ?: signal.optDouble("ai_target", 0.0).takeIf { it > 0 }
+    val deepThesis = deepAiReview?.optString("setup_summary", "")?.takeIf { it.isNotBlank() && it != "null" }
+        ?: signal.optString("ai_thesis", "").takeIf { it.isNotBlank() && it != "null" }
+        ?: ""
+    val waitingFor = signal.optString("waiting_for", "").takeIf { it.isNotBlank() && it != "null" } ?: ""
+    val pivotGapPct = if (signal.has("pivot_gap_pct") && !signal.isNull("pivot_gap_pct")) {
+        signal.optDouble("pivot_gap_pct", 0.0)
+    } else if (pivot > 0 && close > 0) {
+        ((close - pivot) / pivot) * 100.0
+    } else null
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val green = if (isDark) Color(0xFF00C087) else Color(0xFF2E7D32)
+    val red = if (isDark) Color(0xFFEB5757) else Color(0xFFC62828)
+    val amber = if (isDark) Color(0xFFFAB219) else Color(0xFFF57F17)
+    val actionColor = when {
+        action.startsWith("BUY") -> green
+        action == "WAIT-TRIGGER" -> amber
+        action.startsWith("SELL") -> red
+        else -> MaterialTheme.colorScheme.primary
+    }
+    val cardBorder = if (isDark) Color(0xFF3E4C63) else Color(0xFFCBD5E1)
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onOpenHub() },
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.25.dp, cardBorder),
+        colors = CardDefaults.cardColors(containerColor = if (isDark) Color(0xFF1B1E21) else Color(0xFFF8F9FA))
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            // Row 1: Rank + Star + Symbol + Action | AI Badge
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.weight(1f)) {
+                    if (rank > 0) {
+                        Surface(
+                            color = if (isTopPick) Color(0xFFE65100) else MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(4.dp)
+                        ) {
+                            Text(
+                                if (isTopPick) "🔥#$rank" else "#$rank",
+                                color = if (isTopPick) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        if (isFavorite) "★" else "☆",
+                        fontSize = 15.sp,
+                        color = if (isFavorite) Color(0xFFFAB219) else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.clickable(onClick = onToggleFavorite)
+                    )
+                    Text(symbol, fontSize = 15.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                    Surface(color = actionColor.copy(alpha = 0.16f), shape = RoundedCornerShape(4.dp)) {
+                        Text(
+                            action,
+                            color = actionColor,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                        )
+                    }
+                    if (inAgentOpen) {
+                        Surface(color = green.copy(alpha = 0.16f), shape = RoundedCornerShape(4.dp)) {
+                            Text("🤖 Held", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = green, maxLines = 1, softWrap = false, modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp))
+                        }
+                    } else if (inAgentWatch || inAgent) {
+                        Surface(color = Color(0xFF00BCD4).copy(alpha = 0.16f), shape = RoundedCornerShape(4.dp)) {
+                            Text("🤖 Watch", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFF00BCD4), maxLines = 1, softWrap = false, modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp))
+                        }
+                    }
+                    if (inReal) {
+                        Surface(color = Color(0xFF7C4DFF).copy(alpha = 0.16f), shape = RoundedCornerShape(4.dp)) {
+                            Text("💼", fontSize = 9.sp, modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp))
+                        }
+                    }
+                }
+                Surface(
+                    onClick = onDeepAiAnalyzeSingle,
+                    shape = RoundedCornerShape(6.dp),
+                    color = if (deepGrade != null) amber.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    border = BorderStroke(0.75.dp, if (deepGrade != null) amber.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Text(
+                        when {
+                            isRunningDeepAi -> "✨ …"
+                            deepGrade != null && deepAge >= 0 -> "✨ $deepGrade · ${deepAge}d"
+                            deepGrade != null -> "✨ $deepGrade"
+                            else -> "✨ AI"
+                        },
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (deepGrade != null) amber else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            }
+
+            // Row 2: Single price strip (no duplication)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Column {
+                    Text("LTP", fontSize = 9.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("₹${fmtIn(close, 1)}", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Pivot", fontSize = 9.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text("₹${fmtIn(pivot, 1)}", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                        if (pivotGapPct != null) {
+                            val gapCol = when {
+                                pivotGapPct >= 0.0 -> green
+                                pivotGapPct >= -2.0 -> amber
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                            Text(
+                                "(${if (pivotGapPct >= 0) "+" else ""}${String.format("%.1f", pivotGapPct)}%)",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = gapCol,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text("Stop Loss", fontSize = 9.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("₹${fmtIn(stop, 1)} (${String.format("%.1f", stopPct)}%)", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = red, maxLines = 1, softWrap = false)
+                }
+            }
+
+            // Row 3: Concise setup tags
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (trackerStatus == "IN_BUY_ZONE") {
+                    Text("● Buy Zone", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = green, maxLines = 1, softWrap = false)
+                }
+                if (rs > 0) {
+                    Text("RS ${rs.toInt()}", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+                }
+                if (vcpScore > 0) {
+                    Text("VCP $vcpScore/5", fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+                }
+                if (volRatio > 0) {
+                    Text("Vol ${String.format("%.1f", volRatio)}x", fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+                }
+                if (earnDays in 1..3) {
+                    Text("⚠ Earn ${earnDays}d", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = amber, maxLines = 1, softWrap = false)
+                }
+            }
+
+            // Option B: Target/Thesis + Waiting-For Decision Box
+            val refEntry = if (action == "WAIT-TRIGGER" && pivot > 0) pivot else close
+            val tgtUpsidePct = if (deepTarget != null && refEntry > 0) ((deepTarget - refEntry) / refEntry) * 100.0 else null
+            val riskPerSh = if (refEntry > stop && stop > 0) (refEntry - stop) else 0.0
+            val tgtR = if (deepTarget != null && riskPerSh > 0) (deepTarget - refEntry) / riskPerSh else null
+            val targetLine = buildString {
+                if (deepTarget != null) {
+                    append("🎯 Tgt ₹${fmtIn(deepTarget, 0)}")
+                    if (tgtUpsidePct != null) {
+                        append(" (+${String.format("%.1f", tgtUpsidePct)}%")
+                        if (tgtR != null && tgtR > 0) append(" · ${String.format("%.1f", tgtR)}R")
+                        append(")")
+                    }
+                }
+                if (deepThesis.isNotBlank()) {
+                    if (isNotEmpty()) append(" · ") else append("💡 ")
+                    append(deepThesis)
+                }
+            }
+            if (targetLine.isNotBlank() || waitingFor.isNotBlank()) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (isDark) Color(0xFF142129) else Color(0xFFEFF6FF),
+                    border = BorderStroke(0.75.dp, cardBorder.copy(alpha = 0.65f))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        if (targetLine.isNotBlank()) {
+                            Text(
+                                targetLine,
+                                fontSize = 10.5.sp,
+                                color = if (deepTarget != null) green else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 2,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                            )
+                        }
+                        if (waitingFor.isNotBlank()) {
+                            val isReady = waitingFor.startsWith("Ready")
+                            Text(
+                                "${if (isReady) "✅" else "⏳"} $waitingFor",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isReady) green else amber,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Row 4: Sizing + TV, Kite & Log buttons
+            val sizingText = if (action == "WAIT-TRIGGER" && pivot > 0 && suggestedQty > 0) {
+                "Buy-Stop $suggestedQty @ ₹${fmtIn(pivot, 1)} (₹${fmtIn(suggestedQty * pivot, 0)})"
+            } else {
+                "Buy $suggestedQty @ ₹${fmtIn(close, 1)} (₹${fmtIn(suggestedAlloc, 0)})"
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    sizingText,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(end = 6.dp)
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedButton(
+                        onClick = { com.vcp.trading.ui.openTradingViewExternal(ctx, symbol) },
+                        contentPadding = PaddingValues(horizontal = 7.dp, vertical = 0.dp),
+                        modifier = Modifier.height(28.dp)
+                    ) {
+                        Text("TV", fontSize = 10.5.sp, maxLines = 1, softWrap = false)
+                    }
+                    OutlinedButton(
+                        onClick = onOpenKiteOrder,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        modifier = Modifier.height(28.dp)
+                    ) {
+                        Text("🚀 Kite", fontSize = 10.5.sp, maxLines = 1, softWrap = false)
+                    }
+                }
+            }
+
+            if (userNote.isNotBlank()) {
+                Text(
+                    "📝 $userNote",
+                    fontSize = 10.5.sp,
+                    color = amber,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth().clickable(onClick = onEditNote)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactWatchlistCard(
+    signal: JSONObject,
+    isDark: Boolean,
+    deepAiReview: JSONObject? = null,
+    onToggleFavorite: () -> Unit,
+    onEditNote: () -> Unit,
+    onOpenHub: () -> Unit
+) {
+    val symbol = signal.optString("symbol", "")
+    val isFavorite = signal.optBoolean("is_favorite", false)
+    val userNote = signal.optString("user_note", "").trim()
+    val action = signal.optString("action", "WATCH")
+    val close = signal.optDouble("close", 0.0)
+    val pivot = signal.optDouble("pivot", 0.0)
+    val stop = signal.optDouble("stop", 0.0)
+    val stopPct = signal.optDouble("stop_pct", 0.0)
+    val volRatio = signal.optDouble("vol_ratio", 0.0)
+    val rs = signal.optDouble("rs", 0.0)
+    val vcpScore = signal.optInt("vcp_score", 0)
+    val extPct = if (pivot > 0 && close > 0) ((close - pivot) / pivot * 100.0) else 0.0
+    val inAgentOpen = signal.optBoolean("in_agent_open", false)
+    val inAgentWatch = signal.optBoolean("in_agent_watch", false)
+    val inAgent = signal.optBoolean("in_agent", false)
+    val inReal = signal.optBoolean("in_real", false)
+    val watchBlocker = when {
+        extPct < -0.5 -> "Below Pivot ${String.format("%.1f", extPct)}%"
+        extPct > 5.0 -> "Extended +${String.format("%.1f", extPct)}%"
+        stopPct > 8.0 -> "SL ${String.format("%.1f", stopPct)}% > 8%"
+        volRatio in 0.01..1.49 -> "Need Vol ${String.format("%.1f", volRatio)}x"
+        else -> ""
+    }
+    val deepGrade = deepAiReview?.optString("grade", "")?.takeIf { it.isNotBlank() && it != "null" }
+        ?: signal.optString("ai_grade", "").takeIf { it.isNotBlank() && it != "null" }
+    val green = if (isDark) Color(0xFF00C087) else Color(0xFF2E7D32)
+    val red = if (isDark) Color(0xFFEB5757) else Color(0xFFC62828)
+    val amber = if (isDark) Color(0xFFFAB219) else Color(0xFFF57F17)
+    val actionColor = when {
+        action.startsWith("BUY") -> green
+        action == "WAIT-TRIGGER" -> amber
+        action.startsWith("SELL") -> red
+        else -> MaterialTheme.colorScheme.primary
+    }
+    val cardBorder = if (isDark) Color(0xFF3E4C63) else Color(0xFFCBD5E1)
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onOpenHub() },
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.25.dp, cardBorder),
+        colors = CardDefaults.cardColors(containerColor = if (isDark) Color(0xFF1B1E21) else Color(0xFFF8F9FA))
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.weight(1f)) {
+                    Text(
+                        if (isFavorite) "★" else "☆",
+                        fontSize = 14.sp,
+                        color = if (isFavorite) Color(0xFFFAB219) else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.clickable(onClick = onToggleFavorite)
+                    )
+                    Text(symbol, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                    Surface(color = actionColor.copy(alpha = 0.16f), shape = RoundedCornerShape(4.dp)) {
+                        Text(
+                            action,
+                            color = actionColor,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                        )
+                    }
+                    if (inAgentOpen) {
+                        Text("🤖 Held", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = green, maxLines = 1, softWrap = false)
+                    } else if (inAgentWatch || inAgent) {
+                        Text("🤖 Watch", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFF00BCD4), maxLines = 1, softWrap = false)
+                    }
+                    if (inReal) {
+                        Text("💼", fontSize = 10.sp)
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (deepGrade != null) {
+                        Text("AI $deepGrade", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = amber, maxLines = 1, softWrap = false)
+                    }
+                    if (rs > 0) {
+                        Text("RS ${rs.toInt()}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+                    }
+                    if (vcpScore > 0) {
+                        Text("V$vcpScore", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = green, maxLines = 1, softWrap = false)
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "LTP ₹${fmtIn(close, 1)} · Pivot ₹${fmtIn(pivot, 1)} (${if (extPct >= 0) "+" else ""}${String.format("%.1f", extPct)}%)",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(end = 6.dp)
+                )
+                Text(
+                    "SL ₹${fmtIn(stop, 1)} (${String.format("%.1f", stopPct)}%)",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = red,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+            if (watchBlocker.isNotBlank()) {
+                Text(
+                    "⏳ $watchBlocker",
+                    fontSize = 10.sp,
+                    color = amber,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+            if (userNote.isNotBlank()) {
+                Text(
+                    "📝 $userNote",
+                    fontSize = 10.5.sp,
+                    color = amber,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth().clickable(onClick = onEditNote)
+                )
             }
         }
     }

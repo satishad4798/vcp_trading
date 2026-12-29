@@ -579,6 +579,36 @@ fun NotificationItemCard(
                         color = MaterialTheme.colorScheme.outline
                     )
                 }
+                val isSingleStock = symbol.isNotBlank() &&
+                    symbol != "null" &&
+                    symbol.uppercase() !in setOf("SYSTEM", "SYNC", "MACRO", "ALL") &&
+                    symbol.trim().matches(Regex("^[A-Za-z0-9._&-]{1,20}$")) &&
+                    !title.contains("Synced", ignoreCase = true)
+                if (isSingleStock) {
+                    val nCtx = LocalContext.current
+                    val nScope = rememberCoroutineScope()
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Surface(
+                            onClick = { com.vcp.trading.ui.openTradingViewExternal(nCtx, symbol) },
+                            shape = RoundedCornerShape(6.dp),
+                            color = Color.Transparent,
+                            border = androidx.compose.foundation.BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Text("TV Chart", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp))
+                        }
+                        if (com.vcp.trading.ui.isKiteChartEnabled(nCtx)) {
+                            Surface(
+                                onClick = { com.vcp.trading.ui.openKiteChart(nCtx, nScope, symbol) },
+                                shape = RoundedCornerShape(6.dp),
+                                color = Color.Transparent,
+                                border = androidx.compose.foundation.BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant)
+                            ) {
+                                Text("📈 Kite", fontSize = 10.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp))
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -650,7 +680,12 @@ fun NotificationReaderDialog(
                                 )
                             }
                         }
-                        if (symbol.isNotBlank() && symbol != "null") {
+                        val isSingleStock = symbol.isNotBlank() &&
+                    symbol != "null" &&
+                    symbol.uppercase() !in setOf("SYSTEM", "SYNC", "MACRO", "ALL") &&
+                    symbol.trim().matches(Regex("^[A-Za-z0-9._&-]{1,20}$")) &&
+                    !title.contains("Synced", ignoreCase = true)
+                if (isSingleStock) {
                             Badge(containerColor = MaterialTheme.colorScheme.primaryContainer) {
                                 Text(
                                     symbol,

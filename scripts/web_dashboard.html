@@ -407,6 +407,7 @@
       <button id="notif-btn" onclick="openNotificationsModal()" title="Notification Logs">🔔 <span id="notif-badge" class="pill pill-red" style="display:none;margin-left:4px;">0</span></button>
       <button class="primary" id="sync-btn" onclick="forceSync()">↻ Sync Drive</button>
       <button id="kite-chart-btn" onclick="toggleKiteChartSetting()" title="Show/Hide Kite Chart links on stock cards">📈 Kite: Off</button>
+      <button id="tv-export-btn" onclick="exportTvWatchlist()" title="Download TradingView grouped watchlist (.txt)">⬇ TV List</button>
       <button onclick="toggleTheme()">🌓 Theme</button>
     </div>
   </header>
@@ -646,7 +647,7 @@
                   <span class="sym">${esc(t.symbol)}</span>
                   <span style="font-weight:700;" class="${cls(t.realized_pnl)}">${sign(t.realized_pnl)}₹${fmtNum(t.realized_pnl)}${t.r_multiple != null ? ` (${sign(t.r_multiple)}${fmtNum(t.r_multiple)}R)` : ''}</span>
                 </div>
-                <div class="muted" style="font-size:12px;">Entry ₹${fmtNum(t.entry_price)} → Exit ₹${fmtNum(t.avg_exit_price)} • ${t.holding_days || 0}d</div>
+                <div class="muted" style="font-size:12px;">Entry ₹${fmtNum(t.entry_price)} → ${Number(t.avg_exit_price || 0) > 0 ? `Exit ₹${fmtNum(t.avg_exit_price)}` : 'Exit Est. N/A'} • ${t.holding_days || 0}d</div>
                 <div class="muted" style="font-size:11px;margin-top:4px;">${esc(t.exit_date)} • ${esc(t.exit_reason)}</div>
               </div>`).join('')}
           </div>` : `<div class="empty">No closed Real Trades yet.</div>`;
@@ -667,6 +668,21 @@
     function openTvExternal(sym) {
       const tvSym = String(sym || '').replace(/&|-/g, '_');
       window.open(`https://in.tradingview.com/chart/?symbol=NSE:${encodeURIComponent(tvSym)}`, '_blank');
+    }
+
+    async function exportTvWatchlist() {
+      try {
+        const res = await fetch('/api/export-tv-watchlist?save=1');
+        const js = await res.json();
+        if (!js.ok || !js.text) {
+          alert('No stocks found to export.');
+          return;
+        }
+        const where = js.saved_path || 'reports/vcp_tradingview_watchlist.txt';
+        alert(`Saved ${js.count || 0} stocks to ${where} (overwrote existing file).`);
+      } catch (e) {
+        alert('Export failed: ' + (e.message || e));
+      }
     }
 
     let _KITE_TOKENS = null;
@@ -1668,7 +1684,7 @@
                   <span class="sym">${esc(t.symbol)}</span>
                   <span style="font-weight:700;" class="${cls(t.realized_pnl)}">${sign(t.realized_pnl)}₹${fmtNum(t.realized_pnl)}${t.r_multiple != null ? ` (${sign(t.r_multiple)}${fmtNum(t.r_multiple)}R)` : ''}</span>
                 </div>
-                <div class="muted" style="font-size:12px;">Entry ₹${fmtNum(t.entry_price)} → Exit ₹${fmtNum(t.avg_exit_price)} • ${t.holding_days || 0}d</div>
+                <div class="muted" style="font-size:12px;">Entry ₹${fmtNum(t.entry_price)} → ${Number(t.avg_exit_price || 0) > 0 ? `Exit ₹${fmtNum(t.avg_exit_price)}` : 'Exit Est. N/A'} • ${t.holding_days || 0}d</div>
                 <div class="muted" style="font-size:11px;margin-top:4px;">${esc(t.exit_date)} • ${esc(t.exit_reason)}</div>
               </div>`).join('')}
           </div>` : `<div class="empty">No closed Real Trades yet.</div>`;
@@ -1962,6 +1978,8 @@
                 ${s.is_favorite ? `<span style="color:var(--amber);font-size:14px;">★</span>` : ''}
                 <span class="sym">${esc(s.symbol)}</span>
                 <span class="pill ${actPill}">${esc(act)}</span>
+                ${s.in_agent_open ? `<span class="pill pill-green">🤖 Held</span>` : (s.in_agent_watch || s.in_agent ? `<span class="pill pill-blue">🤖 Watch</span>` : '')}
+                ${s.in_real ? `<span class="pill pill-amber">💼 Held</span>` : ''}
                 ${freshPill}
               </div>
               <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;" onclick="event.stopPropagation()">
@@ -1982,15 +2000,16 @@
             ${trigBlock}
             <div class="stats-3">
               <div><div class="metric-label">LTP / Close</div><div class="v">₹${fmtNum(s.close)}</div></div>
-              <div><div class="metric-label">Pivot</div><div class="v">₹${fmtNum(s.pivot)}</div></div>
+              <div><div class="metric-label">Pivot</div><div class="v">₹${fmtNum(s.pivot)}${s.pivot_gap_pct != null ? ` <span style="font-size:11px;color:${s.pivot_gap_pct >= 0 ? 'var(--green)' : (s.pivot_gap_pct >= -2 ? 'var(--amber)' : 'var(--muted)')};">(${s.pivot_gap_pct >= 0 ? '+' : ''}${fmtNum(s.pivot_gap_pct, 1)}%)</span>` : ''}</div></div>
               <div style="text-align:right;"><div class="metric-label">Stop Loss</div><div class="v red">₹${fmtNum(s.stop, 1)} (${fmtNum(s.stop_pct, 1)}%)</div></div>
             </div>
+            ${s.waiting_for ? `<div style="font-size:11.5px;font-weight:600;padding:4px 8px;border-radius:6px;background:rgba(56,189,248,0.08);color:${String(s.waiting_for).startsWith('Ready') ? 'var(--green)' : 'var(--amber)'};">${String(s.waiting_for).startsWith('Ready') ? '✅' : '⏳'} ${esc(s.waiting_for)}</div>` : ''}
             ${s.chart_path ? `<img src="${esc(s.chart_path)}" class="dossier-img" onclick="openChartModal('${esc(s.symbol)}','${esc(s.chart_path)}',${s.pivot || 0},${s.stop || 0},${s.close || 0},'dossier')" />` : ''}
             ${why ? `<ul class="bullets">${why}</ul>` : ''}
             ${cau ? `<details><summary>Cautions &amp; exit plan</summary><ul class="bullets" style="margin-top:6px;">${cau}</ul></details>` : ''}
             ${s.user_note ? `<div style="font-size:12px;padding:5px 8px;border-radius:6px;background:rgba(250,178,25,0.14);color:var(--amber);">📝 <b>Note:</b> ${esc(s.user_note)}</div>` : ''}
             <div class="muted" style="border-top:1px solid var(--border);padding-top:6px;">
-              1% Risk (₹${capLakhs}L Cap): Buy ${s.suggested_qty || 0} sh @ ₹${fmtNum(s.close, 1)} (Alloc ₹${fmtInt(s.suggested_alloc)})
+              1% Risk (₹${capLakhs}L Cap): ${act === 'WAIT-TRIGGER' && Number(s.pivot || 0) > 0 && Number(s.suggested_qty || 0) > 0 ? `Buy-Stop ${s.suggested_qty} sh @ ₹${fmtNum(s.pivot, 1)} (Alloc ₹${fmtInt(Number(s.suggested_qty) * Number(s.pivot))})` : `Buy ${s.suggested_qty || 0} sh @ ₹${fmtNum(s.close, 1)} (Alloc ₹${fmtInt(s.suggested_alloc)})`}
             </div>
             ${aiBlock}
           </div>`;
@@ -2172,7 +2191,7 @@
         const newsHtml = showNewsBanners ? renderGroupedNewsCard({
           titlePrefix: '📰 Breaking News on Holdings',
           items: news.filter(n => !dismissedCritSet.has(n.title_hash)),
-          expanded: STATE.realNewsExpanded,
+          expanded: Boolean(STATE.realNewsExpanded),
           stateKey: 'realNewsExpanded',
           borderColor: 'var(--primary)',
           titleColor: 'var(--primary)',
@@ -2223,6 +2242,8 @@
             <div><div class="metric-label">Current Value</div><div class="metric-val">${maskAmt(realPort.total_current)}</div></div>
             <div><div class="metric-label">Day's P&amp;L</div><div class="metric-val ${cls(realPort.day_pnl || 0)}">${maskAmt(realPort.day_pnl || 0, sign(realPort.day_pnl || 0))} (${sign(realPort.day_pnl_pct || 0)}${fmtNum(realPort.day_pnl_pct || 0)}%)</div></div>
             <div><div class="metric-label" style="display:flex;justify-content:space-between;align-items:center;"><span>Total P&amp;L</span><button onclick="localStorage.setItem('vcp_privacy_mode', localStorage.getItem('vcp_privacy_mode')==='1'?'0':'1'); renderPortfolio();" style="font-size:10px;padding:1px 6px;">${isPriv ? '👁 Show ₹' : '🙈 Hide ₹'}</button></div><div class="metric-val ${cls(realPort.total_pnl)}">${maskAmt(realPort.total_pnl, sign(realPort.total_pnl))} (${sign(realPort.total_pnl_pct)}${fmtNum(realPort.total_pnl_pct)}%)</div></div>
+            ${Number(realPort.open_risk_inr || 0) > 0 ? `<div><div class="metric-label">At Risk to SL</div><div class="metric-val">${maskAmt(realPort.open_risk_inr)} (${fmtNum(realPort.open_risk_pct || 0, 2)}%)</div></div>` : ''}
+            ${(realPort.top_sectors || []).length ? `<div><div class="metric-label">Sectors</div><div class="metric-val" style="font-size:12px;">${(realPort.top_sectors || []).slice(0, 3).map(s => `${esc(s.sector)} ${Math.round(s.pct || 0)}%`).join(' · ')}</div></div>` : ''}
           </div>
           ${adviceHtml}
           ${critNewsHtml}
@@ -2246,7 +2267,8 @@
                 </div>
                 <span style="font-weight:700;" class="${cls(h.pnl)}">${maskAmt(h.pnl, sign(h.pnl))}</span>
               </div>
-              <div class="row-line muted"><span>Invested ${maskAmt(h.invested)} • SL ₹${fmtNum(h.stop, 1)}${h.gtt?.trailing ? ' • 🔁 Trailing GTT' : ''}${h.gtt?.count > 1 ? ` • ⚠ ${h.gtt.count} stop GTTs` : ''}</span><span>LTP ₹${fmtNum(h.ltp)} <span class="${cls(h.day_pnl_pct || 0)}" style="font-weight:600;">(${sign(h.day_pnl_pct || 0)}${fmtNum(h.day_pnl_pct || 0)}%)</span></span></div>
+              <div class="row-line muted"><span>Invested ${maskAmt(h.invested)}</span><span>LTP ₹${fmtNum(h.ltp)} <span class="${cls(h.day_pnl_pct || 0)}" style="font-weight:600;">(${sign(h.day_pnl_pct || 0)}${fmtNum(h.day_pnl_pct || 0)}%)</span></span></div>
+              <div class="row-line muted" style="margin-top:2px;"><span>SL ₹${fmtNum(h.stop, 1)}${h.stop_diff_pct != null ? ` (${h.stop_diff_pct >= 0 ? '+' : ''}${Number(h.stop_diff_pct).toFixed(1)}%)` : ''}${h.gtt?.trailing ? ' • 🔁 Trailing GTT' : ''}${h.gtt?.count > 1 ? ` • ⚠ ${h.gtt.count} stop GTTs` : ''}${!h.gtt ? ' <span style="color:var(--red);font-weight:700;">Add Stoploss</span>' : ''}</span></div>
               ${h.user_note ? `<div style="font-size:11.5px;color:var(--amber);margin-top:4px;">📝 Note: ${esc(h.user_note)}</div>` : ''}
               ${h.advice ? `<div style="font-size:12px;font-weight:600;color:${h.advice_type === 'EXIT' ? 'var(--red)' : (h.advice_type === 'TRIM' ? 'var(--violet)' : (h.advice_type === 'ADD_MORE' ? 'var(--primary)' : 'var(--amber)'))};margin-top:4px;">${esc(h.advice)}</div>` : ''}
               ${h.ai_review ? (() => {
@@ -2273,15 +2295,13 @@
                   return pBody ? `<div style="padding:7px 9px;border-radius:6px;background:var(--surface);border:1px solid var(--border);"><div style="font-size:10px;font-weight:700;color:${actClr};">${pTitle}</div><div style="font-size:12px;font-weight:500;margin-top:2px;">${highlightAiHtml(pBody)}</div></div>` : '';
                 })() : '';
                 return `
-                <details style="margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--surface-alt);border:1px solid var(--border);">
-                  <summary style="cursor:pointer;">
-                    <div style="display:flex;justify-content:space-between;align-items:center;">
-                      <span style="font-size:12px;font-weight:700;">🤖 AI Review <span class="pill ${actPill}" style="margin-left:4px;">${actLabel}</span></span>
-                      <span class="muted" style="font-size:11px;">${esc(ar.review_date || '')}</span>
-                    </div>
-                    ${collapsedLine ? `<div style="font-size:11.5px;margin-top:4px;color:${act === 'HOLD' ? 'var(--muted)' : borderClr};font-weight:${act === 'HOLD' ? '500' : '600'};">${esc(collapsedLine)}</div>` : ''}
+                <details style="margin-top:4px;">
+                  <summary style="cursor:pointer;display:flex;align-items:center;gap:6px;font-size:11px;list-style:none;">
+                    <span class="muted">▸ 🤖</span>
+                    <span class="pill ${actPill}" style="font-size:9.5px;padding:1px 6px;">${actLabel}</span>
+                    <span class="muted" style="font-size:10px;">· ${esc(ar.review_date || '')}</span>
                   </summary>
-                  <div style="margin-top:8px;display:flex;flex-direction:column;gap:8px;">
+                  <div style="margin-top:6px;padding:8px 10px;border-radius:8px;background:var(--surface-alt);border:1px solid var(--border);display:flex;flex-direction:column;gap:8px;">
                     ${actionBoxHtml}
                     ${horizon ? `<div style="${act !== 'HOLD' ? 'border-top:1px solid var(--border);padding-top:6px;' : ''}"><div style="font-size:10px;font-weight:700;color:var(--green);">⏱ HOLD TILL</div><div style="font-size:12px;font-weight:500;margin-top:2px;">${highlightAiHtml(horizon)}</div></div>` : ''}
                     ${!vpNormal ? `<div style="border-top:1px solid var(--border);padding-top:6px;"><div style="font-size:10px;font-weight:700;color:var(--primary);">📊 VOL &amp; PRICE</div><div style="font-size:12px;margin-top:2px;">${highlightAiHtml(vp)}</div></div>` : ''}
@@ -2414,7 +2434,7 @@
                   <span class="sym">${esc(t.symbol)}</span>
                   <span style="font-weight:700;" class="${cls(t.realized_pnl)}">${sign(t.realized_pnl)}₹${fmtNum(t.realized_pnl)}${t.r_multiple != null ? ` (${sign(t.r_multiple)}${fmtNum(t.r_multiple)}R)` : ''}</span>
                 </div>
-                <div class="muted" style="font-size:12px;">Entry ₹${fmtNum(t.entry_price)} → Exit ₹${fmtNum(t.avg_exit_price)} • ${t.holding_days || 0}d</div>
+                <div class="muted" style="font-size:12px;">Entry ₹${fmtNum(t.entry_price)} → ${Number(t.avg_exit_price || 0) > 0 ? `Exit ₹${fmtNum(t.avg_exit_price)}` : 'Exit Est. N/A'} • ${t.holding_days || 0}d</div>
                 <div class="muted" style="font-size:11px;margin-top:4px;">${esc(t.exit_date)} • ${esc(t.exit_reason)}</div>
               </div>`).join('')}
           </div>` : `<div class="empty">No closed Real Trades yet.</div>`;
@@ -2444,7 +2464,7 @@
                   <div><span class="sym">${esc(t.symbol)}</span> <span class="pill">CLOSED</span></div>
                   <span style="font-weight:700;" class="${cls(t.realized_pnl)}">${sign(t.realized_pnl)}₹${fmtNum(t.realized_pnl)} (${t.r_multiple || 0}R)</span>
                 </div>
-                <div class="muted" style="font-size:12px;">Entry ₹${fmtNum(t.entry_price)} → Exit ₹${fmtNum(t.avg_exit_price)} • ${t.holding_days || 0}d • ${esc(t.exit_reason)}</div>
+                <div class="muted" style="font-size:12px;">Entry ₹${fmtNum(t.entry_price)} → ${Number(t.avg_exit_price || 0) > 0 ? `Exit ₹${fmtNum(t.avg_exit_price)}` : 'Exit Est. N/A'} • ${t.holding_days || 0}d • ${esc(t.exit_reason)}</div>
               </div>`).join('')}
           </div>`}
         `;

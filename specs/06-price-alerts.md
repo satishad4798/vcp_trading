@@ -44,5 +44,5 @@
 
 ## 3. UI & Navigation (1:1 Android & Mac Webview)
 - **Create Alert from Any Stock Card**: Every stock card in `Actionable Plan`, `Watchlist`, `Portfolio`, and `Agent Portfolio` exposes a compact `🔔 Alert` action opening a Kite-style **Create Price Alert** dialog (`Name`, `Condition`, `Target Price / %`, `One-time` vs `Repeat until off (fresh cross)`).
-- **Orders → Alerts Tab**: Manage all configured alerts (`enabled` switch, edit, delete, `+ New Alert`), just like Kite's Orders → Alerts section.
-- **Notifications History & Navigation**: Triggered alerts appear in the top-bar **Notifications** drawer (`Notification History` + `Price Alert History`). Clicking an alert or notification symbol navigates to that stock's tab (`Portfolio` / `Agent` / `Plan` / `Watch`) and scrolls directly to its card.
+- **Orders → Alerts Tab**: Manage all configured alerts (`enabled` switch, edit, delete, `+ New Alert`, plus **`TV`** and conditional **`📈 Kite`** quick-launch chips), just like Kite's Orders → Alerts section.
+- **Notifications History & Navigation**: Triggered alerts appear in the top-bar **Notifications** drawer (`Notification History` + `Price Alert History`) with **`TV Chart`** and conditional **`📈 Kite`** chips. Push notifications for stock alerts include matching **`TV Chart`** and conditional **`Kite`** action buttons. Clicking an alert or notification symbol navigates to that stock's tab (`Portfolio` / `Agent` / `Plan` / `Watch`) and scrolls directly to its card.

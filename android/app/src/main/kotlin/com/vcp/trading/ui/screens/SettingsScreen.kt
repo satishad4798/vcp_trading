@@ -569,6 +569,90 @@ fun SettingsScreen(
                 }
             }
 
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("📊 TradingView Watchlist Export", fontWeight = FontWeight.Bold)
+                    Text(
+                        "Exports all stocks grouped as ###PORTFOLIO, ###ACTIONABLE, ###WATCH, ###AGENT & ###FAVOURITES (NSE:SYMBOL) for TradingView Web/Desktop import.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                scope.launch(Dispatchers.IO) {
+                                    try {
+                                        val res = JSONObject(
+                                            Python.getInstance().getModule("app_entry")
+                                                .callAttr("export_tradingview_watchlist", dataDir.absolutePath).toString()
+                                        )
+                                        val txt = res.optString("text", "")
+                                        val cnt = res.optInt("count", 0)
+                                        withContext(Dispatchers.Main) {
+                                            if (txt.isBlank()) {
+                                                Toast.makeText(context, "No stocks to export yet.", Toast.LENGTH_SHORT).show()
+                                            } else {
+                                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                                cm.setPrimaryClip(android.content.ClipData.newPlainText("TradingView Watchlist", txt))
+                                                Toast.makeText(context, "Copied $cnt stocks for TradingView!", Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                    } catch (e: Exception) {
+                                        withContext(Dispatchers.Main) {
+                                            Toast.makeText(context, "Export failed: ${e.message}", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Copy List", fontSize = 12.sp)
+                        }
+                        Button(
+                            onClick = {
+                                scope.launch(Dispatchers.IO) {
+                                    try {
+                                        val res = JSONObject(
+                                            Python.getInstance().getModule("app_entry")
+                                                .callAttr("export_tradingview_watchlist", dataDir.absolutePath).toString()
+                                        )
+                                        val txt = res.optString("text", "")
+                                        val cnt = res.optInt("count", 0)
+                                        withContext(Dispatchers.Main) {
+                                            if (txt.isBlank()) {
+                                                Toast.makeText(context, "No stocks to export yet.", Toast.LENGTH_SHORT).show()
+                                            } else {
+                                                val outFile = java.io.File(context.cacheDir, "vcp_tradingview_watchlist.txt")
+                                                outFile.writeText(txt, Charsets.UTF_8)
+                                                val uri = androidx.core.content.FileProvider.getUriForFile(
+                                                    context,
+                                                    "${context.packageName}.fileprovider",
+                                                    outFile
+                                                )
+                                                val sendIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                                    type = "text/plain"
+                                                    putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                                                    putExtra(android.content.Intent.EXTRA_SUBJECT, "vcp_tradingview_watchlist.txt ($cnt)")
+                                                    addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                                }
+                                                context.startActivity(android.content.Intent.createChooser(sendIntent, "Export vcp_tradingview_watchlist.txt"))
+                                            }
+                                        }
+                                    } catch (e: Exception) {
+                                        withContext(Dispatchers.Main) {
+                                            Toast.makeText(context, "Export failed: ${e.message}", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Share .txt", fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+
             var showAdvancedSettings by remember { mutableStateOf(false) }
             Card(
                 modifier = Modifier

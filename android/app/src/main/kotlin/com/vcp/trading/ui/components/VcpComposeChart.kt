@@ -440,25 +440,30 @@ fun VcpComposeChart(
                     val curY = yOfPrice(lastClose).coerceIn(padT, padT + priceH)
                     val topPriceY = yOfPrice(pMax - (pMax - pMin) * 0.08)
                     val botPriceY = yOfPrice(pMin + (pMax - pMin) * 0.05)
+                    val minAxisGapPx = with(density) { 16.dp.toPx() }
 
-                    Text(
-                        text = String.format("%.0f", pMax - (pMax - pMin) * 0.08),
-                        fontSize = if (compact) 8.5.sp else 9.5.sp,
-                        color = mutedColor,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(end = 3.dp)
-                            .offset { IntOffset(0, max(2, topPriceY.roundToInt() - 6)) }
-                    )
-                    Text(
-                        text = String.format("%.0f", pMin + (pMax - pMin) * 0.05),
-                        fontSize = if (compact) 8.5.sp else 9.5.sp,
-                        color = mutedColor,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(end = 3.dp)
-                            .offset { IntOffset(0, max(2, botPriceY.roundToInt() - 6)) }
-                    )
+                    if (abs(topPriceY - curY) >= minAxisGapPx) {
+                        Text(
+                            text = String.format("%.0f", pMax - (pMax - pMin) * 0.08),
+                            fontSize = if (compact) 8.5.sp else 9.5.sp,
+                            color = mutedColor,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(end = 3.dp)
+                                .offset { IntOffset(0, max(2, topPriceY.roundToInt() - 6)) }
+                        )
+                    }
+                    if (abs(botPriceY - curY) >= minAxisGapPx && abs(botPriceY - topPriceY) >= minAxisGapPx) {
+                        Text(
+                            text = String.format("%.0f", pMin + (pMax - pMin) * 0.05),
+                            fontSize = if (compact) 8.5.sp else 9.5.sp,
+                            color = mutedColor,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(end = 3.dp)
+                                .offset { IntOffset(0, max(2, botPriceY.roundToInt() - 6)) }
+                        )
+                    }
 
                     Surface(
                         color = Color(0xFF00C087).copy(alpha = 0.22f),
@@ -532,19 +537,13 @@ fun VcpComposeChart(
                             )
                         }
 
-                        // Centered P&L pill beside vertical connector
-                        val yMid = ((yTop + yBot) / 2f).coerceIn(minY + 4f, maxY - 4f)
+                        // Top-left P&L pill (clear of candlesticks)
                         Surface(
-                            color = spanCol.copy(alpha = 0.18f),
+                            color = bgColor.copy(alpha = 0.92f),
                             shape = RoundedCornerShape(5.dp),
                             modifier = Modifier
                                 .align(Alignment.TopStart)
-                                .offset {
-                                    IntOffset(
-                                        (spanOffsetX + with(density) { 6.dp.toPx() }).roundToInt(),
-                                        max(2, yMid.roundToInt() - 12)
-                                    )
-                                }
+                                .padding(start = 6.dp, top = 4.dp)
                                 .border(0.75.dp, spanCol, RoundedCornerShape(5.dp))
                         ) {
                             Text(

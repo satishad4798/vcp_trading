@@ -79,11 +79,9 @@ fun PortfolioScreen(
     var showHoldingFullTv by remember { mutableStateOf<String?>(null) }
     var selectedShadowItem by remember { mutableStateOf<JSONObject?>(null) }
     var viewingChartFor by remember { mutableStateOf<JSONObject?>(null) }
-    var showAddRealDialog by remember { mutableStateOf(false) }
     var closingTrade by remember { mutableStateOf<JSONObject?>(null) }
     var editingRealTrade by remember { mutableStateOf<JSONObject?>(null) }
     var partialSellingTrade by remember { mutableStateOf<JSONObject?>(null) }
-    var copyToRealPrefill by remember { mutableStateOf<JSONObject?>(null) }
     var isRunningRealAi by remember { mutableStateOf(false) }
     var isSyncingKite by remember { mutableStateOf(false) }
     var kitePrefill by remember { mutableStateOf<KiteOrderPrefill?>(null) }
@@ -185,28 +183,6 @@ fun PortfolioScreen(
         com.vcp.trading.ui.openTradingViewExternal(context, sym)
     }
 
-    fun addNewRealTrade(sym: String, date: String, price: Double, qty: Int, stop: Double, targetPct: Double?) {
-        scope.launch(Dispatchers.IO) {
-            try {
-                val py = Python.getInstance()
-                val appEntry = py.getModule("app_entry")
-                appEntry.callAttr("add_real_trade", dataDir.absolutePath, sym.uppercase().trim(), date, price, qty, stop, "{}", targetPct)
-                DriveSyncManager.pushIfEnabledAsync(context, "add_real_trade")
-                withContext(Dispatchers.Main) {
-                    Toast.makeText(context, "Logged $sym to Real Trades!", Toast.LENGTH_SHORT).show()
-                    showAddRealDialog = false
-                    copyToRealPrefill = null
-                    onRefresh()
-                }
-            } catch (e: Exception) {
-                e.printStackTrace()
-                withContext(Dispatchers.Main) {
-                    Toast.makeText(context, "Error: ${e.message}", Toast.LENGTH_LONG).show()
-                }
-            }
-        }
-    }
-
     fun updateRealTradeParams(tid: Int, newStop: Double, targetPct: Double?) {
         scope.launch(Dispatchers.IO) {
             try {
@@ -306,16 +282,6 @@ fun PortfolioScreen(
                             )
                         }
                     )
-                }
-            }
-        },
-        floatingActionButton = {
-            if (mode == "real") {
-                FloatingActionButton(
-                    onClick = { showAddRealDialog = true },
-                    modifier = Modifier.size(48.dp)
-                ) {
-                    Icon(Icons.Filled.Add, contentDescription = "Add Real Trade")
                 }
             }
         }
@@ -517,7 +483,7 @@ fun PortfolioScreen(
                 // REAL TRADES TAB (User's actual broker money)
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 76.dp)
+                    contentPadding = PaddingValues(bottom = 96.dp)
                 ) {
                     item {
                         Card(
@@ -530,98 +496,63 @@ fun PortfolioScreen(
                                 containerColor = if (isDark) Color(0xFF1E2225) else Color(0xFFF1F3F5)
                             )
                         ) {
-                            Column(modifier = Modifier.padding(14.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.Top
-                                ) {
-                                    Column {
-                                        Text(
-                                            "Real Invested",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        Spacer(modifier = Modifier.height(2.dp))
-                                        Text(
-                                            fmtCurrencyOrMasked(realInvested, 2, "", privacyMode),
-                                            fontSize = 17.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Column(horizontalAlignment = Alignment.End) {
-                                            Text(
-                                                "Current Value",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                            Spacer(modifier = Modifier.height(2.dp))
-                                            Text(
-                                                fmtCurrencyOrMasked(realCurrent, 2, "", privacyMode),
-                                                fontSize = 17.sp,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        IconButton(
-                                            onClick = {
-                                                privacyMode = !privacyMode
-                                                vcpPrefs.edit().putBoolean("portfolio_privacy_mode", privacyMode).apply()
-                                            },
-                                            modifier = Modifier.size(30.dp)
-                                        ) {
-                                            Icon(
-                                                if (privacyMode) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                                                contentDescription = if (privacyMode) "Show Amounts" else "Hide Amounts",
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-                                    }
-                                }
-
-                                Spacer(modifier = Modifier.height(10.dp))
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                                Spacer(modifier = Modifier.height(8.dp))
-
-                                val pnlPrefix = if (realPnl >= 0) "+" else ""
-                                val pnlTextColor = if (realPnl >= 0) greenColor else redColor
+                            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text("P&L", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Text(
-                                            fmtCurrencyOrMasked(realPnl, 2, pnlPrefix, privacyMode),
-                                            fontSize = 16.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            color = pnlTextColor
-                                        )
-                                        Surface(
-                                            color = pnlTextColor.copy(alpha = 0.14f),
-                                            shape = RoundedCornerShape(6.dp)
-                                        ) {
+                                    Column {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                             Text(
-                                                "$pnlPrefix${String.format("%.2f", realPnlPct)}%",
-                                                fontSize = 11.5.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                color = pnlTextColor,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                "Invested",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontSize = 10.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Icon(
+                                                if (privacyMode) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                                contentDescription = if (privacyMode) "Show Amounts" else "Hide Amounts",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier
+                                                    .size(14.dp)
+                                                    .clickable {
+                                                        privacyMode = !privacyMode
+                                                        vcpPrefs.edit().putBoolean("portfolio_privacy_mode", privacyMode).apply()
+                                                    }
                                             )
                                         }
+                                        Text(
+                                            fmtCurrencyOrMasked(realInvested, 0, "", privacyMode),
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text(
+                                            "Current",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontSize = 10.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            fmtCurrencyOrMasked(realCurrent, 0, "", privacyMode),
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
                                     }
                                 }
 
                                 Spacer(modifier = Modifier.height(6.dp))
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                                Spacer(modifier = Modifier.height(6.dp))
 
-                    Spacer(modifier = Modifier.height(6.dp))
+                                val pnlPrefix = if (realPnl >= 0) "+" else ""
+                                val pnlTextColor = if (realPnl >= 0) greenColor else redColor
                                 val dayPrefix = if (realDayPnl >= 0) "+" else ""
                                 val dayColor = if (realDayPnl >= 0) greenColor else redColor
                                 Row(
@@ -629,28 +560,69 @@ fun PortfolioScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text("Day's P&L", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                        Text("P&L", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         Text(
-                                            fmtCurrencyOrMasked(realDayPnl, 2, dayPrefix, privacyMode),
-                                            fontSize = 13.sp,
+                                            fmtCurrencyOrMasked(realPnl, 0, pnlPrefix, privacyMode),
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            color = pnlTextColor
+                                        )
+                                        Text(
+                                            "($pnlPrefix${String.format("%.2f", realPnlPct)}%)",
+                                            fontSize = 11.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             maxLines = 1,
                                             softWrap = false,
-                                            color = dayColor
+                                            color = pnlTextColor
                                         )
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text("Day", fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         Text(
-                                            "$dayPrefix${String.format("%.2f", realDayPnlPct)}%",
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Medium,
+                                            "${fmtCurrencyOrMasked(realDayPnl, 0, dayPrefix, privacyMode)} ($dayPrefix${String.format("%.2f", realDayPnlPct)}%)",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
                                             maxLines = 1,
                                             softWrap = false,
                                             color = dayColor
                                         )
                                     }
                                 }
+                                val openRiskInr = realPortfolio?.optDouble("open_risk_inr", 0.0) ?: 0.0
+                                val openRiskPct = realPortfolio?.optDouble("open_risk_pct", 0.0) ?: 0.0
+                                if (openRiskInr > 0) {
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        "At Risk to SL: ${fmtCurrencyOrMasked(openRiskInr, 0, "", privacyMode)} (${String.format("%.2f", openRiskPct)}% of cap)",
+                                        fontSize = 10.5.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                                val topSectors = realPortfolio?.optJSONArray("top_sectors")
+                                if (topSectors != null && topSectors.length() > 0) {
+                                    val secSummary = (0 until minOf(3, topSectors.length())).mapNotNull { idx ->
+                                        val so = topSectors.optJSONObject(idx) ?: return@mapNotNull null
+                                        val sn = so.optString("sector", "")
+                                        val sp = so.optDouble("pct", 0.0)
+                                        if (sn.isNotBlank() && sp > 0) "$sn ${sp.toInt()}%" else null
+                                    }.joinToString(" · ")
+                                    if (secSummary.isNotBlank()) {
+                                        Text(
+                                            "Sectors: $secSummary",
+                                            fontSize = 10.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
 
-                                Spacer(modifier = Modifier.height(10.dp))
+                                Spacer(modifier = Modifier.height(7.dp))
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -731,37 +703,41 @@ fun PortfolioScreen(
                     val aiBriefDate = aiBriefObj?.optString("review_date", "")?.takeIf { it != "null" } ?: ""
                     if (aiPortfolioAdvice.isNotBlank()) {
                         item {
+                            var aiAdviceExpanded by remember { mutableStateOf(false) }
                             Card(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 4.dp),
+                                    .padding(horizontal = 14.dp, vertical = 3.dp)
+                                    .clickable { aiAdviceExpanded = !aiAdviceExpanded },
                                 shape = RoundedCornerShape(10.dp),
                                 border = androidx.compose.foundation.BorderStroke(1.25.dp, if (isDark) Color(0xFF3E4C63) else Color(0xFFCBD5E1)),
                                 colors = CardDefaults.cardColors(
                                     containerColor = if (isDark) Color(0xFF141E2B) else Color(0xFFEAF2FD)
                                 )
                             ) {
-                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = if (aiAdviceExpanded) 10.dp else 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(
-                                        "💼 AI Holdings Advice${if (aiBriefDate.isNotBlank()) " ($aiBriefDate)" else ""}",
+                                        "${if (aiAdviceExpanded) "▾" else "▸"} 💼 AI Holdings Advice${if (aiBriefDate.isNotBlank()) " ($aiBriefDate)" else ""}",
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = if (isDark) Color(0xFF00C087) else Color(0xFF2E7D32)
                                     )
-                                    val bulletArr = aiBriefObj?.optJSONArray("advice_bullets")
-                                    val bullets = if (bulletArr != null && bulletArr.length() > 0) {
-                                        (0 until bulletArr.length()).map { bulletArr.optString(it) }
-                                    } else splitAiBullets(aiPortfolioAdvice)
-                                    val primaryClr = MaterialTheme.colorScheme.primary
-                                    bullets.forEach { b ->
-                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            Text("•", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold, color = primaryClr)
-                                            Text(
-                                                highlightAiText(b, isDark, primaryClr),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                lineHeight = 18.sp,
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
+                                    if (aiAdviceExpanded) {
+                                        val bulletArr = aiBriefObj?.optJSONArray("advice_bullets")
+                                        val bullets = if (bulletArr != null && bulletArr.length() > 0) {
+                                            (0 until bulletArr.length()).map { bulletArr.optString(it) }
+                                        } else splitAiBullets(aiPortfolioAdvice)
+                                        val primaryClr = MaterialTheme.colorScheme.primary
+                                        bullets.forEach { b ->
+                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Text("•", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold, color = primaryClr)
+                                                Text(
+                                                    highlightAiText(b, isDark, primaryClr),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    lineHeight = 18.sp,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -820,7 +796,8 @@ fun PortfolioScreen(
                                         readingArticle = "Stock News" to link
                                     }
                                 },
-                                horizontalPadding = 12.dp
+                                horizontalPadding = 12.dp,
+                                defaultCollapsed = true
                             )
                         }
                     }
@@ -1026,6 +1003,21 @@ fun PortfolioScreen(
                                 },
                                 onEditNote = { editingNoteFor = item.optString("symbol", "") to item.optString("user_note", "") },
                                 onCreateAlert = { alertingStock = item.optString("symbol", "") to item.optDouble("ltp", 0.0) },
+                                onQuickAddGtt = {
+                                    val hSym = item.optString("symbol", "")
+                                    val hLtp = item.optDouble("ltp", 0.0)
+                                    val hStop = item.optDouble("stop", 0.0)
+                                    kitePrefill = KiteOrderPrefill(
+                                        symbol = hSym,
+                                        transactionType = "SELL",
+                                        qty = item.optInt("qty", 1),
+                                        price = hLtp,
+                                        stopPrice = if (hStop > 0) hStop else (hLtp * 0.92),
+                                        stopLimit = if (hStop > 0) hStop else 0.0,
+                                        gttOnly = true,
+                                        tradeId = item.optInt("id", 0)
+                                    )
+                                },
                                 onClick = { selectedHolding = item }
                             )
                         }
@@ -1636,18 +1628,9 @@ fun PortfolioScreen(
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.End,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        TextButton(
-                            onClick = {
-                                copyToRealPrefill = s
-                                showAddRealDialog = true
-                                selectedShadowItem = null
-                            }
-                        ) {
-                            Text("Copy to Real Trades", fontSize = 12.sp)
-                        }
                         TextButton(onClick = { selectedShadowItem = null }) {
                             Text("Close")
                         }
@@ -1792,9 +1775,53 @@ fun PortfolioScreen(
                         if (!h.isNull("target_pct")) {
                             DetailRow("Custom Target", "+${h.optDouble("target_pct")}%")
                         }
-                        DetailRow("Stop Reason", h.optString("stop_type", "Initial Stop"))
+                        val rawStopReason = h.optString("stop_type", "Initial Stop")
+                        val stopReasonLabel = when (rawStopReason.uppercase()) {
+                            "KITE_GTT_OR_8PCT" -> "Synced Kite GTT (or 8% fallback)"
+                            "INITIAL_STOP" -> "Initial Stop"
+                            "MANUAL_TRAIL" -> "Manual Trailing Stop"
+                            else -> rawStopReason.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() }
+                        }
+                        DetailRow("Stop Reason", stopReasonLabel)
                         DetailRow("Holding Days", "${h.optInt("days")} days")
                         DetailRow("Entry Date", h.optString("entry_date", ""))
+                        val hRiskSl = h.optDouble("risk_to_sl", 0.0)
+                        if (hRiskSl > 0) {
+                            DetailRow("Risk to SL", fmtCurrencyOrMasked(hRiskSl, 0, "", privacyMode))
+                        }
+                        val hMilestone = h.optString("next_milestone", "").takeIf { it.isNotBlank() && it != "null" }
+                        if (hMilestone != null) {
+                            DetailRow("Next Milestone", hMilestone)
+                        }
+                        val hEarn = h.optString("next_earnings_date", "").takeIf { it.isNotBlank() && it != "null" }
+                        if (hEarn != null) {
+                            DetailRow("Next Earnings", hEarn)
+                        }
+                        val hAi = h.optJSONObject("ai_review")
+                        if (hAi != null) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(9.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(
+                                        "🤖 AI: ${hAi.optString("action", "HOLD")} (${hAi.optString("review_date", "")})",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    val hSum = hAi.optString("action_summary", "").ifBlank { hAi.optString("hold_horizon", "") }
+                                    if (hSum.isNotBlank()) {
+                                        Text(hSum, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    val hStopPlan = hAi.optString("stop_plan", "")
+                                    if (hStopPlan.isNotBlank()) {
+                                        Text("🛡 $hStopPlan", fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(8.dp))
@@ -1822,6 +1849,36 @@ fun PortfolioScreen(
                             modifier = Modifier.weight(0.85f)
                         ) {
                             Text("TV ↗", fontSize = 12.sp)
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { alertingStock = sym to ltp },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("🔔 Alert", fontSize = 11.5.sp, maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = { editingNoteFor = sym to h.optString("user_note", "") },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("📝 Note", fontSize = 11.5.sp, maxLines = 1)
+                        }
+                        if (isKiteChartEnabled(context)) {
+                            OutlinedButton(
+                                onClick = { openKiteChart(context, scope, sym) },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("📈 Kite", fontSize = 11.5.sp, maxLines = 1)
+                            }
                         }
                     }
 
@@ -2065,88 +2122,6 @@ fun PortfolioScreen(
             stop = item.optDouble("stop", 0.0),
             ltp = item.optDouble("current_price", item.optDouble("ltp", 0.0)),
             onDismiss = { viewingChartFor = null }
-        )
-    }
-
-    // Add Real Trade Dialog (Supports pre-filling from Shadow Book + optional Target %)
-    if (showAddRealDialog) {
-        var symText by remember { mutableStateOf(copyToRealPrefill?.optString("symbol") ?: "") }
-        var priceText by remember { mutableStateOf(copyToRealPrefill?.let { String.format("%.2f", it.optDouble("pivot", 0.0)) } ?: "") }
-        var qtyText by remember { mutableStateOf(copyToRealPrefill?.let { "${it.optInt("qty", 10)}" } ?: "") }
-        var stopText by remember { mutableStateOf(copyToRealPrefill?.let { String.format("%.2f", it.optDouble("stop", 0.0)) } ?: "") }
-        var targetPctText by remember { mutableStateOf("") }
-
-        AlertDialog(
-            onDismissRequest = {
-                showAddRealDialog = false
-                copyToRealPrefill = null
-            },
-            title = { Text("Add Real Trade", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = symText,
-                        onValueChange = { symText = it },
-                        label = { Text("Symbol (e.g. PARAS)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = qtyText,
-                        onValueChange = { qtyText = it },
-                        label = { Text("Quantity") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = priceText,
-                        onValueChange = { priceText = it },
-                        label = { Text("Buy Price (₹)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = stopText,
-                        onValueChange = { stopText = it },
-                        label = { Text("Stop Loss (₹)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = targetPctText,
-                        onValueChange = { targetPctText = it },
-                        label = { Text("Profit Target % (optional, e.g. 15 or 20)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val sym = symText.uppercase().trim()
-                        val q = qtyText.toIntOrNull() ?: 0
-                        val p = priceText.toDoubleOrNull() ?: 0.0
-                        val s = stopText.toDoubleOrNull() ?: (p * 0.92)
-                        val tPct = targetPctText.toDoubleOrNull()
-                        if (sym.isNotBlank() && q > 0 && p > 0.0) {
-                            addNewRealTrade(sym, "", p, q, s, tPct)
-                        } else {
-                            Toast.makeText(context, "Please fill valid symbol, quantity and price", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                ) {
-                    Text("Add to Real Book")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    showAddRealDialog = false
-                    copyToRealPrefill = null
-                }) {
-                    Text("Cancel")
-                }
-            }
         )
     }
 
@@ -2648,6 +2623,7 @@ fun HoldingItemRow(
     onToggleFavorite: () -> Unit = {},
     onEditNote: () -> Unit = {},
     onCreateAlert: () -> Unit = {},
+    onQuickAddGtt: () -> Unit = {},
     onClick: () -> Unit
 ) {
     val greenColor = if (isDark) Color(0xFF00C087) else Color(0xFF2E7D32)
@@ -2742,32 +2718,6 @@ fun HoldingItemRow(
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                Text(
-                    "🔔",
-                    fontSize = 13.sp,
-                    modifier = Modifier
-                        .clickable(onClick = onCreateAlert)
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                )
-                val hCtx = LocalContext.current
-                val hScope = rememberCoroutineScope()
-                if (isKiteChartEnabled(hCtx)) {
-                    Spacer(modifier = Modifier.width(2.dp))
-                    Surface(
-                        onClick = { openKiteChart(hCtx, hScope, symbol) },
-                        shape = RoundedCornerShape(6.dp),
-                        color = Color.Transparent,
-                        border = androidx.compose.foundation.BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant)
-                    ) {
-                        Text(
-                            "📈 Kite",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-                }
             }
             Text(
                 fmtCurrencyOrMasked(pnl, 2, prefix, privacyMode),
@@ -2781,18 +2731,22 @@ fun HoldingItemRow(
 
         val dayPrefix = if (dayPnlPct >= 0) "+" else ""
         val dayColor = if (dayPnlPct >= 0) greenColor else redColor
+        val stopDiffPct = if (item.has("stop_diff_pct") && !item.isNull("stop_diff_pct")) item.optDouble("stop_diff_pct") else null
+        val stopDiffLabel = stopDiffPct?.let {
+            val s = if (it >= 0) "+" else ""
+            " ($s${String.format("%.1f", it)}%)"
+        } ?: ""
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                "${if (privacyMode) "Invested ₹•••••" else "Invested ${fmtIn(invested)}"} • SL ₹${fmtIn(stop, 1)}$gttTag",
+                if (privacyMode) "Invested ₹•••••" else "Invested ${fmtIn(invested, 0)}",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).padding(end = 8.dp)
+                softWrap = false
             )
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
@@ -2812,20 +2766,7 @@ fun HoldingItemRow(
                 )
             }
         }
-        }
-        Spacer(modifier = Modifier.height(6.dp))
-        Surface(
-            onClick = onEditNote,
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(8.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-        ) {
-            Text(
-                text = if (userNote.isNotBlank()) "📝 $userNote" else "📝 Add personal note...",
-                fontSize = 11.5.sp,
-                color = if (userNote.isNotBlank()) Color(0xFFFAB219) else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
-            )
+        Spacer(modifier = Modifier.height(2.dp))
         }
         if (advice.isNotBlank()) {
             Spacer(modifier = Modifier.height(4.dp))
@@ -2842,7 +2783,42 @@ fun HoldingItemRow(
                 color = advColor
             )
         }
+        val stopDiffPctTop = if (item.has("stop_diff_pct") && !item.isNull("stop_diff_pct")) item.optDouble("stop_diff_pct") else null
+        val stopDiffLabel = stopDiffPctTop?.let {
+            val s = if (it >= 0) "+" else ""
+            " ($s${String.format("%.1f", it)}%)"
+        } ?: ""
         val aiRev = item.optJSONObject("ai_review")
+        if (aiRev == null) {
+            Spacer(modifier = Modifier.height(3.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (isReal && gtt == null) {
+                    Text(
+                        "Add Stoploss",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = redColor,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier
+                            .padding(end = 6.dp)
+                            .clickable(onClick = onQuickAddGtt)
+                    )
+                }
+                Text(
+                    "SL ₹${fmtIn(stop, 1)}$stopDiffLabel$gttTag",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
         if (aiRev != null) {
             val rawAct = aiRev.optString("action", "HOLD").uppercase()
             val aiAct = when (rawAct) {
@@ -2889,58 +2865,79 @@ fun HoldingItemRow(
             val collapsedColor = if (aiAct == "HOLD") neutralText else actColor
             val boxBg = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
 
-            Spacer(modifier = Modifier.height(6.dp))
-            Surface(
+            Spacer(modifier = Modifier.height(4.dp))
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { aiExpanded = !aiExpanded },
-                shape = RoundedCornerShape(8.dp),
-                color = boxBg,
-                border = androidx.compose.foundation.BorderStroke(
-                    1.dp,
-                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                )
+                    .clickable { aiExpanded = !aiExpanded }
             ) {
-                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text(
+                            "${if (aiExpanded) "▼" else "▶"} 🤖",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Surface(
+                            color = if (aiAct == "HOLD") MaterialTheme.colorScheme.surfaceVariant else actColor.copy(alpha = 0.18f),
+                            shape = RoundedCornerShape(4.dp)
+                        ) {
                             Text(
-                                "${if (aiExpanded) "▼" else "▶"} 🤖 AI Review",
-                                fontSize = 11.5.sp,
+                                actLabel,
+                                color = if (aiAct == "HOLD") neutralText else actColor,
+                                fontSize = 9.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                             )
-                            Surface(
-                                color = if (aiAct == "HOLD") MaterialTheme.colorScheme.surfaceVariant else actColor.copy(alpha = 0.18f),
-                                shape = RoundedCornerShape(4.dp)
-                            ) {
-                                Text(
-                                    actLabel,
-                                    color = if (aiAct == "HOLD") neutralText else actColor,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
                         }
                         if (revDate.isNotBlank()) {
-                            Text(revDate, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                "· ${revDate.takeLast(5)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
-                    if (!aiExpanded && collapsedText.isNotBlank()) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        if (isReal && gtt == null) {
+                            Text(
+                                "Add Stoploss",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = redColor,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.clickable(onClick = onQuickAddGtt)
+                            )
+                        }
                         Text(
-                            collapsedText,
-                            fontSize = 11.sp,
-                            fontWeight = if (aiAct == "HOLD") FontWeight.Normal else FontWeight.SemiBold,
-                            color = collapsedColor,
-                            maxLines = 1
+                            "SL ₹${fmtIn(stop, 1)}$stopDiffLabel$gttTag",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
-                    if (aiExpanded) {
+                }
+                if (aiExpanded) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(8.dp),
+                        color = boxBg,
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.dp,
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                        )
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         // First highlight block ONLY for actionable items (not HOLD)
                         if (aiAct != "HOLD" && (actionSummary.isNotBlank() || stopPlan.isNotBlank())) {
                             val planTitle = when (aiAct) {
@@ -2996,9 +2993,23 @@ fun HoldingItemRow(
                                 Text(highlightAiText(stopPlan, isDark, MaterialTheme.colorScheme.primary), fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
+                        }
                     }
                 }
             }
+        }
+        if (userNote.isNotBlank()) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "📝 $userNote",
+                fontSize = 11.sp,
+                color = Color(0xFFFAB219),
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onEditNote)
+            )
         }
     }
     }
@@ -3147,6 +3158,7 @@ fun GroupedNewsCard(
     onDismissItem: ((String) -> Unit)?,
     onOpenLink: (String) -> Unit,
     horizontalPadding: androidx.compose.ui.unit.Dp = 12.dp,
+    defaultCollapsed: Boolean = false,
 ) {
     val grouped = remember(items) {
         val map = LinkedHashMap<String, MutableList<JSONObject>>()
@@ -3157,6 +3169,7 @@ fun GroupedNewsCard(
         map.entries.map { it.key to it.value.toList() }
     }
     var showPopup by remember { mutableStateOf(false) }
+    var isExpanded by remember { mutableStateOf(!defaultCollapsed) }
     val newsCardBorder = if (LocalIsDarkTheme.current) Color(0xFF3E4C63) else Color(0xFFCBD5E1)
     val newsList: @Composable (Modifier) -> Unit = { listModifier ->
         Column(
@@ -3198,13 +3211,6 @@ fun GroupedNewsCard(
                     }
 
                     stockItems.forEachIndexed { itemIdx, item ->
-                        if (itemIdx > 0) {
-                            HorizontalDivider(
-                                color = newsCardBorder.copy(alpha = 0.45f),
-                                thickness = 0.5.dp,
-                                modifier = Modifier.padding(vertical = 2.dp)
-                            )
-                        }
                         val th = item.optString("title_hash", "")
                         val sent = item.optString("sentiment", "NEUTRAL").uppercase()
                         val isCritItem = item.optBoolean("_is_crit", false) || item.optInt("is_critical", 0) == 1
@@ -3218,8 +3224,14 @@ fun GroupedNewsCard(
                             else -> neutralTag to neutralColor
                         }
                         val newsRow: @Composable () -> Unit = {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                                shape = RoundedCornerShape(8.dp),
+                                color = containerColor,
+                                border = androidx.compose.foundation.BorderStroke(0.85.dp, newsCardBorder.copy(alpha = 0.75f))
+                            ) {
                             Row(
-                                modifier = Modifier.fillMaxWidth().background(containerColor),
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.Top,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
@@ -3286,6 +3298,7 @@ fun GroupedNewsCard(
                                     }
                                 }
                             }
+                            }
                         }
                         if (onDismissItem != null && th.isNotBlank()) {
                             key(th) {
@@ -3326,14 +3339,16 @@ fun GroupedNewsCard(
         border = androidx.compose.foundation.BorderStroke(1.25.dp, newsCardBorder),
         colors = CardDefaults.cardColors(containerColor = containerColor)
     ) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = if (isExpanded) 12.dp else 9.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { isExpanded = !isExpanded },
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    "$titlePrefix (${items.size} · ${grouped.size} ${if (grouped.size == 1) "stock" else "stocks"})",
+                    "${if (isExpanded) "▾" else "▸"} $titlePrefix (${items.size} · ${grouped.size} ${if (grouped.size == 1) "stock" else "stocks"})",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     color = titleColor,
@@ -3348,7 +3363,9 @@ fun GroupedNewsCard(
                 }
             }
 
-            newsList(Modifier.heightIn(max = 240.dp))
+            if (isExpanded) {
+                newsList(Modifier.heightIn(max = 240.dp))
+            }
         }
     }
 
